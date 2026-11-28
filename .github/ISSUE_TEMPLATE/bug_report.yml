@@ -1,0 +1,47 @@
+name: Bug report
+description: Report a crash, broken render, or unexpected behavior in Valryn Studio
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please check the [Troubleshooting guide](https://valrynstudio.com/open-source/troubleshooting/) first. For security vulnerabilities, use the **Security** tab instead of opening a public issue.
+  - type: input
+    id: version
+    attributes:
+      label: Valryn Studio version
+      description: Found in `VERSION.json` (portable release) or `package.json` (source).
+      placeholder: "e.g. v0.2.0 (portable Windows zip) or source commit"
+    validations:
+      required: true
+  - type: dropdown
+    id: provider
+    attributes:
+      label: Provider
+      options:
+        - Local ComfyUI (Bundled)
+        - Local ComfyUI (Existing install)
+        - FAL.AI
+        - Modal
+        - RunningHub
+        - None / UI or Editing only
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: OS and GPU
+      placeholder: "e.g. Windows 11, RTX 4080 16 GB, 32 GB RAM"
+  - type: textarea
+    id: steps
+    attributes:
+      label: What happened and how to reproduce
+      description: What you did, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Error from the app or Activity
+      description: Keys are redacted from errors, but please check before pasting.
+      render: text

@@ -1,0 +1,41 @@
+{
+  "id": "seedance-2-5",
+  "name": "Seedance 2.5",
+  "kind": "video",
+  "duration_s": [4, 30],
+  "runtime": {
+    "type": "fal",
+    "endpoints": {
+      "frames": {
+        "endpoint": "bytedance/seedance-2.5/image-to-video",
+        "input": {
+          "prompt": "{{prompt}}",
+          "image_url": "{{start_frame}}",
+          "end_image_url": "{{end_frame}}",
+          "duration": "{{duration_s|string}}",
+          "resolution": "{{resolution}}",
+          "generate_audio": true
+        }
+      },
+      "references": {
+        "endpoint": "bytedance/seedance-2.5/reference-to-video",
+        "input": {
+          "prompt": "{{prompt}}",
+          "image_urls": "{{reference_images}}",
+          "audio_urls": "{{reference_audio}}",
+          "duration": "{{duration_s|string}}",
+          "resolution": "{{resolution}}",
+          "aspect_ratio": "{{aspect_ratio}}",
+          "seed": "{{seed}}",
+          "generate_audio": true
+        }
+      }
+    },
+    "resolutions": { "480p": "480p", "768p": "720p", "1080p": "1080p" },
+    "pricing": {
+      "per_second_usd": { "480p": 0.2205, "720p": 0.473, "1080p": 1.164 },
+      "source": "https://fal.ai/models/bytedance/seedance-2.5/image-to-video",
+      "retrieved": "2026-10-11"
+    }
+  }
+}

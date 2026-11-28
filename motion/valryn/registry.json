@@ -1,0 +1,6 @@
+{
+  "name": "valryn",
+  "items": [
+    { "name": "photo-move", "type": "hyperframes:block" }
+  ]
+}

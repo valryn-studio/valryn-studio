@@ -1,0 +1,41 @@
+Valryn Studio portable: bundled third-party software
+====================================================
+
+This folder carries separate programs that Valryn runs as their own
+processes. Each keeps its own licence.
+
+node\node.exe
+    Node.js, MIT licence. https://nodejs.org  Licence and source:
+    https://github.com/nodejs/node
+
+ffmpeg\ffmpeg.exe, ffmpeg\ffprobe.exe
+    FFmpeg, a GPL build (it includes libx264, which Valryn encodes with).
+    Licensed under the GNU GPL version 3 (licenses\GPL-3.0.txt). Source code for FFmpeg and the
+    libraries in the build: https://ffmpeg.org/download.html and the build's
+    publisher, https://www.gyan.dev/ffmpeg/builds/ . The exact version is in
+    VERSION.json.
+
+chrome\
+    chrome-headless-shell, from the Chromium project, used to render motion
+    graphics. Its licence is LICENSE.headless_shell beside the executable.
+    Source: https://www.chromium.org
+
+deep-filter\deep-filter.exe
+    DeepFilterNet 3, MIT or Apache-2.0. https://github.com/Rikorose/DeepFilterNet
+
+yt-dlp\yt-dlp.exe
+    yt-dlp, which reads video pages when a clip is imported. Its own code is
+    in the public domain (Unlicense); this executable includes GPL code, so
+    as a whole it is under the GNU GPL version 3 or later
+    (licenses\GPL-3.0.txt). The notices of the projects built into it are in
+    yt-dlp\THIRD_PARTY_LICENSES.txt. Unmodified; its source, by the version
+    VERSION.json names: https://github.com/yt-dlp/yt-dlp/releases
+
+node_modules\
+    npm packages, each with its own licence file in its own folder.
+
+Downloaded on request, not shipped: Whisper (whisper.cpp, MIT) through
+Settings > Providers > Local; the Bundled ComfyUI (ComfyUI, GPL-3.0, and
+custom nodes under their own licences, at the commits docs\LOCAL.md names)
+through Settings > Providers > Local > Bundled ComfyUI; and ComfyUI model
+weights, each under the licence config\models.json names.

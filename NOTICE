@@ -1,0 +1,20 @@
+Valryn Studio
+Copyright 2026 Valryn Studio
+
+This product is licensed under the Apache License 2.0 (see LICENSE).
+
+Valryn Studio does not include any model weights. It can download and run
+models that are under their own licences, listed in docs/LOCAL.md under
+Model licences and beside each weight in config/models.json.
+
+MiniMax H3
+MiniMax H3 is licensed under the MiniMax H3 Community License Agreement,
+Copyright (c) 2026 MiniMax. All Rights Reserved.
+The agreement and its use restrictions:
+https://huggingface.co/MiniMaxAI/MiniMax-H3/blob/main/LICENSE
+It excludes the European Union, the United Kingdom, South Korea and the
+United States, for the model and for its outputs.
+
+Fish Audio Drama 3
+Built with Fish Audio. Fish Audio Drama 3 is licensed under the Fish Audio
+Community License v1.0.

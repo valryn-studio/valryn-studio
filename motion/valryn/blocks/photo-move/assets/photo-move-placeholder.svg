@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1920 1080" width="1920" height="1080">
+  <!-- Stand-in for the archive photo: point the composition's img at a photo in the project. -->
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#d9cbb0"/>
+      <stop offset="1" stop-color="#b8a684"/>
+    </linearGradient>
+    <radialGradient id="vignette" cx="0.5" cy="0.5" r="0.75">
+      <stop offset="0.55" stop-color="#000" stop-opacity="0"/>
+      <stop offset="1" stop-color="#000" stop-opacity="0.55"/>
+    </radialGradient>
+  </defs>
+  <rect width="1920" height="1080" fill="url(#sky)"/>
+  <circle cx="1420" cy="300" r="90" fill="#efe4cc"/>
+  <path d="M0 700 L180 640 L360 690 L560 610 L780 680 L1000 600 L1240 670 L1460 590 L1700 660 L1920 620 L1920 1080 L0 1080 Z" fill="#9d8a68"/>
+  <g fill="#5e5038">
+    <rect x="220" y="520" width="120" height="300"/>
+    <rect x="360" y="460" width="90" height="360"/>
+    <path d="M470 820 L470 540 L540 480 L610 540 L610 820 Z"/>
+    <rect x="640" y="580" width="160" height="240"/>
+    <rect x="1080" y="430" width="70" height="390"/>
+    <path d="M1050 430 L1115 330 L1180 430 Z"/>
+    <rect x="1200" y="560" width="200" height="260"/>
+    <rect x="1420" y="500" width="110" height="320"/>
+  </g>
+  <rect x="0" y="820" width="1920" height="260" fill="#463c2b"/>
+  <g fill="#e9dcc0" opacity="0.7">
+    <rect x="245" y="560" width="22" height="30"/><rect x="295" y="560" width="22" height="30"/>
+    <rect x="245" y="630" width="22" height="30"/><rect x="295" y="630" width="22" height="30"/>
+    <rect x="380" y="500" width="20" height="28"/><rect x="415" y="500" width="20" height="28"/>
+    <rect x="1230" y="600" width="26" height="34"/><rect x="1290" y="600" width="26" height="34"/><rect x="1350" y="600" width="26" height="34"/>
+  </g>
+  <rect width="1920" height="1080" fill="url(#vignette)"/>
+  <text x="960" y="960" text-anchor="middle" font-family="Georgia, serif" font-size="40" letter-spacing="6" fill="#efe4cc" opacity="0.85">YOUR PHOTO HERE</text>
+</svg>

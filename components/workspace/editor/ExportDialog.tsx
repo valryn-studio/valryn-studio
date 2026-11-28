@@ -1,0 +1,156 @@
+"use client";
+
+import React, { useEffect, useState } from "react";
+import { Dialog } from "../../ui/Dialog";
+import { Segmented } from "../create-bar/Segmented";
+import { callOp } from "../../ui/ops";
+import { useT } from "@/src/i18n";
+import { UPSCALER_OPTIONS, type UpscalerChoice } from "../../ui/upscalers";
+import { languageLabel } from "./model";
+import { SHARE_PRESET_NAMES, SHARE_PRESETS } from "@/src/media/share-presets";
+
+/*
+  Export, CapCut's way: one button, then what to make. The full film or a zip
+  of picture, stems and subtitles for another editor (the agent's assemble
+  job), at the cut's own size or upscaled first (upscale_film). Each upscale
+  target shows its frame in the project's aspect, from upscale_film's plan
+  (upscaling is free, on this computer). An upscale shows the upscaler and
+  Add detail (SeedVR2 7B first), chosen here for each export: Auto (Proteus
+  when Topaz is ready, else RTX VSR) without detail until changed. Share (fit size)
+  writes the film and a copy sized for a platform's upload limit beside it
+  (assemble's delivery), its frame and bitrate shown from the cut's plan. A film
+  in more than one language exports one of them, or all: a file each, or one
+  file with a sound and a subtitle track for each (not as a zip, and not with a
+  share copy). Volume and color are the cut's own, set in the Inspector.
+*/
+
+export type ExportFormat = "film" | "zip";
+export type ExportSize = "original" | "1080p" | "1440p" | "2160p" | "share";
+/** A share copy's limit: a platform preset, or a size in MB. */
+export type ShareTarget = { preset: string } | { target_mb: number };
+export type ExportChoice = { format: ExportFormat; size: ExportSize; share?: ShareTarget; upscaler?: UpscalerChoice; detail?: boolean;
+  /** One version, or all of them; neither is the main one. */
+  language?: string; versions?: "separate" | "tracks" };
+
+const SIZE_LABELS: Record<Exclude<ExportSize, "original" | "share">, string> = { "1080p": "1080p", "1440p": "2K", "2160p": "4K" };
+
+type PlanTarget = { target: Exclude<ExportSize, "original" | "share">; width: number; height: number };
+
+type SharePlan = { preset: string; target_mb: number; width?: number; height?: number; video_kbps?: number; issue?: string };
+
+/** The platforms offered first; any other size is Custom. */
+const SHARE_OPTIONS = (["wechat", "whatsapp", "discord", "email"] as const)
+  .map((value) => ({ value, label: `${SHARE_PRESET_NAMES[value]} ${SHARE_PRESETS[value]} MB` }));
+
+function Field({ label, children }: { label: string; children: React.ReactNode }) {
+  return <div className="space-y-1"><span className="text-2xs text-ink-faint">{label}</span>{children}</div>;
+}
+
+export function ExportDialog({ projectId, languages, viewed, onExport, onClose }: {
+  projectId: string; languages: string[]; viewed: string | null; onExport: (choice: ExportChoice) => void; onClose: () => void;
+}) {
+  const t = useT();
+  const [format, setFormat] = useState<ExportFormat>("film");
+  const [size, setSize] = useState<ExportSize>("original");
+  const [preset, setPreset] = useState<string>("wechat");
+  const [customMb, setCustomMb] = useState(50);
+  const [upscaler, setUpscaler] = useState<UpscalerChoice>("auto");
+  const [detail, setDetail] = useState(false);
+  // A language tag, or "separate" or "tracks" for all of them.
+  const [picked, setPicked] = useState(viewed ?? "");
+  const [shares, setShares] = useState<SharePlan[]>([]);
+  // Null until the plan answers; an empty list when upscaling is unavailable (no Local ComfyUI to run it).
+  const [targets, setTargets] = useState<PlanTarget[] | null>(null);
+  useEffect(() => {
+    let live = true;
+    callOp<{ targets: PlanTarget[] }>(projectId, "upscale_film", { target: "1080p", plan: true })
+      .then((plan) => { if (live) setTargets(plan.targets); })
+      .catch(() => { if (live) setTargets([]); });
+    callOp<{ share?: SharePlan[] }>(projectId, "assemble", { cut: true, plan: true })
+      .then((plan) => { if (live) setShares(plan.share ?? []); })
+      .catch(() => { if (live) setShares([]); });
+    return () => { live = false; };
+  }, [projectId]);
+  const formats: Array<{ value: ExportFormat; label: string }> = [
+    { value: "film", label: t("export.fullFilm") },
+    { value: "zip", label: t("export.tracksZip") },
+  ];
+  const sizes = [
+    { value: "original", label: t("export.original") },
+    ...(targets ?? []).map((target) => ({ value: target.target, label: (
+      <span className="block leading-tight">{SIZE_LABELS[target.target]}<span className="block font-mono text-2xs opacity-70">{target.width}×{target.height}</span></span>
+    ) })),
+    ...(format === "film" ? [{ value: "share", label: t("export.share") }] : []),
+  ];
+  const versions = languages.length < 2 ? [] : [
+    ...languages.map((tag) => ({ value: tag, label: languageLabel(tag) })),
+    ...(format === "film" ? [{ value: "separate", label: t("export.separate") }] : []),
+    ...(format === "film" && size !== "share" ? [{ value: "tracks", label: t("export.tracks") }] : []),
+  ];
+  // A choice the format or size rules out falls back to the version being viewed.
+  const version = versions.some((option) => option.value === picked) ? picked : viewed ?? "";
+  const sharePlan = shares.find((share) => share.preset === preset);
+  const upscaling = size !== "original" && size !== "share";
+  return (
+    <Dialog label={t("export.title")} onClose={onClose} className="w-full max-w-md">
+      <div className="space-y-4 rounded-block border border-hairline bg-surface-1 p-6 shadow-2xl">
+        <h3 className="text-base text-ink">{t("export.title")}</h3>
+        <Field label={t("export.format")}><Segmented options={formats} value={format} onChange={(value) => { setFormat(value as ExportFormat); if (value === "zip" && size === "share") setSize("original"); }} /></Field>
+        <Field label={t("export.resolution")}><Segmented options={sizes} value={size} onChange={(value) => setSize(value as ExportSize)} /></Field>
+        {versions.length > 0 && (
+          <Field label={t("export.language")}>
+            <div>
+              <select aria-label={t("export.language")} value={version} onChange={(event) => setPicked(event.target.value)}
+                className="rounded-md border border-hairline bg-surface-2 px-2 py-1 text-xs text-ink">
+                {versions.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
+              </select>
+            </div>
+          </Field>
+        )}
+        {size === "share" && format === "film" && (
+          <Field label={t("export.shareTarget")}>
+            <div className="flex items-center gap-2">
+              <select aria-label={t("export.shareTarget")} value={preset} onChange={(event) => setPreset(event.target.value)}
+                className="rounded-md border border-hairline bg-surface-2 px-2 py-1 text-xs text-ink">
+                {SHARE_OPTIONS.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
+                <option value="custom">{t("export.shareCustom")}</option>
+              </select>
+              {preset === "custom" && (
+                <label className="flex items-center gap-1 text-xs text-ink-dim">
+                  <input type="number" min={1} max={4000} value={customMb} aria-label="MB" onChange={(event) => setCustomMb(Number(event.target.value))}
+                    className="w-20 rounded-md border border-hairline bg-surface-2 px-2 py-1 text-xs text-ink" /> MB
+                </label>
+              )}
+            </div>
+            {sharePlan && <p className="pt-1 font-mono text-2xs text-ink-faint">
+              {sharePlan.issue ?? `${sharePlan.width}×${sharePlan.height} · ${((sharePlan.video_kbps ?? 0) / 1000).toFixed(1)} Mb/s`}</p>}
+          </Field>
+        )}
+        {upscaling && (
+          <Field label={t("upscale.upscaler")}>
+            <div>
+              <select aria-label={t("upscale.upscaler")} value={upscaler} onChange={(event) => setUpscaler(event.target.value as UpscalerChoice)}
+                className="rounded-md border border-hairline bg-surface-2 px-2 py-1 text-xs text-ink">
+                {UPSCALER_OPTIONS.map((option) => <option key={option.value} value={option.value}>{t(option.label)}</option>)}
+              </select>
+            </div>
+            <label className="flex items-center gap-2 pt-1.5 text-xs text-ink-dim cursor-pointer">
+              <input type="checkbox" checked={detail} onChange={(event) => setDetail(event.target.checked)} className="accent-accent" />
+              {t("upscale.addDetail")}
+            </label>
+          </Field>
+        )}
+        <div className="flex justify-end gap-2">
+          <button type="button" onClick={onClose} className="rounded-full px-3 py-1.5 text-xs text-ink-dim hover:bg-surface-2 hover:text-ink cursor-pointer">{t("common.cancel")}</button>
+          <button type="button" onClick={() => { onClose(); onExport({ format, size,
+            ...(upscaling ? { upscaler, detail } : {}),
+            ...(!versions.length ? {} : version === "separate" || version === "tracks" ? { versions: version } : { language: version }),
+            ...(size === "share" ? { share: preset === "custom" ? { target_mb: customMb } : { preset } } : {}) }); }}
+            className="rounded-full bg-accent px-3 py-1.5 text-xs font-medium text-bg hover:bg-accent-hover cursor-pointer">
+            {t("export.title")}
+          </button>
+        </div>
+      </div>
+    </Dialog>
+  );
+}

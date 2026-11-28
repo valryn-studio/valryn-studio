@@ -1,0 +1,295 @@
+{
+  "vendored_at": "2026-10-25T15:22:18.056Z",
+  "families": [
+    {
+      "family": "Inter",
+      "use": "neutral sans: captions, lower thirds, interfaces",
+      "weights": [
+        400,
+        600,
+        800
+      ],
+      "styles": [
+        "normal"
+      ],
+      "license": "OFL-1.1"
+    },
+    {
+      "family": "DM Sans",
+      "use": "friendly geometric sans",
+      "weights": [
+        400,
+        700
+      ],
+      "styles": [
+        "normal"
+      ],
+      "license": "OFL-1.1"
+    },
+    {
+      "family": "Montserrat",
+      "use": "wide geometric sans: titles, lower thirds",
+      "weights": [
+        400,
+        600,
+        800
+      ],
+      "styles": [
+        "normal"
+      ],
+      "license": "OFL-1.1"
+    },
+    {
+      "family": "Lato",
+      "use": "humanist sans: body text, credits",
+      "weights": [
+        400,
+        700
+      ],
+      "styles": [
+        "normal"
+      ],
+      "license": "OFL-1.1"
+    },
+    {
+      "family": "Outfit",
+      "use": "modern rounded sans",
+      "weights": [
+        400,
+        700
+      ],
+      "styles": [
+        "normal"
+      ],
+      "license": "OFL-1.1"
+    },
+    {
+      "family": "Barlow Condensed",
+      "use": "condensed sans: data, labels, sports",
+      "weights": [
+        500,
+        700
+      ],
+      "styles": [
+        "normal"
+      ],
+      "license": "OFL-1.1"
+    },
+    {
+      "family": "Oswald",
+      "use": "condensed display: headlines, chapter numbers",
+      "weights": [
+        400,
+        600
+      ],
+      "styles": [
+        "normal"
+      ],
+      "license": "OFL-1.1"
+    },
+    {
+      "family": "Bebas Neue",
+      "use": "tall all-caps display: punchy titles",
+      "weights": [
+        400
+      ],
+      "styles": [
+        "normal"
+      ],
+      "license": "OFL-1.1"
+    },
+    {
+      "family": "EB Garamond",
+      "use": "classic book serif: literary titles, quotes, end credits",
+      "weights": [
+        400,
+        600
+      ],
+      "styles": [
+        "normal",
+        "italic"
+      ],
+      "license": "OFL-1.1"
+    },
+    {
+      "family": "Cormorant Garamond",
+      "use": "elegant high-contrast serif: period and romantic titles",
+      "weights": [
+        400,
+        600
+      ],
+      "styles": [
+        "normal",
+        "italic"
+      ],
+      "license": "OFL-1.1"
+    },
+    {
+      "family": "Playfair Display",
+      "use": "high-contrast display serif: editorial titles",
+      "weights": [
+        400,
+        700,
+        900
+      ],
+      "styles": [
+        "normal",
+        "italic"
+      ],
+      "license": "OFL-1.1"
+    },
+    {
+      "family": "Instrument Serif",
+      "use": "narrow modern serif: understated titles",
+      "weights": [
+        400
+      ],
+      "styles": [
+        "normal",
+        "italic"
+      ],
+      "license": "OFL-1.1"
+    },
+    {
+      "family": "DM Serif Display",
+      "use": "bold soft serif: warm titles",
+      "weights": [
+        400
+      ],
+      "styles": [
+        "normal"
+      ],
+      "license": "OFL-1.1"
+    },
+    {
+      "family": "Cinzel",
+      "use": "Roman inscriptional capitals: epic and historical titles",
+      "weights": [
+        400,
+        700
+      ],
+      "styles": [
+        "normal"
+      ],
+      "license": "OFL-1.1"
+    },
+    {
+      "family": "Special Elite",
+      "use": "worn typewriter: documents, dates, dossiers",
+      "weights": [
+        400
+      ],
+      "styles": [
+        "normal"
+      ],
+      "license": "Apache-2.0"
+    },
+    {
+      "family": "Courier Prime",
+      "use": "clean typewriter: scripts, timestamps",
+      "weights": [
+        400,
+        700
+      ],
+      "styles": [
+        "normal"
+      ],
+      "license": "OFL-1.1"
+    },
+    {
+      "family": "Space Mono",
+      "use": "geometric mono: data, coordinates, tech",
+      "weights": [
+        400,
+        700
+      ],
+      "styles": [
+        "normal"
+      ],
+      "license": "OFL-1.1"
+    },
+    {
+      "family": "JetBrains Mono",
+      "use": "code mono",
+      "weights": [
+        400,
+        700
+      ],
+      "styles": [
+        "normal"
+      ],
+      "license": "OFL-1.1"
+    },
+    {
+      "family": "Caveat",
+      "use": "casual handwriting: notes, annotations",
+      "weights": [
+        400,
+        700
+      ],
+      "styles": [
+        "normal"
+      ],
+      "license": "OFL-1.1"
+    },
+    {
+      "family": "Permanent Marker",
+      "use": "marker handwriting: bold scrawls",
+      "weights": [
+        400
+      ],
+      "styles": [
+        "normal"
+      ],
+      "license": "Apache-2.0"
+    },
+    {
+      "family": "Valryn Hei",
+      "use": "Chinese sans (黑体), from this computer's own fonts",
+      "weights": [
+        400,
+        700
+      ],
+      "styles": [
+        "normal"
+      ],
+      "license": "system"
+    },
+    {
+      "family": "Valryn Song",
+      "use": "Chinese serif (宋体), from this computer's own fonts",
+      "weights": [
+        400,
+        700
+      ],
+      "styles": [
+        "normal"
+      ],
+      "license": "system"
+    },
+    {
+      "family": "Valryn Kai",
+      "use": "Chinese brush script (楷体), from this computer's own fonts",
+      "weights": [
+        400,
+        700
+      ],
+      "styles": [
+        "normal"
+      ],
+      "license": "system"
+    },
+    {
+      "family": "Valryn Fangsong",
+      "use": "Chinese print serif (仿宋), from this computer's own fonts",
+      "weights": [
+        400,
+        700
+      ],
+      "styles": [
+        "normal"
+      ],
+      "license": "system"
+    }
+  ]
+}

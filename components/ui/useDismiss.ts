@@ -1,0 +1,23 @@
+"use client";
+
+import { useEffect, type RefObject } from "react";
+
+/** Closes an open menu on a press outside `ref`, and on Escape when asked. */
+export function useDismiss(open: boolean, ref: RefObject<HTMLElement | null>, close: () => void, { escape = false }: { escape?: boolean } = {}) {
+  useEffect(() => {
+    if (!open) return;
+    const onPress = (event: MouseEvent) => {
+      if (ref.current && !ref.current.contains(event.target as Node)) close();
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") close();
+    };
+    document.addEventListener("mousedown", onPress);
+    if (escape) document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onPress);
+      document.removeEventListener("keydown", onKey);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- every caller's close only sets state, so the first one stays right while open.
+  }, [open, escape]);
+}

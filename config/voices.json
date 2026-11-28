@@ -1,0 +1,458 @@
+{
+  "passages": {
+    "English": "I remember the morning the river froze. We walked out past the old mill, our breath hanging in the air, and nobody said a word. Then my brother laughed, just once, and suddenly everything felt possible again. Would you believe it? I still think about that day.",
+    "Chinese": "那年冬天，河面结了厚厚的冰。我们沿着老磨坊往外走，谁也没说话。后来我哥哥突然笑了一声，大家心里一下子就亮堂了。你信不信？到现在我还常常想起那一天。"
+  },
+  "voices": [
+    {
+      "id": "en-m-boy",
+      "name": "Curious Boy",
+      "language": "English",
+      "sex": "male",
+      "age": "child",
+      "role": "A child, a son, a young sidekick",
+      "description": "An eight-year-old American boy, bright and curious, slightly high voice, quick and eager, a little breathless with excitement."
+    },
+    {
+      "id": "en-m-teen",
+      "name": "Restless Teen",
+      "language": "English",
+      "sex": "male",
+      "age": "teen",
+      "role": "A teenager, a student, a rebel",
+      "description": "A sixteen-year-old boy whose voice has just broken, casual and a bit sullen, mumbles slightly, informal American accent."
+    },
+    {
+      "id": "en-m-hero",
+      "name": "Young Hero",
+      "language": "English",
+      "sex": "male",
+      "age": "20s",
+      "role": "A leading man, a hero, a lover",
+      "description": "A man in his mid twenties, clear warm baritone, earnest and brave, steady pace, confident but not arrogant."
+    },
+    {
+      "id": "en-m-everyman",
+      "name": "Everyman",
+      "language": "English",
+      "sex": "male",
+      "age": "30s",
+      "role": "A friend, a neighbour, a father",
+      "description": "A man in his thirties, friendly and relaxed mid-range voice, conversational and down to earth, a hint of humour."
+    },
+    {
+      "id": "en-m-soldier",
+      "name": "Gruff Soldier",
+      "language": "English",
+      "sex": "male",
+      "age": "40s",
+      "role": "A soldier, a cop, a foreman",
+      "description": "A man in his forties, rough gravelly voice, clipped and commanding, speaks in short hard phrases, no warmth."
+    },
+    {
+      "id": "en-m-narrator",
+      "name": "Deep Narrator",
+      "language": "English",
+      "sex": "male",
+      "age": "40s",
+      "role": "A narrator, a documentary voice",
+      "description": "A man in his forties, deep resonant bass, calm and unhurried, rich and warm, measured storytelling delivery."
+    },
+    {
+      "id": "en-m-executive",
+      "name": "Executive",
+      "language": "English",
+      "sex": "male",
+      "age": "50s",
+      "role": "A boss, a politician, a lawyer",
+      "description": "A man in his fifties, polished authoritative voice, crisp diction, controlled and persuasive, subtly condescending."
+    },
+    {
+      "id": "en-m-worker",
+      "name": "Weary Worker",
+      "language": "English",
+      "sex": "male",
+      "age": "50s",
+      "role": "A labourer, a farmer, a tired father",
+      "description": "A man in his fifties, tired husky voice, slow and plain, working-class rural accent, sighs between phrases."
+    },
+    {
+      "id": "en-m-grandfather",
+      "name": "Kind Grandfather",
+      "language": "English",
+      "sex": "male",
+      "age": "70s",
+      "role": "A grandfather, a mentor, a wise elder",
+      "description": "A man in his seventies, soft slightly shaky voice, gentle and kind, slow pace with warm smiles in the voice."
+    },
+    {
+      "id": "en-m-villain",
+      "name": "Cold Villain",
+      "language": "English",
+      "sex": "male",
+      "age": "60s",
+      "role": "A villain, a schemer, a menace",
+      "description": "A man in his sixties, low raspy voice, quiet and cold, slow deliberate menace, every word carefully placed."
+    },
+    {
+      "id": "en-f-girl",
+      "name": "Little Girl",
+      "language": "English",
+      "sex": "female",
+      "age": "child",
+      "role": "A child, a daughter",
+      "description": "A seven-year-old girl, high sweet voice, innocent and playful, sing-song rhythm, curious questions."
+    },
+    {
+      "id": "en-f-teen",
+      "name": "Sharp Teen",
+      "language": "English",
+      "sex": "female",
+      "age": "teen",
+      "role": "A teenager, a student, a best friend",
+      "description": "gender: Female.\npitch: Mid-range, lower than a child, with flat, unimpressed inflection.\nspeed: Quick, clipped.\nvolume: Controlled, conversational.\nage: Seventeen.\naccent: General American English.\ntexture: Crisp with a slight vocal fry.\nemotion: Bored sarcasm with a hint of disdain.\npersonality: Sharp, assertive, too cool to care."
+    },
+    {
+      "id": "en-f-heroine",
+      "name": "Bright Heroine",
+      "language": "English",
+      "sex": "female",
+      "age": "20s",
+      "role": "A leading woman, a heroine, a lover",
+      "description": "A woman in her mid twenties, clear bright voice, warm and hopeful, expressive with natural emotion."
+    },
+    {
+      "id": "en-f-professional",
+      "name": "Professional",
+      "language": "English",
+      "sex": "female",
+      "age": "30s",
+      "role": "A doctor, a detective, a manager",
+      "description": "A woman in her thirties, confident crisp voice, precise diction, calm and competent, no-nonsense."
+    },
+    {
+      "id": "en-f-mother",
+      "name": "Warm Mother",
+      "language": "English",
+      "sex": "female",
+      "age": "30s",
+      "role": "A mother, a nurse, a caregiver",
+      "description": "A woman in her late thirties, soft warm voice, patient and reassuring, gentle nurturing tone."
+    },
+    {
+      "id": "en-f-narrator",
+      "name": "Soft Narrator",
+      "language": "English",
+      "sex": "female",
+      "age": "40s",
+      "role": "A narrator, an audiobook voice",
+      "description": "A woman in her forties, smooth low alto, intimate and calm, even unhurried pace, velvety storytelling tone."
+    },
+    {
+      "id": "en-f-matriarch",
+      "name": "Stern Matriarch",
+      "language": "English",
+      "sex": "female",
+      "age": "50s",
+      "role": "A strict mother, a headmistress, a judge",
+      "description": "A woman in her fifties, firm cool voice, formal and disapproving, sharp consonants, never raises her voice."
+    },
+    {
+      "id": "en-f-husky",
+      "name": "Husky Siren",
+      "language": "English",
+      "sex": "female",
+      "age": "30s",
+      "role": "A femme fatale, a singer, a rogue",
+      "description": "A woman in her thirties, low husky smoky voice, slow and alluring, slightly amused, breathy edges."
+    },
+    {
+      "id": "en-f-grandmother",
+      "name": "Gentle Grandmother",
+      "language": "English",
+      "sex": "female",
+      "age": "70s",
+      "role": "A grandmother, a storyteller",
+      "description": "A woman in her seventies, thin soft voice, affectionate and slow, a slight tremble, full of fondness."
+    },
+    {
+      "id": "en-f-crone",
+      "name": "Sharp Old Woman",
+      "language": "English",
+      "sex": "female",
+      "age": "70s",
+      "role": "A witch, a gossip, a cranky neighbour",
+      "description": "An elderly woman in her late seventies, cracked scratchy voice, sharp and cantankerous, fast bitter muttering."
+    },
+    {
+      "id": "zh-m-boy",
+      "name": "调皮男孩",
+      "language": "Chinese",
+      "sex": "male",
+      "age": "child",
+      "role": "小孩、儿子、村里的顽童",
+      "description": "A seven-year-old Chinese boy speaking Mandarin, high clear voice, cheeky and energetic, fast and loud, full of mischief."
+    },
+    {
+      "id": "zh-m-teen",
+      "name": "少年",
+      "language": "Chinese",
+      "sex": "male",
+      "age": "teen",
+      "role": "少年、学生、小伙子",
+      "description": "A fifteen-year-old Chinese boy speaking standard Mandarin, voice newly broken, lively and sincere, a little shy."
+    },
+    {
+      "id": "zh-m-scholar",
+      "name": "青年书生",
+      "language": "Chinese",
+      "sex": "male",
+      "age": "20s",
+      "role": "男主角、书生、青年知识分子",
+      "description": "A Chinese man in his mid twenties speaking standard Mandarin, clean gentle tenor, refined and polite, steady and thoughtful."
+    },
+    {
+      "id": "zh-m-farmer",
+      "name": "憨厚农民",
+      "language": "Chinese",
+      "sex": "male",
+      "age": "30s",
+      "role": "农民、工人、老实人",
+      "description": "A Chinese man in his thirties from the countryside, Mandarin with a light rural accent, thick honest voice, slow and simple, good-natured."
+    },
+    {
+      "id": "zh-m-soldier",
+      "name": "硬朗军人",
+      "language": "Chinese",
+      "sex": "male",
+      "age": "40s",
+      "role": "军人、干部、队长",
+      "description": "A Chinese man in his forties speaking standard Mandarin, strong loud chest voice, firm and decisive, clipped military cadence."
+    },
+    {
+      "id": "zh-m-narrator",
+      "name": "沉稳旁白",
+      "language": "Chinese",
+      "sex": "male",
+      "age": "40s",
+      "role": "旁白、纪录片解说",
+      "description": "A Chinese man in his forties speaking broadcast-standard Mandarin, deep magnetic baritone, calm and weighty, slow documentary narration."
+    },
+    {
+      "id": "zh-m-merchant",
+      "name": "精明商人",
+      "language": "Chinese",
+      "sex": "male",
+      "age": "50s",
+      "role": "商人、掌柜、官员",
+      "description": "A Chinese man in his fifties speaking Mandarin, smooth slightly nasal voice, shrewd and smiling, quick talker with a calculating edge."
+    },
+    {
+      "id": "zh-m-grandfather",
+      "name": "慈祥老爷爷",
+      "language": "Chinese",
+      "sex": "male",
+      "age": "70s",
+      "role": "爷爷、老先生、长辈",
+      "description": "A Chinese man in his seventies speaking Mandarin, soft hoarse old voice, kind and unhurried, warm chuckle in the tone."
+    },
+    {
+      "id": "zh-m-sickly",
+      "name": "病弱老汉",
+      "language": "Chinese",
+      "sex": "male",
+      "age": "60s",
+      "role": "病弱的父亲、老汉",
+      "description": "A frail Chinese man in his sixties speaking Mandarin, weak breathy wheezing voice, tired and sighing, short of breath between phrases."
+    },
+    {
+      "id": "zh-m-villain",
+      "name": "阴冷反派",
+      "language": "Chinese",
+      "sex": "male",
+      "age": "50s",
+      "role": "反派、恶霸、阴谋家",
+      "description": "A Chinese man in his fifties speaking Mandarin, low cold sinister voice, slow and quiet, every word carrying a threat."
+    },
+    {
+      "id": "zh-f-girl",
+      "name": "小女孩",
+      "language": "Chinese",
+      "sex": "female",
+      "age": "child",
+      "role": "小女孩、女儿",
+      "description": "A six-year-old Chinese girl speaking Mandarin, high sweet childlike voice, innocent and soft, slightly lisping."
+    },
+    {
+      "id": "zh-f-teen",
+      "name": "活泼少女",
+      "language": "Chinese",
+      "sex": "female",
+      "age": "teen",
+      "role": "少女、学生、邻家女孩",
+      "description": "性别：女性。\n音高：中音区，不再稚嫩，语调干脆。\n语速：偏快，说话利落。\n音量：清亮。\n年龄：十六七岁的高中女生。\n口音：标准普通话。\n音色质感：清脆、略带少年感的中性。\n情绪：自信、有点不服气。\n性格：直爽、倔强、好强。"
+    },
+    {
+      "id": "zh-f-gentle",
+      "name": "温柔姑娘",
+      "language": "Chinese",
+      "sex": "female",
+      "age": "20s",
+      "role": "女主角、恋人、温柔的姑娘",
+      "description": "A Chinese woman in her mid twenties speaking standard Mandarin, soft sweet gentle voice, tender and warm, slow and delicate."
+    },
+    {
+      "id": "zh-f-professional",
+      "name": "干练女性",
+      "language": "Chinese",
+      "sex": "female",
+      "age": "30s",
+      "role": "职场女性、医生、女警",
+      "description": "A Chinese woman in her thirties speaking standard Mandarin, clear confident voice, brisk and capable, precise and composed."
+    },
+    {
+      "id": "zh-f-rural-mother",
+      "name": "农村母亲",
+      "language": "Chinese",
+      "sex": "female",
+      "age": "40s",
+      "role": "母亲、农妇",
+      "description": "A Chinese countrywoman in her late forties speaking Mandarin with a light Jiangnan rural accent, rough tired voice, blunt and scolding on the surface but warm underneath."
+    },
+    {
+      "id": "zh-f-narrator",
+      "name": "温暖旁白",
+      "language": "Chinese",
+      "sex": "female",
+      "age": "40s",
+      "role": "旁白、有声书",
+      "description": "性别：女性。\n音高：低沉的女中音，平稳少起伏。\n语速：缓慢从容。\n音量：适中，近距离讲述感。\n年龄：五十岁左右。\n口音：标准播音普通话。\n音色质感：醇厚、略带沙哑的磁性。\n情绪：沉静、深情、带着回忆。\n性格：成熟、睿智、温暖。"
+    },
+    {
+      "id": "zh-f-feisty",
+      "name": "泼辣大嫂",
+      "language": "Chinese",
+      "sex": "female",
+      "age": "30s",
+      "role": "大嫂、老板娘、泼辣的女人",
+      "description": "A Chinese woman in her thirties speaking Mandarin, loud bright forceful voice, feisty and fast, sharp-tongued and fearless."
+    },
+    {
+      "id": "zh-f-mother-in-law",
+      "name": "严厉婆婆",
+      "language": "Chinese",
+      "sex": "female",
+      "age": "60s",
+      "role": "婆婆、家长、严厉的长辈",
+      "description": "A Chinese woman in her sixties speaking Mandarin, hard dry voice, stern and critical, slow cold disapproval."
+    },
+    {
+      "id": "zh-f-grandmother",
+      "name": "慈祥奶奶",
+      "language": "Chinese",
+      "sex": "female",
+      "age": "70s",
+      "role": "奶奶、外婆、老太太",
+      "description": "A Chinese woman in her seventies speaking Mandarin, soft thin old voice, loving and slow, gentle and a little shaky."
+    },
+    {
+      "id": "zh-f-aloof",
+      "name": "清冷御姐",
+      "language": "Chinese",
+      "sex": "female",
+      "age": "30s",
+      "role": "冷艳女子、女侠、女上司",
+      "description": "A Chinese woman in her early thirties speaking standard Mandarin, low cool elegant voice, aloof and composed, restrained emotion."
+    },
+    {
+      "id": "en-m-british-lead",
+      "name": "British Lead",
+      "language": "English",
+      "sex": "male",
+      "age": "20s",
+      "role": "A romantic lead, a gentleman, a charming rogue",
+      "description": "gender: Male.\npitch: Warm mid-low baritone, gently rising on questions.\nspeed: Relaxed, unhurried, with easy pauses.\nvolume: Intimate conversational level.\nage: Late twenties.\naccent: Southern British English, received pronunciation.\ntexture: Smooth and slightly breathy.\nemotion: Quietly amused and affectionate.\npersonality: Charming, self-assured, a little teasing."
+    },
+    {
+      "id": "en-m-timid",
+      "name": "Timid Young Man",
+      "language": "English",
+      "sex": "male",
+      "age": "20s",
+      "role": "A shy clerk, a nervous student, a reluctant hero",
+      "description": "gender: Male.\npitch: Light tenor, pitch wavering upward when unsure.\nspeed: Hesitant, starting and stopping, with small stammers.\nvolume: Soft, often trailing off.\nage: Early twenties.\naccent: General American English.\ntexture: Thin and slightly breathy.\nemotion: Nervous and apologetic.\npersonality: Shy, awkward, kind."
+    },
+    {
+      "id": "en-m-comic",
+      "name": "Wisecracking Sidekick",
+      "language": "English",
+      "sex": "male",
+      "age": "30s",
+      "role": "A comic sidekick, a con man, a best friend",
+      "description": "gender: Male.\npitch: Mid-range, bouncing with exaggerated inflections.\nspeed: Fast, rattling off lines with comic timing.\nvolume: Bright and projecting.\nage: Thirties.\naccent: New York American English.\ntexture: Slightly nasal and raspy.\nemotion: Playful, sarcastic, always half laughing.\npersonality: Quick-witted, cheeky, likeable."
+    },
+    {
+      "id": "en-f-southern-mother",
+      "name": "Southern Mother",
+      "language": "English",
+      "sex": "female",
+      "age": "40s",
+      "role": "A working mother, a diner waitress, a neighbour",
+      "description": "gender: Female.\npitch: Warm mid-range alto.\nspeed: Easy, drawn-out vowels, unhurried.\nvolume: Comfortable conversational level.\nage: Mid forties.\naccent: Southern United States, soft drawl.\ntexture: Warm, slightly husky from long days.\nemotion: Affectionate, tired but good-humoured.\npersonality: Down to earth, caring, no-nonsense."
+    },
+    {
+      "id": "en-f-aristocrat",
+      "name": "British Aristocrat",
+      "language": "English",
+      "sex": "female",
+      "age": "50s",
+      "role": "A duchess, a headmistress, a society matron",
+      "description": "gender: Female.\npitch: Cool mid-range, precise and controlled.\nspeed: Measured, each word placed.\nvolume: Moderate, never raised.\nage: Late fifties.\naccent: Upper-class British English.\ntexture: Crisp, clear and polished.\nemotion: Composed with faint disdain.\npersonality: Refined, imperious, dryly witty."
+    },
+    {
+      "id": "zh-m-beijing-youth",
+      "name": "北京痞帅",
+      "language": "Chinese",
+      "sex": "male",
+      "age": "20s",
+      "role": "街头青年、混混、痞帅男主",
+      "description": "性别：男性。\n音高：中音区，句尾常带轻佻上扬。\n语速：偏快，吞字连读，懒洋洋又利索。\n音量：正常偏大。\n年龄：二十出头。\n口音：浓重北京话，儿化音多。\n音色质感：略带沙哑，松弛。\n情绪：满不在乎，带点坏笑。\n性格：痞气、仗义、嘴贫。"
+    },
+    {
+      "id": "zh-m-patriarch",
+      "name": "威严族长",
+      "language": "Chinese",
+      "sex": "male",
+      "age": "60s",
+      "role": "族长、老太爷、一家之主",
+      "description": "性别：男性。\n音高：低沉浑厚，音高平稳。\n语速：缓慢，一字一顿，停顿有分量。\n音量：洪亮，中气十足。\n年龄：六十多岁。\n口音：标准普通话，略带北方口音。\n音色质感：厚重，略带沙哑。\n情绪：严肃，不怒自威。\n性格：威严、固执、说一不二。"
+    },
+    {
+      "id": "zh-f-sweet",
+      "name": "撒娇甜妹",
+      "language": "Chinese",
+      "sex": "female",
+      "age": "20s",
+      "role": "甜美少女、撒娇女友、小妹妹",
+      "description": "性别：女性。\n音高：偏高，起伏明显，尾音上扬拖长。\n语速：中等偏慢，黏黏糊糊。\n音量：轻柔。\n年龄：二十岁左右。\n口音：标准普通话，带台湾腔的软糯。\n音色质感：甜美清亮，略带鼻音。\n情绪：撒娇、俏皮。\n性格：可爱、黏人、爱撒娇。"
+    },
+    {
+      "id": "zh-f-dongbei-auntie",
+      "name": "东北大妈",
+      "language": "Chinese",
+      "sex": "female",
+      "age": "50s",
+      "role": "市井大妈、热心邻居、食堂阿姨",
+      "description": "性别：女性。\n音高：中音区，起伏大，爱拔高。\n语速：快，连珠炮似的。\n音量：大嗓门。\n年龄：五十多岁。\n口音：浓重东北话。\n音色质感：粗亮、敞亮。\n情绪：热情、爽快，带着笑骂。\n性格：直爽、热心肠、爱唠嗑。"
+    },
+    {
+      "id": "zh-f-sichuan",
+      "name": "四川妹子",
+      "language": "Chinese",
+      "sex": "female",
+      "age": "20s",
+      "role": "火辣姑娘、小老板娘、川妹子",
+      "description": "性别：女性。\n音高：中高音区，语调活泼跳跃。\n语速：偏快，干脆利落。\n音量：清亮有力。\n年龄：二十多岁。\n口音：四川话。\n音色质感：明亮、脆生。\n情绪：爽朗，带点泼辣。\n性格：火辣、直率、风趣。"
+    }
+  ]
+}

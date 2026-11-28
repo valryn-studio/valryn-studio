@@ -1,0 +1,91 @@
+# The portable Windows release (scripts/release.mjs) on a clean runner.
+# A tag v* builds it and attaches the zip to that tag's GitHub Release;
+# a manual run builds it and keeps the zip as a workflow artifact.
+name: Portable release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    env:
+      # FFmpeg: gyan.dev's essentials build (GPL, includes libx264), pinned to GitHub Releases with its sha256.
+      FFMPEG_URL: https://github.com/GyanD/codexffmpeg/releases/download/9.1/ffmpeg-9.1-essentials_build.zip
+      FFMPEG_SHA256: b9bbbb3acece000cbeec994f856649354e52c773807841e78908374b24d658fd
+    steps:
+      - uses: actions/checkout@v4
+
+      # GitHub's windows-latest sets TEMP/TMP to an 8.3 short path (RUNNER~1), which
+      # disagrees with fs.realpath (runneradmin). Use a clean long path on D: instead.
+      - name: Configure clean temp directory
+        shell: pwsh
+        run: |
+          $tmp = "D:\valryn-ci-tmp"
+          New-Item -ItemType Directory -Force $tmp | Out-Null
+          "TEMP=$tmp" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
+          "TMP=$tmp"  | Out-File $env:GITHUB_ENV -Append -Encoding utf8
+
+      # The release ships this exact Node, so better-sqlite3's native module matches it.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+
+      # Also fills Puppeteer's cache with the chrome-headless-shell the release copies.
+      - run: npm ci
+
+      - name: Fetch FFmpeg
+        shell: pwsh
+        run: |
+          Invoke-WebRequest "$env:FFMPEG_URL" -OutFile ffmpeg.zip
+          $actual = (Get-FileHash ffmpeg.zip -Algorithm SHA256).Hash.ToLower()
+          if ($actual -ne $env:FFMPEG_SHA256) { throw "FFmpeg sha256 $actual, expected $env:FFMPEG_SHA256" }
+          Expand-Archive ffmpeg.zip -DestinationPath ffmpeg-download
+          $bin = (Get-ChildItem ffmpeg-download -Recurse -Filter ffmpeg.exe | Select-Object -First 1).DirectoryName
+          "FFMPEG_BIN=$bin" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
+          $bin | Out-File $env:GITHUB_PATH -Append -Encoding utf8
+
+      - name: Fetch DeepFilterNet (pinned in config/models.json)
+        shell: pwsh
+        run: |
+          $pin = (Get-Content config/models.json -Raw | ConvertFrom-Json).host_models | Where-Object { $_.id -eq "deep-filter-win32-x64" }
+          New-Item -ItemType Directory -Force deep-filter | Out-Null
+          Invoke-WebRequest "https://github.com/$($pin.repo)/releases/download/$($pin.revision)/$($pin.repo_path)" -OutFile deep-filter/deep-filter.exe
+          $actual = (Get-FileHash deep-filter/deep-filter.exe -Algorithm SHA256).Hash.ToLower()
+          if ($actual -ne $pin.sha256) { throw "deep-filter sha256 $actual, expected $($pin.sha256)" }
+
+      - name: Fetch yt-dlp (its newest release, checked against its SHA2-256SUMS)
+        run: npm run fetch:ytdlp
+
+      - name: Typecheck and test
+        run: |
+          npm run typecheck
+          npm test
+
+      - name: Build the release
+        run: npm run release -- --ffmpeg "${{ env.FFMPEG_BIN }}"
+
+      - name: Smoke-test the built release zip
+        run: npm run release:smoke
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Valryn_Studio_win-x64
+          path: |
+            release/*.zip
+            release/*.zip.sha256
+          retention-days: 14
+
+      - if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            release/*.zip
+            release/*.zip.sha256

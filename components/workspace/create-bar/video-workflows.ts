@@ -1,0 +1,208 @@
+import type { GeneratorKind } from "@/src/prompt/shot-mode";
+import { FAL_H3_VIDEO_QUALITIES, H3_VIDEO_QUALITIES, VIDEO_QUALITIES, type VideoQuality } from "@/src/server/comfy/dims";
+import { t } from "@/src/i18n";
+import type { SpeechEngine, StillsModel } from "@/src/server/providers/fixtures";
+
+/** A video workflow plugin as GET /api/workflows lists it. */
+export interface VideoWorkflowPlugin {
+  id: string;
+  name: string;
+  runtime: "fal" | "comfyui";
+  conditioning?: Array<"text" | "frames" | "references">;
+  duration_s?: [number, number];
+  resolutions?: Record<string, string>;
+  per_second_usd?: Record<string, number> | null;
+}
+
+/**
+ * One entry in the Create bar's video workflow menu. Picking it sets which
+ * generator (Frames or References) and the plugin, if any.
+ */
+export interface VideoWorkflowOption {
+  key: string;
+  name: string;
+  note: string;
+  /** The plugin id, or null for the provider's built-in model. */
+  workflowId: string | null;
+  generatorKind: GeneratorKind;
+  /** The built-in model's official Turbo build. */
+  turbo?: boolean;
+  /** A built-in stills model in place of the provider's own. */
+  stillsModel?: StillsModel;
+  /** Speech (and, for Breeze, voices) with this engine instead of the provider's TTS. */
+  speechEngine?: Exclude<SpeechEngine, "qwen">;
+}
+
+/**
+ * Turbo is a ComfyUI build of a built-in model (H3's official Turbo LoRAs,
+ * Qwen Image's Turbo checkpoint), so the model menu offers it on Local, Modal
+ * and RunningHub for the built-in video and stills models, and never for a
+ * plugin, FAL, or audio.
+ */
+export function turboApplies(state: { kind: "video" | "image" | "audio"; provider: string; workflowId: string | null }): boolean {
+  if (state.provider === "fal" || state.kind === "audio") return false;
+  return state.workflowId === null;
+}
+
+/**
+ * The engines the speech and voice menu offers beside the provider's TTS.
+ * Breeze TTS 2 and Drama 3 run wherever their ComfyUI nodes are: Local, Modal
+ * and RunningHub; FAL has neither endpoint, so the menu offers neither there.
+ * Breeze speaks and designs voices; Drama 3 only speaks, cloning any voice.
+ */
+export function speechEnginesOffered(state: { audioKind: string | null; provider: string }): Array<Exclude<SpeechEngine, "qwen">> {
+  if (state.provider === "fal") return [];
+  if (state.audioKind === "speech") return ["breeze", "drama"];
+  if (state.audioKind === "voice") return ["breeze"];
+  return [];
+}
+
+/**
+ * The stills menu: the provider's built-in model and, off FAL, its Turbo
+ * build and Krea 2 Turbo, then each still plugin it can run.
+ */
+export function imageWorkflowOptions(builtInName: string, plugins: VideoWorkflowPlugin[], provider: string): VideoWorkflowOption[] {
+  return [
+    { key: "builtin", name: builtInName, note: t("workflow.builtIn"), workflowId: null, generatorKind: "frames" },
+    ...(provider === "fal" ? [] : [{ key: "builtin:turbo", name: `${builtInName} Turbo`, note: t("workflow.builtIn"), workflowId: null, generatorKind: "frames" as const, turbo: true },
+      { key: "builtin:krea", name: t("createBar.kreaModel"), note: t("createBar.kreaNote"), workflowId: null, generatorKind: "frames" as const, stillsModel: "krea" as const }]),
+    ...plugins.map((plugin) => ({ key: plugin.id, name: plugin.name, note: t("workflow.comfyPlugin"), workflowId: plugin.id, generatorKind: "frames" as const })),
+  ];
+}
+
+const KIND_NAMES: Record<GeneratorKind, string> = {
+  references: "Reference to Video",
+  frames: "Image to Video",
+};
+
+/**
+ * The video tiers the bar offers: MiniMax H3 480p, 768p and 1088p (FAL's H3
+ * only 480p and 768p); a FAL
+ * plugin the tiers it names, each labelled with what it sends (Seedance 2.5:
+ * 480p, 720p, 1080p); a ComfyUI plugin every tier.
+ */
+export function videoQualityOptions(workflow: VideoWorkflowPlugin | null, provider?: string): Array<{ value: VideoQuality; label: string }> {
+  if (!workflow) return (provider === "fal" ? FAL_H3_VIDEO_QUALITIES : H3_VIDEO_QUALITIES).map((quality) => ({ value: quality, label: quality }));
+  return VIDEO_QUALITIES.flatMap((quality) => {
+    if (workflow?.runtime === "fal") {
+      const sent = workflow.resolutions?.[quality];
+      return sent ? [{ value: quality, label: sent }] : [];
+    }
+    return [{ value: quality, label: quality }];
+  });
+}
+
+/**
+ * The workflows the provider can run, in menu order: MiniMax H3 Reference to
+ * Video and Image to Video, each followed off FAL by its Turbo build, then
+ * each plugin once per generator it has an endpoint for. Image to Video also covers text to video: it renders from the
+ * prompt when no frame is set.
+ */
+export function videoWorkflowOptions(provider: string, plugins: VideoWorkflowPlugin[]): VideoWorkflowOption[] {
+  const options: VideoWorkflowOption[] = [];
+  for (const kind of ["references", "frames"] as const) {
+    options.push({ key: `h3:${kind}`, name: `MiniMax H3 ${KIND_NAMES[kind]}`, note: t("workflow.builtIn"), workflowId: null, generatorKind: kind });
+    if (provider !== "fal") {
+      options.push({ key: `h3:${kind}:turbo`, name: `MiniMax H3 Turbo ${KIND_NAMES[kind]}`, note: t("workflow.builtIn"), workflowId: null, generatorKind: kind, turbo: true });
+    }
+  }
+  for (const plugin of plugins) {
+    const note = plugin.runtime === "fal" ? t("workflow.falPlugin") : t("workflow.comfyPlugin");
+    const conditioning = plugin.conditioning ?? ["text"];
+    const kinds: GeneratorKind[] = [
+      ...(conditioning.includes("references") ? ["references" as const] : []),
+      ...(conditioning.some((c) => c === "frames" || c === "text") ? ["frames" as const] : []),
+    ];
+    for (const kind of kinds) {
+      options.push({
+        key: `${plugin.id}:${kind}`,
+        name: kinds.length > 1 ? `${plugin.name} ${KIND_NAMES[kind]}` : plugin.name,
+        note,
+        workflowId: plugin.id,
+        generatorKind: kind,
+      });
+    }
+  }
+  return options;
+}
+
+/**
+ * The option the bar's current state is. A shot reopened as References brings
+ * the generator with it, so this follows the state rather than a stored key;
+ * when nothing matches exactly (a plugin without that generator), the plugin's
+ * first entry stands for it.
+ */
+export function selectedVideoWorkflow(
+  options: VideoWorkflowOption[],
+  state: { workflowId: string | null; generatorKind: GeneratorKind; turbo?: boolean; stillsModel?: StillsModel | null }
+): VideoWorkflowOption | null {
+  const turbo = !!state.turbo && state.workflowId === null;
+  const stillsModel = state.workflowId === null ? state.stillsModel ?? undefined : undefined;
+  return options.find((o) => o.workflowId === state.workflowId && o.generatorKind === state.generatorKind && !!o.turbo === turbo && o.stillsModel === stillsModel)
+    ?? options.find((o) => o.workflowId === state.workflowId && o.generatorKind === state.generatorKind)
+    ?? options.find((o) => o.workflowId === state.workflowId)
+    ?? null;
+}
+
+/**
+ * The model chip's workflow, menu and label for what the bar is making.
+ *
+ * Video can render with a workflow plugin instead of the built-in model, and
+ * there the chip picks the workflow, which fixes Frames or References and the
+ * plugin; there is no separate generator toggle to disagree with it. Off FAL
+ * the built-in video and stills models are also offered as their Turbo builds,
+ * and stills can be drawn by Krea 2 Turbo or a still plugin. Speech picks
+ * between the provider's TTS, Breeze TTS 2 and Drama 3, and voices between the
+ * provider's TTS and Breeze TTS 2. The chip is a
+ * menu whenever there is more than one entry.
+ */
+export function workflowChoice(opts: {
+  isVideoMode: boolean;
+  isImageMode: boolean;
+  provider: string;
+  /** The built-in model's name: the chip's label, and the menu's first stills or speech entry. */
+  modelLabel: string;
+  /** The engines speech or voice design offers (`speechEnginesOffered`), and the one picked. */
+  speechEngines?: Array<Exclude<SpeechEngine, "qwen">>;
+  speechEngine?: SpeechEngine;
+  /** The built-in model's Turbo build is picked. */
+  turbo?: boolean;
+  /** The stills model picked in place of the provider's own. */
+  stillsModel?: StillsModel | null;
+  videoWorkflows: VideoWorkflowPlugin[];
+  imageWorkflows: VideoWorkflowPlugin[];
+  selectedWorkflowId: string | null;
+  selectedImageWorkflowId: string | null;
+  generatorKind: GeneratorKind;
+}) {
+  const activeWorkflow = opts.isVideoMode ? opts.videoWorkflows.find((w) => w.id === opts.selectedWorkflowId) ?? null : null;
+  const activeImageWorkflow = opts.isImageMode ? opts.imageWorkflows.find((w) => w.id === opts.selectedImageWorkflowId) ?? null : null;
+  const options = opts.isVideoMode ? videoWorkflowOptions(opts.provider, opts.videoWorkflows)
+    : opts.isImageMode ? imageWorkflowOptions(opts.modelLabel, opts.imageWorkflows, opts.provider)
+    : opts.speechEngines?.length ? speechModelOptions(opts.modelLabel, opts.speechEngines) : [];
+  const selected = opts.isVideoMode
+    ? selectedVideoWorkflow(options, { workflowId: activeWorkflow?.id ?? null, generatorKind: opts.generatorKind, turbo: opts.turbo })
+    : opts.isImageMode
+    ? selectedVideoWorkflow(options, { workflowId: activeImageWorkflow?.id ?? null, generatorKind: "frames", turbo: opts.turbo, stillsModel: opts.stillsModel })
+    : options.find((option) => (option.speechEngine ?? "qwen") === (opts.speechEngine ?? "qwen")) ?? null;
+  return {
+    activeWorkflow,
+    activeImageWorkflow,
+    options,
+    selected,
+    chipLabel: selected?.name ?? activeWorkflow?.name ?? opts.modelLabel,
+    showMenu: options.length > 1,
+  };
+}
+
+/** The speech and voice menu: the provider's TTS, then each engine offered beside it. */
+export function speechModelOptions(builtInName: string, engines: Array<Exclude<SpeechEngine, "qwen">>): VideoWorkflowOption[] {
+  const entries = {
+    breeze: { key: "breeze", name: t("createBar.breezeModel"), note: t("createBar.breezeNote") },
+    drama: { key: "drama", name: t("createBar.dramaModel"), note: t("createBar.dramaNote") },
+  };
+  return [
+    { key: "builtin", name: builtInName, note: t("workflow.builtIn"), workflowId: null, generatorKind: "frames" },
+    ...engines.map((engine) => ({ ...entries[engine], workflowId: null, generatorKind: "frames" as const, speechEngine: engine })),
+  ];
+}

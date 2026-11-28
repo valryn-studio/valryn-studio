@@ -1,0 +1,273 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    --font-outfit: "Outfit", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    --font-jetbrains: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+
+    /*
+      Each colour's red green blue channels, for Tailwind: a class with an
+      opacity (`bg-surface-2/70`, `border-fail/20`) needs the channels to put
+      its alpha in. Against a hex variable Tailwind writes no rule at all, and
+      every such class in the app was silently missing. Keep each pair equal.
+    */
+    --bg-rgb: 13 13 12;
+    --surface-1-rgb: 26 25 23;
+    --surface-2-rgb: 38 36 33;
+    --text-rgb: 245 243 240;
+    --accent-hover-rgb: 255 255 255;
+    --warn-rgb: 224 168 46;
+    --fail-rgb: 237 95 119;
+    --fail-ink-rgb: 200 48 77;
+    --menu-rgb: 255 255 255;
+    --menu-hover-rgb: 245 245 245;
+    --menu-press-rgb: 229 229 229;
+    --menu-ink-rgb: 23 23 23;
+    --health-rgb: 52 211 153;
+    --brass-rgb: 200 169 120;
+
+    /* Surfaces. Warm near-black ground; two lifts above it. */
+    --bg: #0d0d0c;
+    --surface-1: #1a1917;
+    --surface-2: #262421;
+
+    /* Text. Warm white, never pure #fff. Three tiers, no more. */
+    --text: #f5f3f0;
+    --text-dim: rgb(245 243 240 / 0.6);
+    /* 0.50, not the 0.38 this started at: measured in the browser, 0.38 gives
+       3.35:1 on surface-1 and fails WCAG AA. 0.48 is the threshold for 4.5:1;
+       0.50 leaves a little margin. "Faint" is a hierarchy level, not a licence
+       to be unreadable. */
+    --text-faint: rgb(245 243 240 / 0.5);
+
+    /* Separation. Dense list rows only — media and cards stay borderless. */
+    --hairline: rgb(255 255 255 / 0.07);
+    --scrim: rgb(8 8 7 / 0.72);
+
+    /* Affordance. Never encodes state.
+       Deliberately ACHROMATIC. A coloured accent reads as somebody's brand —
+       clay in particular reads as Claude — and this is a tool for looking at
+       imagery, where any UI chroma competes with the footage. Flow gets this
+       right: primary actions are a white pill with a dark label, selection is a
+       lift in grey, and the only colour anywhere is state.
+       White fill on near-black label measures 15.9:1. */
+    --accent: #f5f3f0;
+    --accent-hover: #ffffff;
+    --accent-soft: rgb(245 243 240 / 0.1);
+
+    /* State. These two and nothing else.
+       Both measured against every surface, not picked by eye:
+         warn  9.08 / 8.21 / 7.2  on bg / surface-1 / surface-2
+         fail  6.02 / 5.44 / 4.79
+       The first red tried, #d0473f, looked right and measured 3.43 on
+       surface-2 — an error colour that fails AA on the cards errors appear in.
+       Hue also matters: at 350° `fail` sits 25° off the 15° accent, where the
+       obvious #e56a60 was only 10° away and read as a second clay. */
+    --warn: #e0a82e;
+    --warn-soft: rgb(224 168 46 / 0.14);
+    --fail: #ed5f77;
+    --fail-soft: rgb(237 95 119 / 0.14);
+    /* `fail` on the white menus (card and lightbox menus): #ed5f77 measures
+       3.2:1 on #fff and fails AA there. Same 350° hue, darkened to 5.3:1. */
+    --fail-ink: #c8304d;
+
+    /* The white menus (card and lightbox action docks and their menus), the
+       one light surface. Ink measures 17.9:1 on menu, 16.4 on hover, 14.2
+       pressed; fail-ink on a fail/10 hover over menu 4.7. */
+    --menu: #ffffff;
+    --menu-hover: #f5f5f5;
+    --menu-press: #e5e5e5;
+    --menu-line: rgb(0 0 0 / 0.08);
+    --menu-ink: #171717;
+
+    /* Compute health only: a connection that is up. */
+    --health: #34d399;
+  }
+
+  html,
+  body {
+    margin: 0;
+    padding: 0;
+    background-color: var(--bg);
+    color: var(--text);
+    font-family: var(--font-outfit), "Microsoft YaHei UI", "PingFang SC", "Noto Sans CJK SC", sans-serif;
+    font-weight: 300;
+    /* Durations, costs, budget meters and ETAs update live and would jitter. */
+    font-variant-numeric: tabular-nums;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    min-height: 100vh;
+    overflow-x: hidden;
+  }
+
+  /* A full-window application, not a document in a tab: panes scroll, not the page. */
+  body {
+    overflow-y: hidden;
+  }
+
+  ::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+
+  ::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  ::-webkit-scrollbar-thumb {
+    background: var(--surface-2);
+    border-radius: 9999px;
+  }
+
+  ::-webkit-scrollbar-thumb:hover {
+    background: #35322e;
+  }
+
+  ::selection {
+    background: var(--accent-soft);
+    color: var(--text);
+  }
+
+  /* Focus is an affordance, so it wears the accent. */
+  :focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+}
+
+/*
+  Behind a clip that carries an alpha channel.
+
+  A background cutout is a black rectangle in every thumbnail, which reads as a
+  failed render rather than as transparency — and the step strip puts one in the
+  middle of the sequence, where it has to be legible at 112px. Measured from the
+  pixel format, never inferred from the operation that produced the file.
+*/
+.bg-checkerboard {
+  background-color: var(--surface-1);
+  background-image:
+    linear-gradient(45deg, var(--surface-2) 25%, transparent 25%),
+    linear-gradient(-45deg, var(--surface-2) 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, var(--surface-2) 75%),
+    linear-gradient(-45deg, transparent 75%, var(--surface-2) 75%);
+  background-size: 12px 12px;
+  background-position: 0 0, 0 6px, 6px -6px, -6px 0;
+}
+
+/* A pane that still scrolls by wheel or touch but draws no bar, where the layout fits itself to the window. */
+.scrollbar-none {
+  scrollbar-width: none;
+}
+
+.scrollbar-none::-webkit-scrollbar {
+  display: none;
+}
+
+/* Canvas wires draw themselves from the reference to the scene, then their ends appear. */
+.canvas-wire {
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
+  animation: canvas-wire-draw 700ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.canvas-wire-end {
+  opacity: 0;
+  animation: canvas-wire-end 200ms ease-out 550ms forwards;
+}
+
+@keyframes canvas-wire-draw {
+  to { stroke-dashoffset: 0; }
+}
+
+@keyframes canvas-wire-end {
+  to { opacity: 1; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .canvas-wire, .canvas-wire-end {
+    animation: none;
+    stroke-dashoffset: 0;
+    opacity: 1;
+  }
+}
+
+/*
+  The Canvas on paper (Export PDF): the same page in ink on white, landscape,
+  with nothing of the app around it. It is drawn only while printing; on screen
+  it never shows. Cast and world comes first, on pages of its own, and a scene
+  never splits across pages.
+*/
+.canvas-print {
+  display: none;
+  --bg-rgb: 255 255 255;
+  --surface-1-rgb: 244 243 240;
+  --surface-2-rgb: 232 230 226;
+  --text-rgb: 23 22 20;
+  --bg: #ffffff;
+  --surface-1: #f4f3f0;
+  --surface-2: #e8e6e2;
+  --text: #171614;
+  background: var(--bg);
+  color: var(--text);
+}
+
+/* The dim and faint tiers are tuned for dark ground; on white they need more ink to keep 4.5:1. */
+.canvas-print .text-ink-dim {
+  color: rgb(var(--text-rgb) / 0.72);
+}
+
+.canvas-print .text-ink-faint {
+  color: rgb(var(--text-rgb) / 0.62);
+}
+
+@media print {
+  /*
+    A page margin box turns off the browser's own header (date, title) or footer
+    (address, page count) on its edge, so the top holds an empty one and every
+    page's foot carries the studio address instead.
+  */
+  @page {
+    size: landscape;
+    margin: 12mm;
+
+    @top-left {
+      content: "";
+    }
+
+    @bottom-right {
+      content: "valryn@valrynstudio.com";
+      font-family: sans-serif;
+      font-size: 8pt;
+      color: rgb(23 22 20 / 0.62);
+    }
+  }
+
+  html,
+  body {
+    height: auto !important;
+    min-height: 0 !important;
+    overflow: visible !important;
+    background: #ffffff !important;
+  }
+
+  body > *:not(.canvas-print) {
+    display: none !important;
+  }
+
+  .canvas-print {
+    display: block;
+    print-color-adjust: exact;
+    -webkit-print-color-adjust: exact;
+  }
+
+  .canvas-print .canvas-scene,
+  .canvas-print .canvas-shot {
+    break-inside: avoid;
+  }
+
+  .canvas-print .canvas-break-after {
+    break-after: page;
+  }
+}

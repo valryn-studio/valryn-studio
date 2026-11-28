@@ -1,0 +1,86 @@
+# Dependencies
+/node_modules
+/.pnp
+.pnp.js
+
+# Next.js build output
+/.next/
+/out/
+
+# Application Data & Local SQLite (Backup unit is data/)
+/data/
+
+# Testing
+/coverage
+
+# Environment
+.env*.local
+.env
+
+# Logs
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# OS Files
+.DS_Store
+*.pem
+Thumbs.db
+
+# Scratch output of npm run build:check and npm run release — never the dev server's .next
+.next-build/
+.next-release/
+
+# start.bat's build — never the dev server's .next
+.next-prod/
+
+# Where the test suite is pointed so it can never touch the real log or library.
+.test-db/
+.test-media/
+.test-cache/
+.test-feedback/
+
+# Python virtualenv for the Modal app — 76 MB of vendored packages
+modal/.venv/
+modal/.uv-cache/
+modal/.uv-python/
+modal/.uv-venv/
+**/__pycache__/
+*.pyc
+
+# TypeScript incremental build cache
+*.tsbuildinfo
+
+modal/__pycache__/
+modal/**/__pycache__/
+
+# Local Claude Code state, but not the project skill or the shared dev-server configs beside it.
+.claude/*
+!.claude/skills/
+!.claude/launch.json
+
+# whisper.cpp with its weights, and DeepFilterNet: bundled in a release, fetched by their packs in a checkout
+/whisper/
+/deep-filter/
+/comfyui/
+# yt-dlp, fetched by `npm run fetch:ytdlp` and bundled in a release
+/yt-dlp/
+
+# Temporary video processing scratch directory
+/temp/
+
+# One-time orphan sweep holding area. Safe to delete once verified.
+.orphan-quarantine/
+
+# Local sprint and review notes, and scratch test output; never committed.
+.sprint-tests.log
+/sprint-*.md
+/review-*.md
+
+tmp/
+
+# A one-off QA run report; docs in git describe the current state only.
+/QA.md
+
+# The portable release: its standalone build and the assembled folder and zip (npm run release)
+/release/

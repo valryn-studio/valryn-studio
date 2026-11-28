@@ -1,0 +1,177 @@
+{
+  "name": "photo-move",
+  "type": "hyperframes:block",
+  "title": "Photo Move (archive still)",
+  "description": "A real photo filling the frame with a slow camera move across it: push in to a point, pull out from one, or pan left, right, up or down, with an optional tone (mono, sepia, faded), a place-and-date caption and a fade from or to black. For archive and public-domain photos in documentary and history films. Point the img at the photo in the project; the move lasts the composition's data-duration.",
+  "tags": [
+    "photo",
+    "archive",
+    "still",
+    "ken-burns",
+    "documentary",
+    "history",
+    "pan",
+    "zoom",
+    "push-in",
+    "cinematic",
+    "caption"
+  ],
+  "jobs": [
+    "orient",
+    "exhibit"
+  ],
+  "family": "camera",
+  "profile": "calm",
+  "duration": 6,
+  "variables": [
+    {
+      "id": "move",
+      "type": "enum",
+      "label": "Camera move",
+      "default": "push-in",
+      "options": [
+        {
+          "value": "push-in",
+          "label": "Push in toward the focus point"
+        },
+        {
+          "value": "pull-out",
+          "label": "Pull out from the focus point"
+        },
+        {
+          "value": "pan-left",
+          "label": "Travel left across the photo"
+        },
+        {
+          "value": "pan-right",
+          "label": "Travel right across the photo"
+        },
+        {
+          "value": "pan-up",
+          "label": "Travel up the photo"
+        },
+        {
+          "value": "pan-down",
+          "label": "Travel down the photo"
+        }
+      ]
+    },
+    {
+      "id": "amount",
+      "type": "number",
+      "label": "How far the move goes (extra scale)",
+      "default": 0.15,
+      "min": 0.02,
+      "max": 0.6,
+      "step": 0.01
+    },
+    {
+      "id": "focus_x",
+      "type": "number",
+      "label": "Focus point across (0 left, 1 right)",
+      "default": 0.5,
+      "min": 0,
+      "max": 1,
+      "step": 0.01
+    },
+    {
+      "id": "focus_y",
+      "type": "number",
+      "label": "Focus point down (0 top, 1 bottom)",
+      "default": 0.5,
+      "min": 0,
+      "max": 1,
+      "step": 0.01
+    },
+    {
+      "id": "ease",
+      "type": "enum",
+      "label": "Pace",
+      "default": "smooth",
+      "options": [
+        {
+          "value": "smooth",
+          "label": "Eases in and out"
+        },
+        {
+          "value": "linear",
+          "label": "Even speed"
+        }
+      ]
+    },
+    {
+      "id": "tone",
+      "type": "enum",
+      "label": "Tone",
+      "default": "original",
+      "options": [
+        {
+          "value": "original",
+          "label": "As the photo is"
+        },
+        {
+          "value": "mono",
+          "label": "Black and white"
+        },
+        {
+          "value": "sepia",
+          "label": "Sepia"
+        },
+        {
+          "value": "faded",
+          "label": "Faded print"
+        }
+      ]
+    },
+    {
+      "id": "caption",
+      "type": "string",
+      "label": "Caption (place, date or credit)",
+      "default": ""
+    },
+    {
+      "id": "fade",
+      "type": "enum",
+      "label": "Fade",
+      "default": "none",
+      "options": [
+        {
+          "value": "none",
+          "label": "None"
+        },
+        {
+          "value": "in",
+          "label": "From black"
+        },
+        {
+          "value": "out",
+          "label": "To black"
+        },
+        {
+          "value": "both",
+          "label": "From and to black"
+        }
+      ]
+    }
+  ],
+  "files": [
+    {
+      "path": "photo-move.html",
+      "target": "compositions/photo-move.html",
+      "type": "hyperframes:composition"
+    },
+    {
+      "path": "assets/photo-move-placeholder.svg",
+      "target": "compositions/assets/photo-move-placeholder.svg",
+      "type": "hyperframes:asset"
+    }
+  ],
+  "valryn": {
+    "offline": true,
+    "photo_slot": "assets/photo-move-placeholder.svg",
+    "poster": "poster.jpg",
+    "remote": [],
+    "preview": "preview.mp4",
+    "strip": "strip.jpg"
+  }
+}

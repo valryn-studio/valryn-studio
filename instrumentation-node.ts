@@ -1,0 +1,44 @@
+import { getDb } from "./src/server/db/connection";
+import { migrate } from "./src/server/db/migrate";
+import { startInstaller } from "./src/server/models/installer";
+
+/*
+  Node-runtime start-up, imported only from `instrumentation.ts`'s
+  `NEXT_RUNTIME === "nodejs"` branch. Keep every native-module import in this
+  file; anything reached from the edge bundle fails to build.
+
+  `getDb()` already migrates on the first connection, so this is not what makes
+  the schema exist. What it buys is *when* a bad schema is reported: at boot, on
+  the console, with the real error, instead of as a 500 in the browser on
+  whichever route happened to touch the database first.
+*/
+migrate(getDb());
+
+/*
+  Pick up weight installs a stopped process left behind.
+
+  This resumes work the user already asked for; it never starts an install
+  nobody requested, because a row only exists after `install_model_packs`.
+  `startInstaller` drains only if this process can take the installer lease, so
+  a second server on the same `data/` leaves the first one's download alone, and
+  only the lease holder requeues rows left `running` (models/installer.ts).
+*/
+void startInstaller(getDb()).catch((error: unknown) => {
+  console.error("The weight installer stopped:", (error as Error).message);
+});
+
+/*
+  Trim the derived caches under `data/cache/` once per start. They are rebuilt
+  on demand, and nothing else removes entries for files that changed or went.
+*/
+void (async () => {
+  const [{ pruneLuts }, { pruneLoudness }, { pruneThumbnails }] = await Promise.all([
+    import("./src/server/media/grade"),
+    import("./src/server/media/loudness"),
+    import("./src/server/project-fs/thumbs"),
+  ]);
+  const removed = (await Promise.all([pruneLuts(Date.now(), true), pruneLoudness(), pruneThumbnails()])).reduce((a, b) => a + b, 0);
+  if (removed) console.log(`Cache: removed ${removed} unused file${removed === 1 ? "" : "s"}.`);
+})().catch((error: unknown) => {
+  console.error("Cache pruning stopped:", (error as Error).message);
+});

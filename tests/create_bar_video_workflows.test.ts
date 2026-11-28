@@ -1,0 +1,108 @@
+import { describe, it, expect } from "vitest";
+import { speechEnginesOffered, selectedVideoWorkflow, videoWorkflowOptions, workflowChoice } from "../components/workspace/create-bar/video-workflows";
+
+const seedance = { id: "seedance-2-5", name: "Seedance 2.5", runtime: "fal" as const, conditioning: ["frames", "references"] as Array<"frames" | "references"> };
+
+describe("Create bar video workflow menu", () => {
+  it("offers each H3 generator, followed off FAL by its Turbo build", () => {
+    expect(videoWorkflowOptions("local", []).map((o) => [o.name, o.generatorKind, !!o.turbo])).toEqual([
+      ["MiniMax H3 Reference to Video", "references", false],
+      ["MiniMax H3 Turbo Reference to Video", "references", true],
+      ["MiniMax H3 Image to Video", "frames", false],
+      ["MiniMax H3 Turbo Image to Video", "frames", true],
+    ]);
+    expect(videoWorkflowOptions("fal", []).some((o) => o.turbo)).toBe(false);
+  });
+
+  it("selects the Turbo entry only for the built-in model", () => {
+    const options = videoWorkflowOptions("local", [{ ...seedance, runtime: "comfyui" as const }]);
+    expect(selectedVideoWorkflow(options, { workflowId: null, generatorKind: "frames", turbo: true })?.key).toBe("h3:frames:turbo");
+    expect(selectedVideoWorkflow(options, { workflowId: null, generatorKind: "frames", turbo: false })?.key).toBe("h3:frames");
+    expect(selectedVideoWorkflow(options, { workflowId: "seedance-2-5", generatorKind: "frames", turbo: true })?.turbo).toBeFalsy();
+  });
+
+  it("offers a plugin once per generator it has", () => {
+    const options = videoWorkflowOptions("fal", [seedance]);
+    expect(options.filter((o) => o.workflowId === "seedance-2-5").map((o) => [o.name, o.generatorKind])).toEqual([
+      ["Seedance 2.5 Reference to Video", "references"],
+      ["Seedance 2.5 Image to Video", "frames"],
+    ]);
+  });
+
+  it("follows the bar's state, so a reopened References shot shows its workflow", () => {
+    const options = videoWorkflowOptions("modal", []);
+    expect(selectedVideoWorkflow(options, { workflowId: null, generatorKind: "references" })?.name).toBe("MiniMax H3 Reference to Video");
+    expect(selectedVideoWorkflow(options, { workflowId: null, generatorKind: "frames" })?.name).toBe("MiniMax H3 Image to Video");
+  });
+});
+
+describe("Create bar speech engines", () => {
+  it("offers Breeze and Drama 3 for speech on every ComfyUI provider, Modal included", () => {
+    for (const provider of ["local", "modal", "runninghub"]) {
+      expect(speechEnginesOffered({ audioKind: "speech", provider }), provider).toEqual(["breeze", "drama"]);
+    }
+  });
+
+  it("offers only Breeze for voice design: Drama 3 clones a voice but designs none", () => {
+    for (const provider of ["local", "modal", "runninghub"]) {
+      expect(speechEnginesOffered({ audioKind: "voice", provider }), provider).toEqual(["breeze"]);
+    }
+  });
+
+  it("offers neither on FAL, which has no endpoint for them, or for music and sound", () => {
+    expect(speechEnginesOffered({ audioKind: "speech", provider: "fal" })).toEqual([]);
+    expect(speechEnginesOffered({ audioKind: "music", provider: "local" })).toEqual([]);
+    expect(speechEnginesOffered({ audioKind: "sfx", provider: "modal" })).toEqual([]);
+  });
+});
+
+describe("Create bar workflow choice", () => {
+  const still = { id: "flux-still", name: "Flux Still", runtime: "fal" as const };
+  const base = {
+    isVideoMode: true, isImageMode: false, provider: "fal", modelLabel: "Built-in",
+    videoWorkflows: [seedance], imageWorkflows: [still],
+    selectedWorkflowId: null, selectedImageWorkflowId: null, generatorKind: "frames" as const,
+  };
+
+  it("renders video with the built-in model until a plugin is picked", () => {
+    const choice = workflowChoice(base);
+    expect(choice.activeWorkflow).toBeNull();
+    expect(choice.showMenu).toBe(true);
+    expect(choice.chipLabel).toBe(choice.selected?.name);
+    expect(choice.selected?.workflowId).toBeNull();
+  });
+
+  it("names the picked plugin for the generator showing", () => {
+    const choice = workflowChoice({ ...base, selectedWorkflowId: "seedance-2-5", generatorKind: "references" });
+    expect(choice.activeWorkflow?.id).toBe("seedance-2-5");
+    expect(choice.chipLabel).toBe("Seedance 2.5 Reference to Video");
+  });
+
+  it("offers stills a menu led by the built-in model, with Turbo off FAL", () => {
+    const stills = { ...base, isVideoMode: false, isImageMode: true };
+    expect(workflowChoice({ ...stills, imageWorkflows: [] })).toMatchObject({ showMenu: false, chipLabel: "Built-in", activeImageWorkflow: null });
+    const local = workflowChoice({ ...stills, provider: "local", imageWorkflows: [], turbo: true });
+    expect(local.options.map((o) => o.name)).toEqual(["Built-in", "Built-in Turbo", "Krea 2 Turbo"]);
+    expect(local).toMatchObject({ showMenu: true, chipLabel: "Built-in Turbo" });
+    const choice = workflowChoice({ ...stills, selectedImageWorkflowId: "flux-still" });
+    expect(choice.options[0].name).toBe("Built-in");
+    expect(choice.activeImageWorkflow?.id).toBe("flux-still");
+    expect(choice.activeWorkflow).toBeNull();
+  });
+
+  it("offers speech and voices their engines in the menu where they apply", () => {
+    const speech = { ...base, isVideoMode: false, isImageMode: false, provider: "local", modelLabel: "Qwen3-TTS" };
+    expect(workflowChoice({ ...speech, speechEngines: [] })).toMatchObject({ showMenu: false, chipLabel: "Qwen3-TTS" });
+    const off = workflowChoice({ ...speech, speechEngines: ["breeze", "drama"], speechEngine: "qwen" });
+    expect(off.options.map((o) => o.name)).toEqual(["Qwen3-TTS", "Breeze TTS 2", "Drama 3"]);
+    expect(off).toMatchObject({ showMenu: true, chipLabel: "Qwen3-TTS" });
+    expect(workflowChoice({ ...speech, speechEngines: ["breeze", "drama"], speechEngine: "breeze" }).chipLabel).toBe("Breeze TTS 2");
+    expect(workflowChoice({ ...speech, speechEngines: ["breeze", "drama"], speechEngine: "drama" }).chipLabel).toBe("Drama 3");
+    expect(workflowChoice({ ...speech, speechEngines: ["breeze"] }).options.map((o) => o.name)).toEqual(["Qwen3-TTS", "Breeze TTS 2"]);
+  });
+
+  it("ignores a plugin picked for another kind or provider", () => {
+    expect(workflowChoice({ ...base, isVideoMode: false, isImageMode: false, selectedWorkflowId: "seedance-2-5" }).activeWorkflow).toBeNull();
+    expect(workflowChoice({ ...base, selectedWorkflowId: "gone" }).activeWorkflow).toBeNull();
+  });
+});

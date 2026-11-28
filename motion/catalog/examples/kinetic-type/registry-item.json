@@ -1,0 +1,36 @@
+{
+  "$schema": "https://hyperframes.heygen.com/schema/registry-item.json",
+  "name": "kinetic-type",
+  "type": "hyperframes:example",
+  "title": "Kinetic Type",
+  "description": "Bold kinetic typography promo",
+  "dimensions": {
+    "width": 1920,
+    "height": 1080
+  },
+  "duration": 15,
+  "files": [
+    {
+      "path": "compositions/main-graphics.html",
+      "target": "compositions/main-graphics.html",
+      "type": "hyperframes:composition"
+    },
+    {
+      "path": "index.html",
+      "target": "index.html",
+      "type": "hyperframes:composition"
+    },
+    {
+      "path": "assets/remote/67cf5a05_e134ec83a57042b38776c952da595870.mp4",
+      "target": "assets/remote/67cf5a05_e134ec83a57042b38776c952da595870.mp4",
+      "type": "hyperframes:asset"
+    }
+  ],
+  "valryn": {
+    "offline": true,
+    "poster": "poster.jpg",
+    "remote": [],
+    "preview": "preview.mp4",
+    "strip": "strip.jpg"
+  }
+}

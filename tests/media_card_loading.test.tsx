@@ -1,0 +1,26 @@
+// @vitest-environment happy-dom
+import React from 'react';
+import { afterEach, expect, it, vi } from 'vitest';
+import { act, cleanup, fireEvent, render } from '@testing-library/react';
+import { MediaCard } from '../components/ui/MediaCard';
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+it('defers offscreen previews and uses a poster until video hover', () => {
+  let intersect: (entries: Array<{ isIntersecting: boolean }>) => void;
+  vi.stubGlobal('IntersectionObserver', class {
+    constructor(callback: typeof intersect) { intersect = callback; }
+    observe() {} disconnect() {}
+  });
+  const view = render(<MediaCard title="Video" videoSrc="/take.mp4" thumbSrc="/poster.jpg" videoHoverPlay />);
+  expect(view.container.querySelector('img')).toBeNull();
+  expect(view.container.querySelector('video')).toBeNull();
+  act(() => intersect([{ isIntersecting: true }]));
+  expect(view.container.querySelector('img')).not.toBeNull();
+  expect(view.container.querySelector('video')).toBeNull();
+  fireEvent.mouseEnter(view.container.firstElementChild!);
+  expect(view.container.querySelector('video')).not.toBeNull();
+  fireEvent.mouseLeave(view.container.firstElementChild!);
+  expect(view.container.querySelector('video')).toBeNull();
+  // Scrolling away keeps the loaded poster, so scrolling back shows it at once.
+  act(() => intersect([{ isIntersecting: false }]));
+  expect(view.container.querySelector('img')).not.toBeNull();
+});

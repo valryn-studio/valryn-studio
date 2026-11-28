@@ -1,0 +1,128 @@
+import { NextResponse } from "next/server";
+import { getDb } from "@/src/server/db/connection";
+import { countPendingJobs } from "@/src/server/db/accessors/jobs";
+import { getQueueWorker } from "@/src/server/queue/worker";
+import { logError } from "@/src/server/logs";
+import { keepBudgetSpend } from "@/src/server/queue/budget";
+import {
+  deriveJobOperationalState,
+} from "@/src/server/providers/routing";
+
+const JOB_COLUMNS = `id, project_id, backend_id, type, status, params_json,
+   remote_id, progress, error, created_at, started_at, finished_at, exec_ms`;
+
+/**
+ * A job as the listings send it: its params without the ComfyUI graph. No
+ * screen reads the graph, and the Jobs table lists every job there is.
+ */
+function withoutGraph<T extends { params_json?: string }>(job: T): T {
+  try {
+    const { promptGraph, ...params } = JSON.parse(job.params_json || "{}");
+    return promptGraph === undefined ? job : { ...job, params_json: JSON.stringify(params) };
+  } catch {
+    return job;
+  }
+}
+
+export async function GET(request: Request) {
+  try {
+    const { searchParams } = new URL(request.url);
+    const projectId = searchParams.get("projectId");
+    const fullHistory = searchParams.get("history") === "all";
+
+    const db = getDb();
+    const activeQuery = projectId && fullHistory
+      ? `SELECT ${JOB_COLUMNS} FROM jobs WHERE project_id = ?
+         ORDER BY CASE status WHEN 'running' THEN 0 WHEN 'queued' THEN 1 ELSE 2 END, created_at DESC`
+      : fullHistory
+      ? `SELECT ${JOB_COLUMNS} FROM jobs
+         ORDER BY CASE status WHEN 'running' THEN 0 WHEN 'queued' THEN 1 ELSE 2 END, created_at DESC`
+      : projectId
+      ? `SELECT ${JOB_COLUMNS} FROM (
+           SELECT ${JOB_COLUMNS} FROM jobs WHERE project_id = ? AND status IN ('running', 'queued')
+           UNION ALL
+           SELECT ${JOB_COLUMNS} FROM (
+             SELECT ${JOB_COLUMNS} FROM jobs WHERE project_id = ? AND status NOT IN ('running', 'queued')
+             ORDER BY created_at DESC LIMIT 50
+           )
+         ) ORDER BY CASE status WHEN 'running' THEN 0 WHEN 'queued' THEN 1 ELSE 2 END, created_at DESC`
+      : `SELECT ${JOB_COLUMNS} FROM (
+           SELECT ${JOB_COLUMNS} FROM jobs WHERE status IN ('running', 'queued')
+           UNION ALL
+           SELECT ${JOB_COLUMNS} FROM (
+             SELECT ${JOB_COLUMNS} FROM jobs WHERE status NOT IN ('running', 'queued')
+             ORDER BY created_at DESC LIMIT 50
+           )
+         ) ORDER BY CASE status WHEN 'running' THEN 0 WHEN 'queued' THEN 1 ELSE 2 END, created_at DESC`;
+
+    const jobs = projectId
+      ? db.prepare(activeQuery).all(...(fullHistory ? [projectId] : [projectId, projectId]))
+      : db.prepare(activeQuery).all();
+
+    const enrichedJobs = (jobs as any[]).map((j) => ({
+      ...withoutGraph(j),
+      operational_state: deriveJobOperationalState(j, db),
+    }));
+
+    return NextResponse.json({
+      jobs: enrichedJobs,
+      // Counted, not derived from the capped listing above — and counted over
+      // jobs rather than shots, because image work has no shot.
+      pending: countPendingJobs(projectId, db),
+      backend: getQueueWorker().getBackendState(),
+    });
+  } catch (error: any) {
+    // A 500 here used to surface as a bare "500" in the terminal with the cause
+    // only visible by reproducing the call. Route failures belong in the log.
+    logError("queue", error?.message || "Queue request failed", error?.stack?.split("\n")[0]);
+    const status = Number(error?.statusCode || error?.status);
+    return NextResponse.json(
+      { error: error?.message || "Queue request failed" },
+      { status: status >= 400 && status < 500 ? status : 500 }
+    );
+  }
+}
+
+/*
+  The app-wide queue across every project, for the Logs drawer: the listing
+  with each job's operational state, Cancel all, and Clear history. No op
+  covers these, since ops act on one project or the studio's settings.
+  Queuing work and canceling one job are ops (`src/server/ops`), reached
+  through /api/ops by the app and the film agent alike.
+*/
+
+export async function DELETE(request: Request) {
+  try {
+    const { searchParams } = new URL(request.url);
+    if (searchParams.get("history") === "1") {
+      /*
+        Finished jobs and their cost records only; queued and running work, media and sidecars are untouched.
+        A canceled job still holding its remote id has a provider cancel pending, which recovery can send
+        only while the row exists, so it stays. Each project's budget keeps what the cleared rows spent.
+      */
+      const projectId = searchParams.get("projectId");
+      const db = getDb();
+      const scope = projectId ? " AND project_id = ?" : "";
+      const args = projectId ? [projectId] : [];
+      const kept = `SELECT id FROM jobs WHERE status IN ('queued', 'running') OR (status = 'canceled' AND remote_id IS NOT NULL)`;
+      const cleared = keepBudgetSpend(db, () => {
+        db.prepare(`DELETE FROM activity_events WHERE cost_json IS NOT NULL${scope}
+          AND (job_id IS NULL OR job_id NOT IN (${kept}))`).run(...args);
+        return db.prepare(`DELETE FROM jobs WHERE status IN ('done', 'failed', 'canceled')
+          AND NOT (status = 'canceled' AND remote_id IS NOT NULL)${scope}`).run(...args).changes;
+      });
+      return NextResponse.json({ success: true, cleared });
+    }
+    if (searchParams.get("all") === "1") {
+      const canceled = await getQueueWorker().cancelAll(searchParams.get("projectId"));
+      return NextResponse.json({ success: true, canceled });
+    }
+    // One job is canceled with the cancel_jobs op; this route clears history and cancels the whole queue.
+    return NextResponse.json({ error: "Use history=1 or all=1. Cancel one job with the cancel_jobs op." }, { status: 400 });
+  } catch (error: any) {
+    // A 500 here used to surface as a bare "500" in the terminal with the cause
+    // only visible by reproducing the call. Route failures belong in the log.
+    logError("queue", error?.message || "Queue request failed", error?.stack?.split("\n")[0]);
+    return NextResponse.json({ error: error?.message || "Queue request failed" }, { status: 500 });
+  }
+}

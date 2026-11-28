@@ -1,0 +1,40 @@
+{
+  "presets": [
+    {
+      "id": "cinematic",
+      "name": "Cinematic",
+      "prompt_prefix": "Film-grade live-action look featuring shallow depth of field, dramatic lighting, natural motion, and widescreen color grading.",
+      "avoid": "No cartoon rendering, no CGI shine, no soft dissolves, no amateur video artifacting, no oversaturated digital colors."
+    },
+    {
+      "id": "3d-animation",
+      "name": "3D Animation",
+      "prompt_prefix": "Polished CGI rendering with volumetric lighting, smooth modeled surfaces, and vibrant digital textures.",
+      "avoid": "No flat 2D lines, no low-poly assets, no plastic sheen, no live-action footage."
+    },
+    {
+      "id": "corporate",
+      "name": "Corporate",
+      "prompt_prefix": "Clean, professional commercial visuals with crisp studio lighting, modern minimalist framing, and polished real-world subjects.",
+      "avoid": "No dark moody grading, no vintage film grain, no amateur handheld shaking, no dramatic filmic shadows."
+    },
+    {
+      "id": "documentary",
+      "name": "Documentary",
+      "prompt_prefix": "Authentic archival or handheld camera aesthetic with natural grading, realistic ambient light, and gritty, candid realism.",
+      "avoid": "No pristine glossy CGI, no stylized unnatural colors, no overly smooth studio perfection."
+    },
+    {
+      "id": "anime",
+      "name": "Anime",
+      "prompt_prefix": "Classic Japanese animation style featuring crisp line work, dynamic angles, expressive eyes, and vibrant cel-shaded colors.",
+      "avoid": "No photorealism, no 3D computer graphics render, no muddy line work, no live-action artifacts."
+    },
+    {
+      "id": "social-media",
+      "name": "Social Media",
+      "prompt_prefix": "Punchy, mobile-native vertical visuals with saturated colors, close-up framing, and high-energy pacing designed for feeds.",
+      "avoid": "No muted flat colors, no wide static master shots, no slow cinematic pacing."
+    }
+  ]
+}

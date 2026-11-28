@@ -1,0 +1,6 @@
+modal>=0.70.0
+huggingface-hub>=0.26.0
+hf-xet>=0.1.0
+pillow>=10.0.0
+fastapi>=0.115.0
+python-multipart>=0.0.12

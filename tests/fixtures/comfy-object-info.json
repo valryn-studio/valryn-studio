@@ -1,0 +1,223 @@
+{
+  "comfyui_version": "0.43.0",
+  "nodes": {
+    "BasicGuider": {
+      "required": [
+        "model",
+        "conditioning"
+      ],
+      "optional": []
+    },
+    "BasicScheduler": {
+      "required": [
+        "model",
+        "scheduler",
+        "steps",
+        "denoise"
+      ],
+      "optional": []
+    },
+    "CFGGuider": {
+      "required": [
+        "model",
+        "positive",
+        "negative",
+        "cfg"
+      ],
+      "optional": []
+    },
+    "CLIPLoader": {
+      "required": [
+        "clip_name",
+        "type"
+      ],
+      "optional": [
+        "device"
+      ]
+    },
+    "CreateVideo": {
+      "required": [
+        "images",
+        "fps"
+      ],
+      "optional": [
+        "audio",
+        "bit_depth",
+        "color_space",
+        "codec"
+      ]
+    },
+    "EmptyLatentImage": {
+      "required": [
+        "width",
+        "height",
+        "batch_size"
+      ],
+      "optional": []
+    },
+    "GetVideoComponents": {
+      "required": [
+        "video"
+      ],
+      "optional": []
+    },
+    "KSamplerSelect": {
+      "required": [
+        "sampler_name"
+      ],
+      "optional": []
+    },
+    "LoadAudio": {
+      "required": [
+        "audio"
+      ],
+      "optional": []
+    },
+    "LoadImage": {
+      "required": [
+        "image"
+      ],
+      "optional": []
+    },
+    "LoadVideo": {
+      "required": [
+        "file"
+      ],
+      "optional": []
+    },
+    "MiniMaxH3AddGuide": {
+      "required": [
+        "positive",
+        "latent",
+        "frame_idx"
+      ],
+      "optional": [
+        "vae",
+        "audio_vae",
+        "image",
+        "audio"
+      ]
+    },
+    "MiniMaxH3ImageToVideo": {
+      "required": [
+        "clip",
+        "vae",
+        "prompt",
+        "width",
+        "height",
+        "length"
+      ],
+      "optional": [
+        "first_frame",
+        "last_frame"
+      ]
+    },
+    "MiniMaxH3ReferenceToVideo": {
+      "required": [
+        "clip",
+        "prompt",
+        "width",
+        "height",
+        "length",
+        "ref_image_size"
+      ],
+      "optional": [
+        "vae",
+        "audio_vae",
+        "ref_images",
+        "ref_videos",
+        "ref_video_audios",
+        "ref_audios"
+      ]
+    },
+    "QwenImage21Cache": {
+      "required": [
+        "model",
+        "device",
+        "dtype"
+      ],
+      "optional": []
+    },
+    "RandomNoise": {
+      "required": [
+        "noise_seed"
+      ],
+      "optional": []
+    },
+    "SamplerCustomAdvanced": {
+      "required": [
+        "noise",
+        "guider",
+        "sampler",
+        "sigmas",
+        "latent_image"
+      ],
+      "optional": []
+    },
+    "SaveImage": {
+      "required": [
+        "images",
+        "filename_prefix"
+      ],
+      "optional": []
+    },
+    "SaveVideo": {
+      "required": [
+        "video",
+        "filename_prefix",
+        "format"
+      ],
+      "optional": [
+        "codec"
+      ]
+    },
+    "TextEncodeQwenImage21": {
+      "required": [
+        "clip",
+        "prompt",
+        "negative_prompt",
+        "resolution",
+        "images"
+      ],
+      "optional": [
+        "vae"
+      ]
+    },
+    "UNETLoader": {
+      "required": [
+        "unet_name",
+        "weight_dtype"
+      ],
+      "optional": []
+    },
+    "VAEDecode": {
+      "required": [
+        "samples",
+        "vae"
+      ],
+      "optional": []
+    },
+    "VAEDecodeAudio": {
+      "required": [
+        "samples",
+        "vae"
+      ],
+      "optional": []
+    },
+    "VAELoader": {
+      "required": [
+        "vae_name"
+      ],
+      "optional": []
+    },
+    "VideoFrameSample": {
+      "required": [
+        "video",
+        "num_frames",
+        "strategy",
+        "seed"
+      ],
+      "optional": []
+    }
+  }
+}
