@@ -248,6 +248,11 @@ export function MediaLightbox({
     setRefStack([]);
   }, [mediaId, isOpen]);
 
+  // Each opening starts on the take itself; In context carries across the arrows, not into the next opening.
+  useEffect(() => {
+    if (isOpen) setInContext(false);
+  }, [isOpen]);
+
   // The strip keeps the open item in view as the arrows step through it.
   useEffect(() => {
     stripRef.current?.querySelector<HTMLElement>("[aria-current='true']")?.scrollIntoView({ block: "nearest", inline: "center" });
@@ -317,9 +322,11 @@ export function MediaLightbox({
   if (!isOpen) return null;
 
   const copy = (key: string, text: string) => {
-    void navigator.clipboard.writeText(text);
-    setCopied(key);
-    setTimeout(() => setCopied((current) => (current === key ? null : current)), 1500);
+    // Copied shows only once the clipboard took it; a refused write (no permission, no focus) shows nothing.
+    void navigator.clipboard.writeText(text).then(() => {
+      setCopied(key);
+      setTimeout(() => setCopied((current) => (current === key ? null : current)), 1500);
+    }, () => {});
   };
 
   // What the stage shows: the opened reference, or the media itself.

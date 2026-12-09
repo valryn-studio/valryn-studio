@@ -10,7 +10,7 @@ test('every guide topic is served with its limits filled from their canonical so
   }
   const tools = await readGuide('ops');
   expect(tools).toContain(`Takes are ${MIN_DURATION_S} to ${MAX_DURATION_S} s on Local and Modal`);
-  expect(tools).toContain(`\`timeout_seconds\` up to ${WAIT_MAX_SECONDS}`);
+  expect(tools).toContain(`\`timeout_s\` (or \`timeout_seconds\`) up to ${WAIT_MAX_SECONDS}`);
   // Upscaling runs only on this computer: neither the guide nor the ops price it on FAL.
   expect(tools).not.toMatch(/megapixel-frame/);
   for (const name of ['upscale', 'upscale_film']) {

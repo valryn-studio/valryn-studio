@@ -26,7 +26,7 @@ vi.mock("../src/server/models/installer", async (original) => ({
 
 import { migrate } from "../src/server/db/migrate";
 import { hostEntries, loadManifest, nodeArchiveUrl, type NodeEntry, type PortableEntry } from "../src/server/comfy/manifest";
-import { NODE_MARKER, WeightIntegrityError, downloadPortableEntry, hostEntryInstalled, installNodeEntry } from "../src/server/models/download";
+import { NODE_MARKER, WeightIntegrityError, downloadPortableEntry, hostEntryInstalled, installNodeEntry, nodeMarker } from "../src/server/models/download";
 import { bundledPaths, bundledStatus, startBundled, stopBundled, type BundledDeps } from "../src/server/comfy/bundled";
 import { installModelPacks } from "../src/server/ops/models";
 import { listDownloads } from "../src/server/db/accessors/model-downloads";
@@ -151,9 +151,12 @@ describe.skipIf(!windows)("installing the portable build", () => {
 describe.skipIf(!windows)("installing a custom node", () => {
   const node = () => hostEntries("comfyui").find((entry): entry is NodeEntry => entry.kind === "node" && entry.repo === "flybirdxx/ComfyUI-Qwen-TTS")!;
   const python = () => path.join(scratch, "comfyui", "ComfyUI_windows_portable", "python_embeded", "python.exe");
-  const nodeZip = (entry: NodeEntry) => zipOf({
+  /** The decoder file the manifest patches, as the pinned commit has it around the patched text. */
+  const decoder = (entry: NodeEntry, eol = "\n") => entry.patches.map((patch) => `# before\n${patch.find}\n# after\n`).join("").replace(/\n/g, eol);
+  const nodeZip = (entry: NodeEntry, files: Record<string, string> = Object.fromEntries(entry.patches.map((patch) => [patch.file, decoder(entry)]))) => zipOf({
     [`ComfyUI-Qwen-TTS-${entry.revision}/__init__.py`]: "NODE_CLASS_MAPPINGS = {}",
     [`ComfyUI-Qwen-TTS-${entry.revision}/nodes/speak.py`]: "pass",
+    ...Object.fromEntries(Object.entries(files).map(([name, text]) => [`ComfyUI-Qwen-TTS-${entry.revision}/${name}`, text])),
   });
 
   it("unpacks the pinned commit into custom_nodes, runs each pip step with the bundled Python, then writes its marker", async () => {
@@ -169,9 +172,43 @@ describe.skipIf(!windows)("installing a custom node", () => {
     // The commit's own top folder is stripped.
     expect(readFileSync(path.join(target, "nodes", "speak.py"), "utf8")).toBe("pass");
     expect(runs).toEqual(entry.pip.map((args) => ({ program: python(), args: ["-s", "-m", "pip", ...args], cwd: target })));
-    expect(readFileSync(path.join(target, NODE_MARKER), "utf8").trim()).toBe(entry.revision);
+    expect(readFileSync(path.join(target, NODE_MARKER), "utf8").trim()).toBe(nodeMarker(entry));
     expect(await hostEntryInstalled(entry, scratch)).toBe(true);
     expect(existsSync(`${target}.zip.part`)).toBe(false);
+  });
+
+  it("patches the Qwen3-TTS decoder's chunk seam, keeping the file's own line endings", async () => {
+    const entry = node();
+    // The vendored decoder's trim on both ends and its 25-code left context are what clicked at every 24 s seam.
+    expect(entry.patches.map((patch) => patch.replace).join("")).toContain("left_context_size=150");
+    expect(entry.patches.map((patch) => patch.replace).join("")).toContain("self.left_pad = 0");
+    for (const eol of ["\n", "\r\n"]) {
+      rmSync(path.join(scratch, "comfyui"), { recursive: true, force: true });
+      touch(python());
+      serve(await nodeZip(entry, Object.fromEntries(entry.patches.map((patch) => [patch.file, decoder(entry, eol)]))), false);
+      await installNodeEntry(entry, scratch, { run: async () => {} });
+      const text = readFileSync(path.join(scratch, ...entry.directory.split("/"), entry.patches[0].file), "utf8");
+      for (const patch of entry.patches) {
+        expect(text).toContain(patch.replace.replace(/\n/g, eol));
+        expect(text).not.toContain(patch.find.replace(/\n/g, eol));
+      }
+      expect(text.includes("\r\n")).toBe(eol === "\r\n");
+    }
+  });
+
+  it("refuses a commit its patch no longer matches, writing no marker", async () => {
+    const entry = node();
+    touch(python());
+    serve(await nodeZip(entry, { [entry.patches[0].file]: "def chunked_decode(self, codes):\n" }), false);
+    await expect(installNodeEntry(entry, scratch, { run: async () => {} })).rejects.toBeInstanceOf(WeightIntegrityError);
+    expect(await hostEntryInstalled(entry, scratch)).toBe(false);
+  });
+
+  it("reads a node installed before its patches as missing, so it is installed again with them", async () => {
+    const entry = node();
+    touch(scratch, ...entry.directory.split("/"), "__init__.py");
+    writeFileSync(path.join(scratch, ...entry.directory.split("/"), NODE_MARKER), `${entry.revision}\n`);
+    expect(await hostEntryInstalled(entry, scratch)).toBe(false);
   });
 
   it("writes no marker when a pip step fails, so the node reads as missing and is installed again", async () => {

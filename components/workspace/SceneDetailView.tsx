@@ -484,12 +484,14 @@ export function SceneDetailView({
           // The shot's take when it has one, else its storyboard, so a shot is never blank once drawn.
           const take = shot.current_take;
           const thumb = take?.thumb_path;
-          const storyboardUrl = !take && shot.opening_storyboard?.file_path ? mediaRequestUrl(shot.opening_storyboard.file_path) : null;
+          const storyboardUrl = !take && shot.opening_storyboard?.file_path
+            ? mediaRequestUrl(shot.opening_storyboard.file_path, shot.opening_storyboard.modified_ms)
+            : null;
           const videoUrl = take?.file_path
             ? mediaRequestUrl(take.file_path)
             : null;
           const thumbUrl = thumb
-            ? mediaRequestUrl(thumb)
+            ? mediaRequestUrl(thumb, take?.modified_ms)
             : null;
           const index = sceneShots.indexOf(shot);
           const referenceThumbs = shotReferenceThumbs(shot);

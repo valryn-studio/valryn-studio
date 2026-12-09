@@ -103,6 +103,10 @@ test('contact sheets are near-square grids within the client edge, cap every siz
 
   const frame = await generateContactSheet(root, { video_path, timestamp_s: 0.2 });
   expect(frame).toMatchObject({ width: 1280, height: 720, timestamps_s: [0.2] });
+  // Frames at the times asked, in that order.
+  const listed = await generateContactSheet(root, { video_path, timestamps_s: [0.3, 0.1, 0.2] });
+  expect(listed.timestamps_s).toEqual([0.3, 0.1, 0.2]);
+  expect(listed.columns * Math.ceil(3 / listed.columns)).toBeGreaterThanOrEqual(3);
   expect(await readdir(root)).not.toContain('.valryn-temp');
   expect(await readdir(join(root, 'unassigned', 'videos'))).toEqual(['source.mp4']);
 }, 30_000);

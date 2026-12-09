@@ -15,6 +15,14 @@ beforeEach(() => {
 afterEach(() => db.close());
 
 describe("SQLite activity history", () => {
+  it("never stores a key that provider or CLI text echoed", () => {
+    logWarn("modal", "auth failed: Authorization: Bearer abcdef1234567890", "token=ak-ABCDEFGHIJKLMNOPQRST");
+    const row = db.prepare("SELECT message, detail FROM activity_events").get() as { message: string; detail: string };
+    expect(row.message).not.toContain("abcdef1234567890");
+    expect(row.detail).not.toContain("ABCDEFGHIJKLMNOPQRST");
+    expect(row.message).toContain("[redacted]");
+  });
+
   it("keeps newest first and collapses interleaved diagnostic repeats", () => {
     for (let i = 0; i < 3; i++) {
       logWarn("backend", "not responding", "ECONNREFUSED");

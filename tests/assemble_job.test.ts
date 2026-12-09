@@ -15,6 +15,14 @@ import { getSchemaSql } from '../src/server/db/migrate';
 */
 let db: Database.Database;
 vi.mock('../src/server/db/connection', () => ({ getDb: () => db }));
+// A retired export goes to the Trash: here it is deleted, never sent to this machine's real Trash.
+vi.mock('../src/server/media/system-trash', async () => {
+  const fs = await import('node:fs');
+  return { moveManyToSystemTrash: vi.fn((paths: string[]) => {
+    for (const file of paths) if (fs.existsSync(file)) fs.unlinkSync(file);
+    return [];
+  }) };
+});
 const { registerProjectRoot } = await import('../src/server/project-fs/registry');
 const { enqueueAssemble } = await import('../src/server/queue/intake');
 const { getQueueWorker } = await import('../src/server/queue/worker');
@@ -29,6 +37,7 @@ beforeEach(async () => {
   root = await mkdtemp(join(tmpdir(), 'valryn-assemble-job-'));
   projectId = crypto.randomUUID();
   const shot = join(root, 'scenes', '01-intro', 'shots', '01-a');
+  await mkdir(join(root, 'exports'), { recursive: true });
   await mkdir(join(shot, 'takes'), { recursive: true });
   await writeFile(join(root, 'valryn.json'), JSON.stringify({ format: 1, id: projectId, name: 'Job Film',
     aspect_ratio: '16:9', video_quality: '768p', image_quality: '1080p', style_preset: 'cinematic' }));
@@ -77,6 +86,19 @@ test('a render is one job: a repeated request returns it, and the worker lands t
   const again = enqueueAssemble({ projectId, request: { mode: 'cut', zip: false }, db });
   expect(again.reused).toBe(false);
   for (const id of [again.jobId, (db.prepare("SELECT id FROM jobs WHERE json_extract(params_json, '$.request.zip') = 1").get() as { id: string }).id]) await settle(id);
+}, 60_000);
+
+test('a finished export retires renders of the same film older than the one before it', async () => {
+  for (const [name, day] of [['Job-Film-20261201-000000', 1], ['Job-Film-20261202-000000', 2]] as const) {
+    await writeFile(join(root, 'exports', `${name}.mp4`), 'mp4');
+    await writeFile(join(root, 'exports', `${name}.json`), JSON.stringify({ id: crypto.randomUUID(), kind: 'video', role: 'export', origin: 'valryn', created_at: `2026-12-0${day}T00:00:00.000Z`, settings: {} }));
+  }
+  const { jobId } = enqueueAssemble({ projectId, request: { mode: 'cut', zip: false }, db });
+  await settle(jobId);
+  const done = job(jobId);
+  expect(JSON.parse(done.result_json!).retired_exports).toEqual(['exports/Job-Film-20261201-000000.mp4']);
+  expect((await readdir(join(root, 'exports'))).filter((name) => name.endsWith('.mp4')).sort())
+    .toEqual(['Job-Film-20261202-000000.mp4', done.output_path!.slice('exports/'.length)].sort());
 }, 60_000);
 
 test('an assembly that cannot cut every shot fails with the shots it would leave out', async () => {

@@ -9,6 +9,8 @@ import sharp from 'sharp';
 import { resolveVideoDimensions } from '../comfy/dims';
 import { assembleVideo } from '../media/assemble-video';
 import { probeAudioAsync, probeVideoAsync } from '../media/probe';
+import { inParallel } from '../media/in-parallel';
+import { cachedProbe } from '../media/probe-cache';
 import type { ShotFile, SidecarFile } from './format';
 import { createJsonSync } from './atomic-write';
 import { heardSegments, type Transcript } from '../media/transcript';
@@ -156,6 +158,15 @@ export async function extractProjectFrame(root: string, options: {
   return { path: targetRel, sidecar_path: sidecarRel };
 }
 
+/** How extract_audio's prompt starts: a note on where the sound came from, not words it says. */
+const EXTRACTED_FROM = 'Audio extracted from ';
+
+/** The words a speech file was made to say (its prompt); null for other audio, a track extract_audio took from a video included. */
+export function writtenWords(sidecar: { role?: string | null; prompt?: string | null } | null | undefined): string | null {
+  const text = sidecar?.role === 'speech' ? sidecar.prompt?.trim() : undefined;
+  return text && !text.startsWith(EXTRACTED_FROM) ? text : null;
+}
+
 export async function extractProjectAudio(root: string, options: {
   video_path: string;
   target_path?: string;
@@ -213,7 +224,7 @@ export async function extractProjectAudio(root: string, options: {
     role: 'speech',
     origin: 'valryn',
     created_at: new Date().toISOString(),
-    prompt: `Audio extracted from ${options.video_path}`,
+    prompt: `${EXTRACTED_FROM}${options.video_path}`,
     references: [],
   };
   createJsonSync(absSidecar, sidecar);
@@ -264,7 +275,7 @@ export async function generateSceneSheet(root: string, options: {
     } else {
       const take = currentTake(shot);
       if (!take) continue;
-      const duration = (await probeVideoAsync(await resolveProjectPath(root, take.path))).duration_s || 1;
+      const duration = (await videoProbe(await resolveProjectPath(root, take.path))).duration_s || 1;
       for (const point of SCENE_SHEET_TAKE_POINTS) cells.push({ shot: folder, path: take.path, timestamp_s: Math.round(duration * point * 1000) / 1000 });
     }
   }
@@ -284,7 +295,7 @@ export async function generateVideosSheet(root: string, videos: string[]): Promi
     let absolute: string;
     try { absolute = await resolveProjectPath(root, video); await stat(absolute); }
     catch { throw refused(`${video} is not a file in this project.`); }
-    const probe = await probeVideoAsync(absolute);
+    const probe = await videoProbe(absolute);
     if (!probe.width || !probe.duration_s) throw refused(`${video} is not a video.`);
     const shot = shots.find((entry) => video.startsWith(`${entry.path}/`));
     for (const point of SCENE_SHEET_TAKE_POINTS) cells.push({ shot: shot ? path.posix.basename(shot.path) : '', path: video, timestamp_s: Math.round(probe.duration_s * point * 1000) / 1000 });
@@ -292,19 +303,42 @@ export async function generateVideosSheet(root: string, videos: string[]): Promi
   return tileSheet(root, cells, true);
 }
 
+/** Stills side by side, one cell each in the most square grid: storyboards or sheets from anywhere in the project, in the order given. */
+export async function generateImagesSheet(root: string, images: string[]): Promise<Awaited<ReturnType<typeof tileSheet>>> {
+  const scan = await scanProject(root);
+  const shots = scan.scenes.flatMap((scene) => scene.shots);
+  const cells: Array<{ shot: string; path: string }> = [];
+  for (const image of images) {
+    let absolute: string;
+    try { absolute = await resolveProjectPath(root, image); await stat(absolute); }
+    catch { throw refused(`${image} is not a file in this project.`); }
+    const meta = await sharp(absolute).metadata().catch(() => null);
+    if (!meta?.width || !meta.height) throw refused(`${image} is not a still image.`);
+    const shot = shots.find((entry) => image.startsWith(`${entry.path}/`));
+    cells.push({ shot: shot ? path.posix.basename(shot.path) : '', path: image });
+  }
+  return tileSheet(root, cells, false);
+}
+
+/** A video's probe, once per file version (the probe cache): a sheet of a scene reads every current take. */
+const videoProbe = (absolute: string) => cachedProbe('video', absolute, probeVideoAsync, (answer) => !!answer.duration_s);
+
+/** Frames a contact sheet reads from its videos at once: FFmpeg seeks are short and mostly wait on the disk. */
+const SHEET_FRAMES_AT_ONCE = 6;
+
 /** Cells as one JPEG grid: stills as they are, video cells as the frame at their time; `rowsOfThree` keeps each video's three frames together on a row. */
 async function tileSheet(root: string, cells: Array<{ shot: string; path: string; timestamp_s?: number }>, rowsOfThree: boolean): Promise<{ mime_type: 'image/jpeg'; data: string; width: number; height: number; columns: number;
   cells: Array<{ shot: string; path: string; timestamp_s?: number }> }> {
   const tempDir = await mkdtemp(path.join(os.tmpdir(), 'valryn-scene-sheet-'));
   try {
-    const buffers: Buffer[] = [];
-    for (const cell of cells) {
+    // Frames are read SHEET_FRAMES_AT_ONCE at a time, in the cells' order.
+    const buffers = await inParallel(cells, SHEET_FRAMES_AT_ONCE, async (cell) => {
       const absolute = await resolveProjectPath(root, cell.path);
-      if (cell.timestamp_s === undefined) { buffers.push(await readFile(absolute)); continue; }
+      if (cell.timestamp_s === undefined) return readFile(absolute);
       const frame = path.join(tempDir, `${randomUUID()}.png`);
       await execFileAsync(ffmpegPath(), ['-y', '-ss', String(cell.timestamp_s), '-i', absolute, '-frames:v', '1', '-update', '1', frame], { timeout: 15_000 });
-      buffers.push(await readFile(frame));
-    }
+      return readFile(frame);
+    });
     const meta = await sharp(buffers[0]).metadata();
     const aspect = meta.width && meta.height ? meta.width / meta.height : 16 / 9;
     // Takes keep their three frames on one row; storyboards fill the most square grid.
@@ -338,22 +372,27 @@ export async function generateContactSheet(root: string, options: {
   frame_count?: number;
   frame_width?: number;
   timestamp_s?: number;
+  /** Frames at these times, in this order, instead of evenly spaced ones. */
+  timestamps_s?: number[];
 }): Promise<{ mime_type: 'image/jpeg'; data: string; width: number; height: number; frame_width: number; frame_height: number; columns: number; timestamps_s: number[] }> {
   const absVideo = await resolveProjectPath(root, options.video_path);
   const length = await pictureLength(absVideo);
   const duration = length ?? 5;
-  const count = options.timestamp_s !== undefined ? 1 : Math.max(2, Math.min(8, Math.round(options.frame_count || 4)));
-
   const timestamps: number[] = [];
-  for (let i = 0; i < count; i++) {
-    timestamps.push(options.timestamp_s !== undefined ? frameTime(options.timestamp_s, length) : (i / (count - 1)) * Math.max(0.1, duration - 0.1));
+  if (options.timestamps_s?.length) {
+    for (const time of options.timestamps_s) timestamps.push(frameTime(time, length));
+  } else {
+    const count = options.timestamp_s !== undefined ? 1 : Math.max(2, Math.min(8, Math.round(options.frame_count || 4)));
+    for (let i = 0; i < count; i++) {
+      timestamps.push(options.timestamp_s !== undefined ? frameTime(options.timestamp_s, length) : (i / (count - 1)) * Math.max(0.1, duration - 0.1));
+    }
   }
+  const count = timestamps.length;
 
   // Frames are extracted outside the project, so a failed look leaves nothing in it.
   const tempDir = await mkdtemp(path.join(os.tmpdir(), 'valryn-sheet-'));
   try {
-    const frameBuffers: Buffer[] = [];
-    for (const time of timestamps) {
+    const frameBuffers = await inParallel(timestamps, SHEET_FRAMES_AT_ONCE, async (time) => {
       const tempFrame = path.join(tempDir, `${randomUUID()}.png`);
       const isWebm = absVideo.toLowerCase().endsWith('.webm');
       const decoderArgs = isWebm ? ['-vcodec', 'libvpx-vp9'] : [];
@@ -370,8 +409,8 @@ export async function generateContactSheet(root: string, options: {
         '1',
         tempFrame,
       ], { timeout: 15_000 });
-      frameBuffers.push(await readFile(tempFrame));
-    }
+      return readFile(tempFrame);
+    });
 
     const meta = await sharp(frameBuffers[0]).metadata();
     const aspect = meta.width && meta.height ? meta.width / meta.height : 16 / 9;

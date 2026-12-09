@@ -7,6 +7,7 @@ import {
   VIDEO_QUALITIES,
 } from '../comfy/dims';
 import { LUFS_RANGE } from '../media/loudness';
+import { SPEECH_ENGINES } from '../providers/fixtures';
 
 /** Project folder format v1. JSON Schemas are generated from these definitions. */
 const id = z.uuid();
@@ -31,6 +32,13 @@ export const MEDIA_EXTENSIONS: Record<string, 'image' | 'video' | 'audio'> = {
 /** Whether each sound is rendered in the take (native) or added in post, when valryn.json omits it. */
 export const AUDIO_POLICY_DEFAULTS = { audio_dialogue: 'post', audio_music: 'post', audio_sfx: 'native' } as const;
 
+/**
+ * Where a picture cut under speech may fall: at a pause or a punctuation mark
+ * (pause, the default), or only after a punctuation mark (punctuation).
+ */
+export const CUT_BREAKS = ['pause', 'punctuation'] as const;
+export type CutBreaks = typeof CUT_BREAKS[number];
+
 export const projectSchema = z.object({
   format: z.literal(1),
   ...entity,
@@ -44,6 +52,10 @@ export const projectSchema = z.object({
   audio_sfx: z.enum(['native', 'post']).optional(),
   /** The voice for lines no character speaks, such as narration. */
   narrator: z.lazy(() => qwenVoiceSchema).nullable().optional(),
+  /** The engine generate_speech speaks with when a call names none; qwen when omitted. */
+  speech_engine: z.enum(SPEECH_ENGINES).optional(),
+  /** Where the sync lint lets a cut under speech fall; pause when omitted. */
+  cuts_at: z.enum(CUT_BREAKS).optional(),
 }).passthrough();
 
 const assetBase = {
@@ -133,6 +145,7 @@ const transcriptSchema = z.object({
   segments: z.array(z.object({ start_s: z.number().nonnegative(), end_s: z.number().nonnegative(), text: z.string(), confidence: z.number().min(0).max(1).optional(),
     words: z.array(z.object({ word: z.string(), start_s: z.number().nonnegative(), end_s: z.number().nonnegative() })).optional() })),
   non_speech_notes: z.array(z.string()).optional(),
+  words_on_file_clock: z.boolean().optional(),
   provider: z.string(),
   model: z.string(),
   created_at: z.iso.datetime({ offset: true }),

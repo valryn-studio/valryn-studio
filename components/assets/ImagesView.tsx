@@ -41,6 +41,7 @@ export interface ProjectImageItem {
   source: string;
   source_job_id: string | null;
   created_at: string;
+  modified_ms?: number;
   asset_name?: string | null;
   asset_kind?: "character" | "location" | "object" | "storyboard" | null;
   /** The prompt that made it, recovered from its job. Null for uploads. */
@@ -684,7 +685,7 @@ export function ImagesView({
                 <MediaCard
                   key={img.id}
                   aspectRatio={aspectRatio}
-                  imgSrc={mediaUrl}
+                  imgSrc={mediaRequestUrl(img.file_path, img.modified_ms ?? img.created_at)}
                   title={mediaName(img.name)}
                   reviewScore={img.review_score}
                   isFavorite={Boolean(img.is_favorite)}

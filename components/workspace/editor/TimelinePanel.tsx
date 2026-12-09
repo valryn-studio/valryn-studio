@@ -61,16 +61,28 @@ type Drag =
   | { kind: "clip"; clip: LayerClip; mode: "move" | "length"; x0: number; delta: number }
   | { kind: "subtitle"; line: SubtitleLine; mode: "move" | "start" | "end"; x0: number; delta: number };
 
-/** One filmstrip per take and one waveform per sound, fetched once per page. */
-const peaksCache = new Map<string, Promise<{ rate: number; peaks: number[] } | null>>();
-function peaksOf(url: string) {
-  if (!peaksCache.has(url)) peaksCache.set(url, fetch(url).then((res) => (res.ok ? res.json() : null)).catch(() => null));
-  return peaksCache.get(url)!;
+/*
+  One filmstrip per take and one waveform per sound, fetched once and kept for
+  the most recent CACHE_SIZE. A failed fetch is forgotten, so a strip or
+  waveform still being made is asked for again the next time it is drawn.
+*/
+const CACHE_SIZE = 300;
+function remember<T>(cache: Map<string, Promise<T | null>>, url: string, load: () => Promise<T | null>): Promise<T | null> {
+  const known = cache.get(url);
+  if (known) { cache.delete(url); cache.set(url, known); return known; }
+  const made = load();
+  cache.set(url, made);
+  void made.then((value) => { if (value === null && cache.get(url) === made) cache.delete(url); });
+  while (cache.size > CACHE_SIZE) cache.delete(cache.keys().next().value!);
+  return made;
+}
+export const peaksCache = new Map<string, Promise<{ rate: number; peaks: number[] } | null>>();
+export function peaksOf(url: string) {
+  return remember(peaksCache, url, () => fetch(url).then((res) => (res.ok ? res.json() : null)).catch(() => null));
 }
 const stripCache = new Map<string, Promise<HTMLImageElement | null>>();
 function stripOf(url: string) {
-  if (!stripCache.has(url)) stripCache.set(url, new Promise((resolve) => { const img = new Image(); img.onload = () => resolve(img); img.onerror = () => resolve(null); img.src = url; }));
-  return stripCache.get(url)!;
+  return remember(stripCache, url, () => new Promise((resolve) => { const img = new Image(); img.onload = () => resolve(img); img.onerror = () => resolve(null); img.src = url; }));
 }
 
 /** A sound's waveform from `from` seconds into its file, drawn over `seconds` at `zoom` px/s. */
@@ -134,6 +146,9 @@ export function TimelinePanel({ projectId, timeline, clock, zoom, selection, sna
 }) {
   const t = useT();
   const scroller = useRef<HTMLDivElement>(null);
+  /** Ends a ruler scrub; called again on unmount so its window listeners never outlive the panel. */
+  const rulerDrag = useRef<(() => void) | null>(null);
+  useEffect(() => () => rulerDrag.current?.(), []);
   const playhead = useRef<HTMLDivElement>(null);
   const [drag, setDrag] = useState<Drag | null>(null);
   /** The drag as it stands, for the release handler: an edit is sent from there, never from inside a state update. */
@@ -205,9 +220,25 @@ export function TimelinePanel({ projectId, timeline, clock, zoom, selection, sna
   }, [snapPoints, snapping, zoom, fps, clock]);
 
   const timeAt = (clientX: number) => {
-    const view = scroller.current!;
+    // A pointer event can land after the panel unmounted.
+    const view = scroller.current;
+    if (!view) return clock.time;
     return Math.max(0, (clientX - view.getBoundingClientRect().left - LABEL_W + view.scrollLeft) / zoom);
   };
+
+  // Ctrl+wheel zooms. React's onWheel is passive, where preventDefault cannot stop the page zooming too.
+  useEffect(() => {
+    const view = scroller.current;
+    if (!view) return;
+    const wheel = (event: WheelEvent) => {
+      if (!event.ctrlKey && !event.metaKey) return;
+      event.preventDefault();
+      const anchor = Math.max(0, (event.clientX - view.getBoundingClientRect().left - LABEL_W + view.scrollLeft) / zoom);
+      onZoom(Math.max(2, Math.min(400, zoom * (event.deltaY < 0 ? 1.2 : 1 / 1.2))), anchor);
+    };
+    view.addEventListener("wheel", wheel, { passive: false });
+    return () => view.removeEventListener("wheel", wheel);
+  }, [zoom, onZoom]);
 
   // Drags: the pointer is captured on the window, the edit sent on release.
   useEffect(() => {
@@ -241,9 +272,12 @@ export function TimelinePanel({ projectId, timeline, clock, zoom, selection, sna
       setDrag(null);
       if (current) finish(current);
     };
+    // A cancelled pointer (a touch taken by the system, a lost capture) drops the drag without an edit.
+    const cancel = () => { dragRef.current = null; setDrag(null); };
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", up, { once: true });
-    return () => { window.removeEventListener("pointermove", move); window.removeEventListener("pointerup", up); };
+    window.addEventListener("pointercancel", cancel, { once: true });
+    return () => { window.removeEventListener("pointermove", move); window.removeEventListener("pointerup", up); window.removeEventListener("pointercancel", cancel); };
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [drag?.kind, zoom, snap]);
 
@@ -289,6 +323,13 @@ export function TimelinePanel({ projectId, timeline, clock, zoom, selection, sna
   };
 
   const parts = selectedParts(selection);
+  /** Enter or Space on a focused clip selects it, as a click does; the timeline's own keys (S, Delete) then act on it. */
+  const keySelect = (select: () => void) => (event: React.KeyboardEvent) => {
+    if (event.key !== "Enter" && event.key !== " ") return;
+    event.preventDefault();
+    event.stopPropagation();
+    select();
+  };
   const selected = (kind: "item" | "cue" | "clip", id: string | null) => !!id && parts[`${kind}s`].includes(id);
   /** A click on a clip: it alone is selected, or with Ctrl/Shift it is added or taken out; true when a drag may start. */
   const pick = (next: Selection, event: React.PointerEvent, tab?: "audio") => {
@@ -310,7 +351,9 @@ export function TimelinePanel({ projectId, timeline, clock, zoom, selection, sna
       setDropAt(null);
       if (!raw) return;
       event.preventDefault();
-      onEdit({ op: "drop", media: JSON.parse(raw) as DraggedMedia, row, at_s: snap(timeAt(event.clientX)) });
+      let media: DraggedMedia;
+      try { media = JSON.parse(raw) as DraggedMedia; } catch { return; }
+      onEdit({ op: "drop", media, row, at_s: snap(timeAt(event.clientX)) });
     },
   });
 
@@ -347,7 +390,7 @@ export function TimelinePanel({ projectId, timeline, clock, zoom, selection, sna
         const left = (clip.start_s + (isDrag && drag.mode === "move" ? drag.delta : 0)) * zoom;
         const w = Math.max(4, (clip.play_s + (isDrag && drag.mode === "length" ? drag.delta : 0)) * zoom);
         return (
-          <div key={clip.id} role="button" tabIndex={0} aria-label={t("timeline.layerClip", { name: fileLabel(clip.path) })} title={clip.note || undefined}
+          <div key={clip.id} role="button" tabIndex={0} onKeyDown={keySelect(() => onSelect({ kind: "clip", ids: [clip.id] }))} aria-label={t("timeline.layerClip", { name: fileLabel(clip.path) })} title={clip.note || undefined}
             onPointerDown={(event) => { event.stopPropagation(); if (pick({ kind: "clip", ids: [clip.id] }, event)) setDrag({ kind: "clip", clip, mode: "move", x0: event.clientX, delta: 0 }); }}
             className={`absolute top-1 bottom-1 overflow-hidden rounded-md border text-2xs cursor-grab ${selected("clip", clip.id) ? "border-accent bg-surface-2" : "border-hairline bg-surface-2/70 hover:bg-surface-2"}`}
             style={{ left, width: w }}>
@@ -365,7 +408,7 @@ export function TimelinePanel({ projectId, timeline, clock, zoom, selection, sna
       const { left, w } = itemBox(item);
       const isSelected = selected("item", item.item_id);
       return (
-        <div key={`${item.index}-${item.item_id ?? ""}`} role="button" tabIndex={0} aria-label={t("timeline.itemAria", { label: item.label, seconds: item.duration_s.toFixed(2) })}
+        <div key={`${item.index}-${item.item_id ?? ""}`} role="button" tabIndex={0} onKeyDown={keySelect(() => onSelect(item.item_id ? { kind: "item", ids: [item.item_id] } : null))} aria-label={t("timeline.itemAria", { label: item.label, seconds: item.duration_s.toFixed(2) })}
           title={item.kind === "title" ? item.edit.title : item.label}
           onPointerDown={(event) => {
             if (event.button !== 0) return;
@@ -400,7 +443,7 @@ export function TimelinePanel({ projectId, timeline, clock, zoom, selection, sna
       const { left, w } = itemBox(item);
       const muted = !!item.edit.mute;
       return (
-        <div key={`s-${item.index}`} role="button" tabIndex={0} aria-label={t(muted ? "timeline.soundOfOff" : "timeline.soundOf", { label: item.label })}
+        <div key={`s-${item.index}`} role="button" tabIndex={0} onKeyDown={keySelect(() => onSelect(item.item_id ? { kind: "item", ids: [item.item_id] } : null, false, "audio"))} aria-label={t(muted ? "timeline.soundOfOff" : "timeline.soundOf", { label: item.label })}
           title={muted ? t("timeline.soundOffTitle", { label: item.label }) : t("timeline.soundOnTitle", { label: item.label })}
           onPointerDown={(event) => { if (event.button !== 0) return; event.stopPropagation(); pick(item.item_id ? { kind: "item", ids: [item.item_id] } : null, event, "audio"); }}
           className={`absolute top-0.5 bottom-0.5 overflow-hidden rounded-md border cursor-pointer ${selected("item", item.item_id) ? "border-accent bg-surface-2" : "border-ink/15 bg-surface-2 hover:border-ink/30"} ${muted ? "opacity-30" : ""}`}
@@ -426,7 +469,7 @@ export function TimelinePanel({ projectId, timeline, clock, zoom, selection, sna
         const left = (cue.start_s + (isDrag && drag.mode === "move" ? drag.delta : 0)) * zoom;
         const w = Math.max(4, (cue.play_s + (isDrag && drag.mode === "length" ? drag.delta : 0)) * zoom);
         return (
-          <div key={cue.id} role="button" tabIndex={0} aria-label={t("timeline.cueAria", { track: track.label, name: cue.note || fileLabel(cue.path) })}
+          <div key={cue.id} role="button" tabIndex={0} onKeyDown={keySelect(() => onSelect({ kind: "cue", ids: [cue.id] }))} aria-label={t("timeline.cueAria", { track: track.label, name: cue.note || fileLabel(cue.path) })}
             onPointerDown={(event) => { event.stopPropagation(); if (pick({ kind: "cue", ids: [cue.id] }, event)) setDrag({ kind: "cue", cue, mode: "move", x0: event.clientX, delta: 0 }); }}
             className={`absolute overflow-hidden rounded-md border cursor-grab ${selected("cue", cue.id) ? "border-accent bg-surface-2" : "border-ink/15 bg-surface-2 hover:border-ink/30"}`}
             style={{ left, width: w, top: (lane.get(cue.id) ?? 0) * HEIGHTS.cue + 2, height: HEIGHTS.cue - 4 }}>
@@ -451,7 +494,7 @@ export function TimelinePanel({ projectId, timeline, clock, zoom, selection, sna
         setDrag({ kind: "subtitle", line, mode, x0: event.clientX, delta: 0 });
       };
       return (
-        <div key={line.index} role="button" tabIndex={0} aria-label={t("timeline.subtitleAria", { number: line.index + 1, text: line.text })} title={line.text} onPointerDown={grab("move")}
+        <div key={line.index} role="button" tabIndex={0} onKeyDown={keySelect(() => onSelect({ kind: "subtitle", index: line.index }))} aria-label={t("timeline.subtitleAria", { number: line.index + 1, text: line.text })} title={line.text} onPointerDown={grab("move")}
           className={`absolute top-0.5 bottom-0.5 overflow-hidden rounded-sm border px-1 text-2xs leading-5 truncate cursor-grab ${isSelected ? "border-accent bg-surface-2 text-ink" : flagged ? "border-warn/60 bg-surface-2 text-ink-dim" : "border-transparent bg-surface-2 text-ink-dim"}`}
           style={{ left: start * zoom, width: Math.max(2, (end - start) * zoom - 1) }}>
           {line.text}
@@ -475,12 +518,7 @@ export function TimelinePanel({ projectId, timeline, clock, zoom, selection, sna
 
   return (
     <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden rounded-block border border-hairline bg-surface-1 select-none">
-      <div ref={scroller} className="relative min-h-0 flex-1 overflow-auto"
-        onWheel={(event) => {
-          if (!event.ctrlKey && !event.metaKey) return;
-          event.preventDefault();
-          onZoom(Math.max(2, Math.min(400, zoom * (event.deltaY < 0 ? 1.2 : 1 / 1.2))), timeAt(event.clientX));
-        }}>
+      <div ref={scroller} className="relative min-h-0 flex-1 overflow-auto">
         <div className="relative" style={{ width: width + LABEL_W }}>
           {/* Ruler: seek by clicking or dragging. */}
           <div className="sticky top-0 z-20 flex border-b border-hairline bg-surface-1">
@@ -488,9 +526,18 @@ export function TimelinePanel({ projectId, timeline, clock, zoom, selection, sna
             <div className="relative cursor-pointer" style={{ width }}
               onPointerDown={(event) => {
                 clock.seek(timeAt(event.clientX));
+                rulerDrag.current?.();
                 const move = (e: PointerEvent) => clock.seek(timeAt(e.clientX));
+                const end = () => {
+                  window.removeEventListener("pointermove", move);
+                  window.removeEventListener("pointerup", end);
+                  window.removeEventListener("pointercancel", end);
+                  rulerDrag.current = null;
+                };
+                rulerDrag.current = end;
                 window.addEventListener("pointermove", move);
-                window.addEventListener("pointerup", () => window.removeEventListener("pointermove", move), { once: true });
+                window.addEventListener("pointerup", end);
+                window.addEventListener("pointercancel", end);
               }}>
               {scenesRow}
             </div>

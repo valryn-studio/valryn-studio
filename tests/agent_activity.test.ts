@@ -229,3 +229,34 @@ test('a project keeps its latest agent calls and drops the oldest', () => {
   expect(calls[0].op).toBe(`op_${AGENT_ACTIVITY_KEEP + 4}`);
   expect(calls.at(-1)!.op).toBe('op_5');
 });
+
+test('every op call, read or change, from the agent or the app, records its op, outcome and milliseconds, never its input', async () => {
+  const { opTimingsWritten } = await import('../src/server/ops/timing');
+  const { readFile } = await import('node:fs/promises');
+  const file = join(root, 'ops.jsonl');
+  const before = process.env.VALRYN_OP_TIMINGS;
+  process.env.VALRYN_OP_TIMINGS = file;
+  try {
+    await projectOp(projectId, 'list_jobs', {});
+    await projectOp(projectId, 'set_favorite', { media_id: 'images/none.png', favorite: true });
+    await browserCall('set_budget', { max_usd: 7.5 });
+    await opTimingsWritten();
+    const lines = (await readFile(file, 'utf8')).trim().split('\n').map((line) => JSON.parse(line));
+    expect(lines.map(({ op, ok, caller, project }) => ({ op, ok, caller, project }))).toEqual([
+      { op: 'list_jobs', ok: true, caller: 'agent', project: projectId },
+      { op: 'set_favorite', ok: false, caller: 'agent', project: projectId },
+      { op: 'set_budget', ok: true, caller: 'app', project: projectId },
+    ]);
+    for (const line of lines) expect(line.ms).toBeGreaterThanOrEqual(0);
+    expect(JSON.stringify(lines)).not.toContain('none.png');
+    expect(JSON.stringify(lines)).not.toContain('7.5');
+  } finally {
+    process.env.VALRYN_OP_TIMINGS = before;
+  }
+});
+
+test('a full op timings log moves aside under a name that keeps its own', async () => {
+  const { rotatedFile } = await import('../src/server/ops/timing');
+  expect(rotatedFile(join('logs', 'ops.jsonl'))).toBe(join('logs', 'ops.1.jsonl'));
+  expect(rotatedFile(join('logs', 'timings.log'))).toBe(join('logs', 'timings.log.1'));
+});

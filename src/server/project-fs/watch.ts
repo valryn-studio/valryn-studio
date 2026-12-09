@@ -24,6 +24,9 @@ declare global {
   var __valrynProjectWatchers: Map<string, WatchRecord> | undefined;
 }
 
+/** Valryn's own working folder in a project; nothing in it is project content. */
+const WORK_DIR = '.valryn';
+
 function records(): Map<string, WatchRecord> {
   return globalThis.__valrynProjectWatchers ??= new Map();
 }
@@ -38,8 +41,15 @@ export function watchProject(projectId: string, root: string): void {
     pending: new Set(), timer: null, version: 0, named: new Set(),
   };
   record.watcher = watch(root, { recursive: true }, (_kind, filename) => {
-    record.version++;
     const changed = filename?.toString().replaceAll('\\', '/') ?? '';
+    /*
+      Valryn's own working files (.valryn/: upscale segments, QA bundles,
+      previews, undo history) are no part of what a scan reads. Counting them
+      made every open workspace read the whole project again, several times a
+      second, while an upscale or a QA bundle wrote them.
+    */
+    if (changed === WORK_DIR || changed.startsWith(`${WORK_DIR}/`)) return;
+    record.version++;
     if (changed) record.pending.add(changed);
     if (record.timer) clearTimeout(record.timer);
     // A burst of changes is announced once; readers rebuild from the folder.

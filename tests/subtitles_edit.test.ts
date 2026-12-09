@@ -17,7 +17,7 @@ let db: Database.Database;
 vi.mock('../src/server/db/connection', () => ({ getDb: () => db }));
 const { registerProjectRoot } = await import('../src/server/project-fs/registry');
 const { resolveCut, assembleCut } = await import('../src/server/project-fs/cut');
-const { cutBase, stepCut, setSubtitles } = await import('../src/server/project-fs/cut-edit');
+const { cutBase, editCut, stepCut, setSubtitles } = await import('../src/server/project-fs/cut-edit');
 const { validateProject } = await import('../src/server/project-fs/validate');
 const { projectOp } = await import('./helpers/api');
 const { splitText } = await import('../src/server/ops/subtitles');
@@ -127,3 +127,13 @@ test('the export burns subtitles in their style, or ships them as a stream, and 
   const sidecar = JSON.parse(await readFile(join(root, soft.sidecar_path), 'utf8'));
   expect(sidecar.settings).toMatchObject({ subtitles: SRT, subtitles_burned: false, subtitles_soft: true });
 }, 120_000);
+
+test('an edit that leaves the cut unreadable changes no subtitles: it is refused before the .srt is written', async () => {
+  const before = await readFile(join(root, SRT), 'utf8');
+  await expect(editCut(root, projectId, {}, (cut, ctx) => {
+    ctx.srt(SRT)[0].text = 'Changed';
+    (cut as any).edit = 'not a list';
+  })).rejects.toMatchObject({ status: 400 });
+  expect(await readFile(join(root, SRT), 'utf8')).toBe(before);
+  expect(JSON.parse(await readFile(join(root, 'cut.json'), 'utf8'))).toEqual({ subtitles: SRT });
+});

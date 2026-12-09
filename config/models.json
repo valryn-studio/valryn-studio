@@ -827,6 +827,20 @@
           "accelerate==1.15.0"
         ]
       ],
+      "patches": [
+        {
+          "file": "qwen_tts/core/tokenizer_12hz/modeling_qwen3_tts_tokenizer_v2.py",
+          "find": "        self.left_pad = math.ceil(pad)\n        self.right_pad = pad = self.left_pad\n\n    def forward(self, hidden_state):\n        hidden_state = self.conv(hidden_state)\n        hidden_state = hidden_state[..., self.left_pad : hidden_state.shape[-1] - self.right_pad]\n",
+          "replace": "        self.left_pad = 0\n        self.right_pad = int(pad)\n\n    def forward(self, hidden_state):\n        hidden_state = self.conv(hidden_state)\n        if self.right_pad > 0:\n            hidden_state = hidden_state[..., : hidden_state.shape[-1] - self.right_pad]\n",
+          "why": "The vendored decoder trims both ends of each upsampling layer, where official Qwen3-TTS trims only the right; every decode call comes out 555 samples short, so each 300-code chunk seam cuts 23 ms out of the voice and clicks."
+        },
+        {
+          "file": "qwen_tts/core/tokenizer_12hz/modeling_qwen3_tts_tokenizer_v2.py",
+          "find": "def chunked_decode(self, codes, chunk_size=300, left_context_size=25):",
+          "replace": "def chunked_decode(self, codes, chunk_size=300, left_context_size=150):",
+          "why": "The decoder transformer looks back 72 codes and its convolutions further; 25 codes of context leave the first 50 ms after each chunk seam up to 0.22 full scale off a one-pass decode, 150 leave 0.001."
+        }
+      ],
       "platform": "win32-x64",
       "license": "Apache-2.0",
       "license_type": "open"

@@ -380,19 +380,21 @@ test('historical jobs explain absent cost without inventing GPU attempts', async
 test('list_jobs narrows by status, type, provider, batch and time, and gives each job its measured run time', async () => {
   const insert = db.prepare(`INSERT INTO jobs (id, project_id, type, status, params_json, created_at, started_at, finished_at)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`);
-  insert.run('take-local', projectId, 'video_generate', 'done', JSON.stringify({ routing: { provider: 'local' }, batch_id: 'b1' }), '2026-01-02T00:00:00Z', '2026-01-02T00:00:10Z', '2026-01-02T00:06:40Z');
+  insert.run('take-local', projectId, 'video_generate', 'done', JSON.stringify({ routing: { provider: 'local' }, batch_id: 'b1', folder: { target_id: ids.shot, target_kind: 'shot', subfolder: 'takes', role: 'take' } }), '2026-01-02T00:00:00Z', '2026-01-02T00:00:10Z', '2026-01-02T00:06:40Z');
   insert.run('take-rh', projectId, 'video_generate', 'queued', JSON.stringify({ routing: { provider: 'runninghub' }, batch_id: 'b1' }), '2026-01-03T00:00:00Z', null, null);
   insert.run('still-local', projectId, 'image_generate', 'failed', JSON.stringify({ routing: { provider: 'local' } }), '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', '2026-01-01T00:00:30Z');
   const { projectOp } = await import('./helpers/api');
-  const ids = async (filter: object) => (await projectOp(projectId, 'list_jobs', filter)).result.jobs.map((job: { id: string }) => job.id);
-  expect(await ids({})).toEqual(['take-rh', 'take-local', 'still-local']);
-  expect(await ids({ status: ['done', 'failed'] })).toEqual(['take-local', 'still-local']);
-  expect(await ids({ type: ['video_generate'], provider: 'local' })).toEqual(['take-local']);
-  expect(await ids({ batch_id: 'b1' })).toEqual(['take-rh', 'take-local']);
-  expect(await ids({ since: '2026-01-02T00:00:00Z' })).toEqual(['take-rh', 'take-local']);
-  expect(await ids({ limit: 1 })).toEqual(['take-rh']);
+  const jobIds = async (filter: object) => (await projectOp(projectId, 'list_jobs', filter)).result.jobs.map((job: { id: string }) => job.id);
+  expect(await jobIds({})).toEqual(['take-rh', 'take-local', 'still-local']);
+  expect(await jobIds({ status: ['done', 'failed'] })).toEqual(['take-local', 'still-local']);
+  expect(await jobIds({ type: ['video_generate'], provider: 'local' })).toEqual(['take-local']);
+  expect(await jobIds({ batch_id: 'b1' })).toEqual(['take-rh', 'take-local']);
+  expect(await jobIds({ since: '2026-01-02T00:00:00Z' })).toEqual(['take-rh', 'take-local']);
+  expect(await jobIds({ limit: 1 })).toEqual(['take-rh']);
   const { jobs } = (await projectOp(projectId, 'list_jobs', { batch_id: 'b1' })).result;
   expect(jobs[1]).toMatchObject({ started_at: '2026-01-02T00:00:10Z', run_seconds: 390 });
+  // Each job names the shot it works on, by id and folder.
+  expect(jobs[1].target).toEqual({ id: ids.shot, path: 'scenes/01-start/shots/01-intro' });
   expect(jobs[0]).toMatchObject({ started_at: null, run_seconds: null });
 });
 
@@ -953,6 +955,20 @@ test('a first line in a voice on FAL costs an unknown amount (its clone is unpri
   expect((fal as any).cloneVoiceWithFal).toHaveBeenCalledOnce();
 });
 
+test('two lines in the same new FAL voice running at once pay for one clone', async () => {
+  const first = await generation.generateSpeech(projectId, { shots: [ids.talk], allow_unknown_cost: true }, db);
+  const second = await generation.generateSpeech(projectId, { shots: [ids.talk], allow_unknown_cost: true, queue_behind: true }, db);
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  vi.mocked((fal as any).cloneVoiceWithFal).mockImplementation(async () => { await gate; return 'https://fal.media/speaker.safetensors'; });
+  const running = Promise.all([runJob(first.items[0].job_ids![0]), runJob(second.items[0].job_ids![0])]);
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  release();
+  const [a, b] = await running;
+  expect([a.status, b.status]).toEqual(['done', 'done']);
+  expect((fal as any).cloneVoiceWithFal).toHaveBeenCalledOnce();
+});
+
 test('speech lands in the shot audio folder in the speaker voice', async () => {
   const result = await generation.generateSpeech(projectId, { shots: [ids.talk], allow_unknown_cost: true }, db);
   expect(result.items[0]).toMatchObject({ status: 'queued', prompt: 'We must press on.' });
@@ -1101,6 +1117,16 @@ test('draft/final estimates match submitted controls, preserve prompts and seeds
   expect(JSON.parse(await readFile(join(shotDir(), 'shot.json'), 'utf8')).pinned_take).toBeUndefined();
 });
 
+test('estimate prices one named shot on the provider asked, and refuses a shot that is not there', async () => {
+  const { projectOp } = await import('./helpers/api');
+  const named = await projectOp(projectId, 'estimate', { shot: ids.shot, provider: 'fal' });
+  const listed = await generation.estimateWork(projectId, { videos: [ids.shot], provider: 'fal' }, db);
+  expect(named.result).toMatchObject({ provider: 'fal', estimate_usd: listed.estimate_usd, items: [{ kind: 'video', target: ids.shot }] });
+  expect(listed.estimate_usd).toBeGreaterThan(0);
+  const missing = await projectOp(projectId, 'estimate', { shot: 'no-such-shot', provider: 'fal' });
+  expect(missing.status).toBe(404);
+});
+
 test('a complete film session over the API selects, budgets, drafts, waits, pins and previews', async () => {
   const { projectOp, studioOp } = await import('./helpers/api');
   const { probeVideoAsync } = await import('../src/server/media/probe');
@@ -1122,12 +1148,16 @@ test('a complete film session over the API selects, budgets, drafts, waits, pins
   const draft = await call('generate_videos', { project: projectId, shots: [ids.shot], quality: 'draft', seed: 92 });
   const jobId = draft.items[0].job_ids[0];
   expect((await call('get_budget', { project: projectId })).committed_usd).toBeGreaterThan(0);
-  const wait = call('wait_for_jobs', { project: projectId, job_ids: [jobId], timeout_seconds: generation.WAIT_MAX_SECONDS, mode: 'all' });
+  const wait = call('wait_for_jobs', { project: projectId, job_ids: [jobId], timeout_s: generation.WAIT_MAX_SECONDS, mode: 'all' });
   const done = await runJob(jobId);
   expect((await wait).jobs[0]).toMatchObject({ id: jobId, status: 'done' });
   const sidecar = JSON.parse(await readFile(join(root, done.output_path.replace(/\.mp4$/, '.json')), 'utf8'));
   expect(sidecar.settings.render_preset).toBe('draft');
   expect(await call('pin_take', { project: projectId, shot_id: '01-start/01-intro', take_id: sidecar.id })).toMatchObject({ take_id: sidecar.id });
+  // pin_take names a take as update_item does: take, by file name too.
+  expect(await call('pin_take', { project: projectId, shot_id: '01-start/01-intro', take: 'take-01' })).toMatchObject({ take_id: sidecar.id });
+  expect((await projectOp(projectId, 'pin_take', { shot_id: '01-start/01-intro', take: 'take-09' })).error?.message).toMatch(/take-09 is not a take of this shot/);
+  expect((await projectOp(projectId, 'wait_for_jobs', { job_ids: [jobId], timeout_s: 1, timeout_seconds: 2 })).error?.message).toMatch(/not both/);
   const preview = await call('preview_scene', { project: projectId, scene_id: ids.scene });
   expect(preview).toMatchObject({ disposable: true });
   expect(preview.missing).toContainEqual({ shot_id: ids.talk, take: true, speech: true });
@@ -1140,6 +1170,13 @@ test('a complete film session over the API selects, budgets, drafts, waits, pins
   expect(sheet.path).toMatch(/^\.valryn\/previews\/[^/]+\/take-01-sheet\.jpg$/);
   expect(sheet.absolute_path).toBe(join(root, sheet.path));
   expect((await sharp(join(root, sheet.path)).metadata()).format).toBe('jpeg');
+  // Stills side by side, one cell each; a video named as a still is refused.
+  await mkdir(join(root, 'unassigned', 'images'), { recursive: true });
+  for (const name of ['board-1.png', 'board-2.png']) await sharp({ create: { width: 160, height: 90, channels: 3, background: '#336699' } }).png().toFile(join(root, 'unassigned', 'images', name));
+  const boards = await call('contact_sheet', { project: projectId, images: ['unassigned/images/board-1.png', 'unassigned/images/board-2.png'] });
+  expect(boards.cells.map((cell: { path: string }) => cell.path)).toEqual(['unassigned/images/board-1.png', 'unassigned/images/board-2.png']);
+  expect(boards.path).toMatch(/images-[0-9a-f]{8}-sheet\.jpg$/);
+  expect((await projectOp(projectId, 'contact_sheet', { images: [done.output_path] })).error?.message).toMatch(/is not a still image/);
   const budget = await call('get_budget', { project: projectId });
   expect(budget.committed_usd).toBe(0);
   expect(budget.spent_usd).toBeGreaterThan(0);
@@ -1268,6 +1305,29 @@ test('one long SQLite wait resolves a job at 120 seconds', async () => {
   } finally { vi.useRealTimers(); }
 });
 
+test('a wait returns as soon as the queue reports its job finished, not at the next read', async () => {
+  const jobId = (await generation.generateImages(projectId, { targets: ['Hero'] }, db)).items[0].job_ids![0];
+  const subscribed = vi.spyOn(getQueueWorker(), 'subscribe');
+  const wait = generation.waitForJobs(projectId, [jobId], 30, db);
+  // The wait has read SQLite once and is listening for the queue; its next read is a second away.
+  await vi.waitFor(() => expect(subscribed).toHaveBeenCalled(), { interval: 5 });
+  db.prepare("UPDATE jobs SET status = 'done' WHERE id = ?").run(jobId);
+  getQueueWorker().notify({ jobId, status: 'done' });
+  const early = await Promise.race([wait, new Promise((resolve) => setTimeout(() => resolve('still waiting'), 300))]);
+  expect(early).toMatchObject({ complete: true, jobs: [{ id: jobId, status: 'done' }] });
+});
+
+test('a wait whose request is dropped ends at once, not at its next read', async () => {
+  const jobId = (await generation.generateImages(projectId, { targets: ['Hero'] }, db)).items[0].job_ids![0];
+  const subscribed = vi.spyOn(getQueueWorker(), 'subscribe');
+  const controller = new AbortController();
+  const wait = generation.waitForJobs(projectId, [jobId], 30, db, { signal: controller.signal });
+  await vi.waitFor(() => expect(subscribed).toHaveBeenCalled(), { interval: 5 });
+  controller.abort();
+  const early = await Promise.race([wait.then(() => 'returned', (error: Error) => error.message), new Promise((resolve) => setTimeout(() => resolve('still waiting'), 300))]);
+  expect(early).toBe('Wait canceled.');
+});
+
 test('wait_for_jobs waits for every job by default; mode any returns at the first', async () => {
   const first = (await generation.generateImages(projectId, { targets: ['Hero'] }, db)).items[0].job_ids![0];
   const second = (await generation.generateImages(projectId, { targets: ['House'] }, db)).items[0].job_ids![0];
@@ -1320,7 +1380,7 @@ test('pinning through the op and direct owner edits agree with what the app show
   owner.pinned_take = 'takes/take-02.mp4';
   await writeFile(join(shotDir(), 'shot.json'), JSON.stringify(owner));
   await agrees('00000000-0000-4000-8000-000000000002');
-  await expect(pinTake(projectId, ids.talk, '00000000-0000-4000-8000-000000000001', db)).rejects.toThrow('belong');
+  await expect(pinTake(projectId, ids.talk, '00000000-0000-4000-8000-000000000001', db)).rejects.toThrow('is not a take of this shot');
 });
 
 test('audio in a scene folder without a music or SFX role lists as other audio, never as speech', async () => {
@@ -1529,6 +1589,17 @@ test('cancel_jobs refuses a job of another project', async () => {
   expect(queued.results).toEqual([expect.objectContaining({ id: 'mine-queued', canceled: true, was: 'queued', started: false })]);
   expect(jobRow('mine-running').status).toBe('running');
   expect(jobRow('foreign').status).toBe('queued');
+});
+
+test('cancel_jobs all cancels queued work before running work, so a freed slot is never handed to a job about to be canceled', async () => {
+  const insert = db.prepare("INSERT INTO jobs (id, project_id, type, status, params_json, created_at, started_at) VALUES (?, ?, 'image_generate', ?, '{}', ?, ?)");
+  insert.run('later-queued', projectId, 'queued', '2026-01-02', null);
+  insert.run('earlier-running', projectId, 'running', '2026-01-01', '2026-01-01');
+  const { getQueueWorker } = await import('../src/server/queue/worker');
+  const order: string[] = [];
+  vi.spyOn(getQueueWorker(), 'cancelJob').mockImplementation(async (id: string) => { order.push(id); return true; });
+  await generation.cancelJobs(projectId, { all: true }, db);
+  expect(order).toEqual(['later-queued', 'earlier-running']);
 });
 
 test('a references shot mixes a storyboard, cast stills and an audio file, numbered cast first then files in listed order', async () => {
@@ -1784,6 +1855,10 @@ test('a generate call returns a batch id for the jobs it queued, and wait_for_jo
   expect(waited.jobs.map((job) => job.id).sort()).toEqual([...jobIds].sort());
   expect(waited.jobs[0]).toMatchObject({ batch_id: result.batch_id, provider: 'fal' });
   await expect(generation.waitForJobs(projectId, [], 1, db, { batchIds: ['no-such-batch'] })).rejects.toThrow('No job of this project has batch_id');
+  // The short ids ops print stand for the whole ones.
+  const short = await generation.waitForJobs(projectId, [], 1, db, { batchIds: [result.batch_id!.slice(0, 8)] });
+  expect(short.jobs.map((job) => job.id).sort()).toEqual([...jobIds].sort());
+  expect((await generation.waitForJobs(projectId, [jobIds[0].slice(0, 8)], 1, db)).jobs.map((job) => job.id)).toEqual([jobIds[0]]);
   await expect(generation.waitForJobs(projectId, [], 1, db)).rejects.toThrow('job_ids or batch_ids');
   // A call that queues nothing has no batch.
   expect(await generation.generateImages(projectId, { targets: ['Hero'], allow_unknown_cost: true }, db)).not.toHaveProperty('batch_id');

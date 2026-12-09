@@ -6,7 +6,7 @@ import { Dialog } from "../ui/Dialog";
 import { Icon, ICON_STROKE } from "../ui/icons";
 import { callOp } from "../ui/ops";
 import { subscribeQueueEvents } from "../ui/queue-state";
-import { useLanguage, useT, type MessageKey } from "@/src/i18n";
+import { useLanguage, useT, type MessageKey, uiLocale } from "@/src/i18n";
 import type { AgentCall, CallSubject } from "@/src/server/logs";
 import { ACTIVITY_FILTERS, activityOp, matchesFilter, rowPlace, type ActivityFilter, type ActivityOpName } from "./activity-ops";
 import type { Place } from "./places";
@@ -210,7 +210,7 @@ function ActivityItem({ row, showTime, nameOf, onGo }: {
         {!row.ok && <span className="block text-2xs leading-4 text-warn">{!row.code || row.code === "refused" ? t("activity.refusedBare") : t("activity.refused", { code: row.code })}</span>}
       </span>
       {place && <Icon.arrowRight size={12} strokeWidth={ICON_STROKE} className="mt-0.5 flex-none text-ink-dim opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100" aria-hidden />}
-      <time dateTime={row.at} title={new Date(row.at).toLocaleString()} className="w-9 flex-none text-right text-2xs leading-4 tabular-nums text-ink-dim">{showTime ? clock(row.at) : ""}</time>
+      <time dateTime={row.at} title={new Date(row.at).toLocaleString(uiLocale())} className="w-9 flex-none text-right text-2xs leading-4 tabular-nums text-ink-dim">{showTime ? clock(row.at) : ""}</time>
     </>
   );
   const className = "group flex w-full items-start gap-2.5 rounded px-2 py-1.5 text-left hover:bg-surface-2/50";

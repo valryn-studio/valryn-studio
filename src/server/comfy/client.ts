@@ -91,7 +91,8 @@ export function assertBackendUrl(url: string, carriesModalCredentials = false): 
 export function modalControlPlaneOrigin(backendUrl: string): string | null {
   let url: URL;
   try { url = new URL(backendUrl); } catch { return null; }
-  if (!url.hostname.endsWith(".modal.run") || !/--valryn-studio-/i.test(url.hostname)) return null;
+  // Modal credentials go only to HTTPS *.modal.run.
+  if (url.protocol !== "https:" || !url.hostname.endsWith(".modal.run") || !/--valryn-studio-/i.test(url.hostname)) return null;
   url.hostname = url.hostname.replace(/--valryn-studio-[^.]+/i, "--valryn-studio-job-control");
   return url.origin;
 }

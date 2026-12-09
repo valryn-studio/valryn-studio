@@ -81,6 +81,8 @@ export interface ImageRecord {
   prompt: string | null;
   seed: number | null;
   created_at: string;
+  /** File modification time in ms, used to version card image URLs past Next.js's image cache. */
+  modified_ms: number;
   /** Project-relative path. */
   path: string;
   sidecar: SidecarFile | null;
@@ -117,6 +119,8 @@ export interface GenerationRecord {
   seed: number | null;
   job_id: string | null;
   created_at: string;
+  /** File modification time in ms, used to version card thumbnail URLs past Next.js's image cache. */
+  modified_ms: number;
   path: string;
   sidecar: SidecarFile | null;
   /** The film agent's review score (review_media), or null before one. */
@@ -354,6 +358,7 @@ export function buildModel(projectId: string, scan: ScannedProject, script: stri
       source: media.sidecar?.origin === 'valryn' ? 'generation' : 'upload', source_job_id: media.sidecar?.job_id ?? null,
       prompt: media.sidecar?.prompt ?? null, seed: media.sidecar?.seed ?? null,
       created_at: media.sidecar?.created_at ?? iso(media.modifiedMs),
+      modified_ms: Math.floor(media.modifiedMs),
       path: media.path, sidecar: media.sidecar, review_score: media.sidecar?.review?.score ?? null,
     });
   };
@@ -407,6 +412,7 @@ export function buildModel(projectId: string, scan: ScannedProject, script: stri
         : typeof sidecar.prompt_mode === 'string' ? sidecar.prompt_mode : null,
       model_id: sidecar.model ?? null, seed: sidecar.seed ?? null, job_id: sidecar.job_id ?? null,
       created_at: sidecar.created_at ?? iso(media.modifiedMs),
+      modified_ms: Math.floor(media.modifiedMs),
       path: media.path, sidecar: media.sidecar, review_score: media.sidecar?.review?.score ?? null,
     });
   };

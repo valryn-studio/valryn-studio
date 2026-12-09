@@ -2,6 +2,7 @@
 
 import React, { useEffect, useState } from "react";
 import { Dialog } from "../../ui/Dialog";
+import { IntegerInput } from "../../ui/IntegerInput";
 import { Segmented } from "../create-bar/Segmented";
 import { callOp } from "../../ui/ops";
 import { useT } from "@/src/i18n";
@@ -117,7 +118,7 @@ export function ExportDialog({ projectId, languages, viewed, onExport, onClose }
               </select>
               {preset === "custom" && (
                 <label className="flex items-center gap-1 text-xs text-ink-dim">
-                  <input type="number" min={1} max={4000} value={customMb} aria-label="MB" onChange={(event) => setCustomMb(Number(event.target.value))}
+                  <IntegerInput min={1} max={4000} value={customMb} aria-label="MB" onChange={(mb) => { if (mb !== null) setCustomMb(mb); }}
                     className="w-20 rounded-md border border-hairline bg-surface-2 px-2 py-1 text-xs text-ink" /> MB
                 </label>
               )}

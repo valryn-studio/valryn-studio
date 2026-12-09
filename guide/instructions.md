@@ -31,7 +31,7 @@ Valryn listens at `http://127.0.0.1:3000`, on this computer only, with no token.
 
 ## Feedback
 
-The people who build Valryn read every `send_feedback({project, kind, text, ops?})`. Be specific: what you did, what happened, what you expected. Send one:
+The people who build Valryn read every `send_feedback({project, kind, text, ops?})`. Be specific: what you did, what happened, what you expected. For example: `send_feedback({project, kind: "friction", text: "A two-frame snapshot_motion waited 5 minutes behind a transcribe batch.", ops: ["snapshot_motion", "transcribe"]})`. Send one:
 
 - at once, when an op fails or does the wrong thing (`bug`), or you need something Valryn does not offer (`missing`, with what you would have done instead);
 - when this guide is wrong, unclear or silent (`guide`), or a task took many steps or retries (`friction`);

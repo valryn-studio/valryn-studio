@@ -42,3 +42,24 @@ test.skipIf(process.platform !== 'win32')('one watcher survives duplicate open a
   expect(events[2].paths).toContain('script.md');
   unsubscribe();
 });
+
+test.skipIf(process.platform !== 'win32')("Valryn's own working files are no project change: no event, and cached reads stay valid", async () => {
+  const { projectChangeVersion } = await import('../src/server/project-fs/watch');
+  const root = await mkdtemp(join(tmpdir(), 'valryn-project-watch-'));
+  roots.push(root);
+  const id = crypto.randomUUID();
+  ids.push(id);
+  await mkdir(join(root, '.valryn', 'upscale', 'seg'), { recursive: true });
+  watchProject(id, root);
+  const events: ProjectChange[] = [];
+  const unsubscribe = subscribeProjectChanges(id, (event) => events.push(event));
+  const version = projectChangeVersion(id, root);
+  await Promise.all(Array.from({ length: 20 }, (_, index) => writeFile(join(root, '.valryn', 'upscale', 'seg', `part-${index}.mp4`), 'x')));
+  await new Promise((resolve) => setTimeout(resolve, 650));
+  expect(events).toHaveLength(0);
+  expect(projectChangeVersion(id, root)).toBe(version);
+  await writeFile(join(root, 'script.md'), 'A line.');
+  await new Promise((resolve) => setTimeout(resolve, 650));
+  expect(events).toHaveLength(1);
+  unsubscribe();
+});

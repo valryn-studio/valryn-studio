@@ -92,7 +92,10 @@ test('check_sound names the cue a click in an export falls on, unmuted sound und
   await run('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'color=c=blue:s=320x180:r=24', '-i', voice, '-t', '4.5', '-filter_complex', '[1:a]adelay=1500:all=1,apad[a]', '-map', '0:v', '-map', '[a]',
     '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '256k', join(root, 'exports', 'film.mp4')]);
   const checked = (await projectOp(projectId, 'check_sound', {})).result;
-  expect(checked).toMatchObject({ export: 'exports/film.mp4', stale: false, sound_under: [{ item_id: item, under: ['narration'] }], freezes: [{ item_id: item, at_s: 4, freeze_s: 0.5 }] });
+  expect(checked).toMatchObject({ export: 'exports/film.mp4', stale: false, sound_under: [{ item_id: item, under: ['narration'] }], freezes: [{ item_id: item, at_s: 4, freeze_s: 0.5 }],
+    voice_overlaps: [], without_music: [] });
+  // The 4.5 s film (its take and a 0.5 s hold) has no music: one stretch without it, once the shortest listed is shorter.
+  expect((await projectOp(projectId, 'check_sound', { music_gap_s: 3 })).result.without_music).toEqual([{ from_s: 0, to_s: 4.5, length_s: 4.5 }]);
   const click = checked.clicks.find((entry: { at_s: number }) => Math.abs(entry.at_s - 2.5) < 0.03);
   expect(click).toMatchObject({ items: [{ item_id: item }], cues: [{ kind: 'narration', path: 'cut/audio/vo.wav' }] });
   expect(click.cues[0].at_in_file_s).toBeCloseTo(1, 1);

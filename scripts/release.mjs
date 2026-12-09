@@ -55,6 +55,7 @@ export const RUNTIME_PATHS = [
   "templates",
   "src/server/db/schema.sql",
   "scripts/motion-render.mjs",
+  "scripts/motion-fence.mjs",
   "scripts/auk-enhance.py",
   "scripts/choose-folder.ps1",
   "scripts/open-when-ready.bat",
@@ -75,8 +76,12 @@ export const RUNTIME_PATHS = [
  * and Next's per-route `.nft.json` traces, which the server never reads and
  * which list file names from the whole checkout, `data/` included.
  * `public/` is the publishing kit, `deny.txt` included; the app serves nothing from it.
+ * Tool caches (pytest, mypy, ruff, Next's build and image cache) are leftovers
+ * from running things in this checkout, and a stale image cache would be served.
  */
-const NEVER = [/\.nft\.json$/, /^public(\/|$)/, /^data(\/|$)/, /(^|\/)\.venv(\/|$)/, /(^|\/)\.uv-[^/]+(\/|$)/, /(^|\/)__pycache__(\/|$)/, /\.(key|db|db-wal|db-shm|pem|env)$/i, /(^|\/)\.env/];
+const NEVER = [/\.nft\.json$/, /^public(\/|$)/, /^data(\/|$)/, /(^|\/)\.venv(\/|$)/, /(^|\/)\.uv-[^/]+(\/|$)/, /(^|\/)__pycache__(\/|$)/,
+  /(^|\/)\.(pytest|mypy|ruff)_cache(\/|$)/, new RegExp(`^${DIST.replace(".", "\\.")}/cache(/|$)`),
+  /\.(key|db|db-wal|db-shm|pem|env)$/i, /(^|\/)\.env/];
 
 /** The top level of Next's standalone output that the release keeps. Anything else it traced is dropped. */
 const STANDALONE_KEEP = new Set(["server.js", "package.json", "node_modules", DIST]);

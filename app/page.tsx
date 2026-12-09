@@ -15,7 +15,7 @@ import { Wordmark } from "@/components/ui/Wordmark";
 import { SettingsDrawer } from "@/components/settings/SettingsDrawer";
 import type { ProviderKind } from "@/components/settings/providers/ProviderDetail";
 import { LogsDrawer } from "@/components/logs/LogsDrawer";
-import { useT, useTx } from "@/src/i18n";
+import { useT, useTx, uiLocale } from "@/src/i18n";
 import { stylePresetKey } from "@/src/i18n/style-presets";
 import { VIDEO_QUALITIES } from "@/src/server/comfy/dims";
 
@@ -388,10 +388,11 @@ export default function ProjectsPage() {
 
             <form onSubmit={handleSaveEdit} className="space-y-4">
               <div>
-                <label className="block text-2xs text-ink-dim uppercase tracking-wider mb-1.5">
+                <label htmlFor="edit-project-name" className="block text-2xs text-ink-dim uppercase tracking-wider mb-1.5">
                   {t('common.name')}
                 </label>
                 <input
+                  id="edit-project-name"
                   type="text"
                   required
                   value={editName}
@@ -408,7 +409,7 @@ export default function ProjectsPage() {
                     <p className="min-w-0 flex-1 px-3.5 py-2 rounded-block bg-surface-2 border border-hairline text-xs font-mono text-ink-dim break-all select-text">
                       {editProject.absolute_path}
                     </p>
-                    <button type="button" onClick={() => navigator.clipboard.writeText(editProject.absolute_path!)}
+                    <button type="button" onClick={() => void navigator.clipboard.writeText(editProject.absolute_path!).catch(() => {})}
                       className="px-3 py-2 rounded-full bg-surface-2 border border-hairline hover:border-ink-faint text-xs text-ink-dim hover:text-ink">
                       {t('common.copy')}
                     </button>
@@ -425,6 +426,7 @@ export default function ProjectsPage() {
                     <button
                       type="button"
                       key={ratio}
+                      aria-pressed={editAspectRatio === ratio}
                       onClick={() => setEditAspectRatio(ratio)}
                       className={`py-2 rounded-block text-xs font-mono border transition-all ${
                         editAspectRatio === ratio
@@ -447,6 +449,7 @@ export default function ProjectsPage() {
                     <button
                       type="button"
                       key={tier}
+                      aria-pressed={editVideoQuality === tier}
                       onClick={() => setEditVideoQuality(tier)}
                       className={`py-2 rounded-block text-xs font-mono border transition-all ${
                         editVideoQuality === tier
@@ -469,6 +472,7 @@ export default function ProjectsPage() {
                     <button
                       type="button"
                       key={tier}
+                      aria-pressed={editImageQuality === tier}
                       onClick={() => setEditImageQuality(tier)}
                       className={`py-2 rounded-block text-xs font-mono border transition-all ${
                         editImageQuality === tier
@@ -483,10 +487,11 @@ export default function ProjectsPage() {
               </div>
 
               <div>
-                <label className="block text-2xs text-ink-dim uppercase tracking-wider mb-1.5">
+                <label htmlFor="edit-project-style" className="block text-2xs text-ink-dim uppercase tracking-wider mb-1.5">
                   {t('common.stylePreset')}
                 </label>
                 <select
+                  id="edit-project-style"
                   value={editStylePreset}
                   onChange={(e) => setEditStylePreset(e.target.value)}
                   className="w-full px-3.5 py-2 rounded-block bg-surface-2 border border-hairline text-xs text-ink focus:outline-none focus:border-ink-faint"
@@ -671,9 +676,9 @@ function ProjectCard({ project: p, onEdit, onRemove }: { project: ProjectSummary
       </div>
 
       <a href={`/workspace/${p.id}`} className="block">
-        <div className="mt-6 pt-3 border-t border-hairline flex items-center justify-between text-xs text-ink-faint">
-          <span>{!p.unavailable && projectCounts(p, t)}</span>
-          <span>{p.last_opened_at ? t('home.openedOn', { date: new Date(p.last_opened_at).toLocaleDateString() }) : ''}</span>
+        <div className="mt-6 pt-3 border-t border-hairline flex items-center justify-between gap-3 text-xs text-ink-faint">
+          <span className="min-w-0 truncate">{!p.unavailable && projectCounts(p, t)}</span>
+          <span>{p.last_opened_at ? t('home.openedOn', { date: new Date(p.last_opened_at).toLocaleDateString(uiLocale()) }) : ''}</span>
         </div>
       </a>
     </div>
@@ -694,7 +699,7 @@ function ProjectTile({ project: p, sort, showFolder, onEdit, onRemove }: { proje
         {p.unavailable
           ? <p className="text-2xs text-warn">{t('home.folderUnavailable')}</p>
           : <p className="truncate text-2xs text-ink-faint">{projectCounts(p, t)}</p>}
-        <p className="text-2xs text-ink-faint">{date ? t(sort === 'created' ? 'home.createdOn' : 'home.openedOn', { date: new Date(date).toLocaleDateString() }) : ''}</p>
+        <p className="text-2xs text-ink-faint">{date ? t(sort === 'created' ? 'home.createdOn' : 'home.openedOn', { date: new Date(date).toLocaleDateString(uiLocale()) }) : ''}</p>
       </a>
       <ProjectActions project={p} onEdit={onEdit} onRemove={onRemove}
         className="absolute top-2 right-2 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity z-10" />

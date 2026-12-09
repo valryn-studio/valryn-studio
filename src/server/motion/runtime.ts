@@ -7,12 +7,16 @@ import path from 'node:path';
   GSAP and its plugins (the install's own `gsap` package, every plugin free
   since 3.13), the vendored fonts (motion/fonts/, npm run motion:fonts) with
   their stylesheet at /_valryn/fonts/fonts.css, and the vendored libraries and
-  map data (motion/lib/, npm run motion:libs). Nothing else is served.
+  map data (motion/lib/, npm run motion:libs), and Valryn's own helpers
+  (MOTION_KIT: surface.js maps flat content onto a surface in a photo, in
+  perspective). Nothing else is served.
 */
 
 const GSAP_DIST = path.resolve(process.cwd(), 'node_modules', 'gsap', 'dist');
 export const MOTION_FONTS_DIR = path.resolve(process.cwd(), 'motion', 'fonts');
 export const MOTION_LIB_DIR = path.resolve(process.cwd(), 'motion', 'lib');
+/** Valryn's own composition helpers, served at /_valryn/<file>. */
+export const MOTION_KIT = [path.resolve(process.cwd(), 'motion', 'valryn', 'surface.js')];
 
 /**
  * Libraries and map data served at /_valryn/lib/<name>/<file> (motion/lib/,
@@ -49,6 +53,7 @@ export async function stageRuntime(root: string): Promise<void> {
   const target = path.join(root, '_valryn');
   await mkdir(target, { recursive: true });
   for (const name of gsapScripts()) await copyFile(path.join(GSAP_DIST, name), path.join(target, name));
+  for (const file of MOTION_KIT) await copyFile(file, path.join(target, path.basename(file)));
   for (const [from, to] of [[MOTION_FONTS_DIR, 'fonts'], [MOTION_LIB_DIR, 'lib']]) {
     await cp(from, path.join(target, to), { recursive: true }).catch((error) => {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;

@@ -83,9 +83,24 @@ jobs:
             release/*.zip.sha256
           retention-days: 14
 
+      # The release commit's message is "Valryn Studio vX.Y.Z" over public/RELEASE_NOTES.md
+      # (scripts/publish.mjs): its subject names the release and its body is the page.
+      # A release page breaks the line wherever the text does, so each paragraph and
+      # bullet, wrapped at 72 in the notes, is joined back onto one line.
+      - name: Read the release notes from the release commit
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        run: |
+          $notes = ((git log -1 --format=%b HEAD) -join "`n").Trim()
+          if (-not $notes) { throw "The release commit has no notes in its message." }
+          $notes -replace '\r?\n(?!\r?\n|- )\s*', ' ' | Out-File "$env:RUNNER_TEMP/release-notes.md" -Encoding utf8
+          "RELEASE_NAME=$(git log -1 --format=%s HEAD)" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
+
       - if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
+          name: ${{ env.RELEASE_NAME }}
+          body_path: ${{ runner.temp }}/release-notes.md
           files: |
             release/*.zip
             release/*.zip.sha256

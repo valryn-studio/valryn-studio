@@ -118,7 +118,10 @@ export const audioEnhance: MediaJobHandler = {
         for (const [index, cut] of cuts.entries()) {
           const graph = buildAukEnhanceGraph({ audio: storedFolderMediaPath(hooks.job.project_id, `${piecesRelative}/${cut.name}`),
             seconds: cut.seconds, modelsDir: backend?.models_dir ?? null, prefix: `valryn/enhance_${hooks.job.id.slice(0, 8)}` });
-          const [output] = await hooks.comfy(graph, work);
+          // Each piece in its own folder: every ComfyUI result is saved as 000000.<ext>, so a shared one keeps only the last.
+          const into = path.join(work, `piece-${index}`);
+          await fs.promises.mkdir(into, { recursive: true });
+          const [output] = await hooks.comfy(graph, into);
           if (!output) throw new Error('AuK saved no audio.');
           hooks.assertLive();
           made.push(output);

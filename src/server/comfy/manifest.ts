@@ -114,7 +114,9 @@ const folderEntry = z.object({
   - `node`: a ComfyUI custom node, the GitHub repository `repo` at the commit
     `revision`, unpacked into `directory` (the bundled ComfyUI's
     `custom_nodes/<name>`), then each `pip` argument list run with the bundled
-    ComfyUI's own Python, in order, from the node's folder. A commit pins the
+    ComfyUI's own Python, in order, from the node's folder. Each of `patches`
+    then replaces its `find` text, which must appear in `file` exactly once,
+    with `replace`, for a bug the pinned commit has (`why`). A commit pins the
     content, so there is no sha256; `size_bytes` is an estimate for progress.
     It needs the `portable` entry `needs` installed first.
 
@@ -163,6 +165,7 @@ const nodeEntry = z.object({
   key_file: z.string().min(1),
   needs: z.string().min(1),
   pip: z.array(z.array(z.string().min(1)).min(1)).default([]),
+  patches: z.array(z.object({ file: z.string().min(1), find: z.string().min(1), replace: z.string(), why: z.string().min(1) })).default([]),
   platform: z.string().regex(/^[a-z0-9]+-[a-z0-9]+$/),
 });
 

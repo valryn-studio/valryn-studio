@@ -14,7 +14,7 @@ import { base, version } from './cut';
 */
 
 const snap = (seconds: number) => Math.round(seconds * FILM_FPS) / FILM_FPS;
-const index = z.number().int().min(0).describe('The line\'s place in the file, from 0, as get_cut lists it.');
+const index = z.number().int().min(0).describe('The line\'s place in the file, from 0: its index in get_cut\'s timeline.subtitles.lines, as a sync flag names it (assemble\'s plan only counts the lines).');
 
 function line(lines: Cue[], at: number): Cue {
   const found = lines[at];
@@ -45,20 +45,34 @@ export function splitText(text: string, fraction: number): [string, string] {
 // U+FFFD is what a broken text encoding leaves behind (a shell sending UTF-8 as another code page); burned in, it shows as a box.
 const lineText = z.string().min(1).refine((text) => !text.includes(String.fromCharCode(0xfffd)), 'contains U+FFFD, the mark of text that lost its encoding on the way here. Send it again as UTF-8.');
 
+const lineFields = { text: lineText.optional(), start_s: z.number().min(0).optional(), end_s: z.number().positive().optional() };
+
 export const updateSubtitleLine = defineOp({
   name: 'update_subtitle_line',
-  description: "Change one line of the cut's subtitles in its .srt: its words (text; a new line inside it is a line break on screen) or its start_s and end_s on the film's clock. Lines are kept in time order.",
+  description: "Change one line of the cut's subtitles in its .srt: its words (text; a new line inside it is a line break on screen) or its start_s and end_s on the film's clock. Lines are kept in time order. Name one line with index and its fields, or change many in one edit and one undo step with lines (up to 500, each an index with its own fields, every index as get_cut listed it before this call); one that is refused refuses them all, and nothing is written.",
   kind: 'write',
-  input: { index, text: lineText.optional(), start_s: z.number().min(0).optional(), end_s: z.number().positive().optional(), language: version, base },
-  run: async ({ index: at, text, start_s, end_s, language, base: given }, { project }) => {
+  input: {
+    index: index.optional(), ...lineFields,
+    lines: z.array(z.object({ index, ...lineFields }).strict()).min(1).max(500).optional()
+      .describe('Several lines, each with its own fields, changed in one edit, in place of index and fields.'),
+    language: version, base,
+  },
+  run: async ({ index: at, lines: entries, language, base: given, ...fields }, { project }) => {
+    if ((at === undefined) === !entries) throw opError(400, 'Name index with its fields, or lines, not both.');
+    if (entries && Object.values(fields).some((value) => value !== undefined)) throw opError(400, "With lines, give each line's fields in its own entry.");
+    const changes = entries ?? [{ index: at!, ...fields }];
+    if (new Set(changes.map((entry) => entry.index)).size !== changes.length) throw opError(400, 'Name each line once, with all its fields.');
     const { result, base: next } = await editSubtitleLines(project.root, project.id, given, (lines) => {
-      const found = line(lines, at);
-      if (text !== undefined) found.text = text.trim();
-      if (start_s !== undefined) found.start = snap(start_s);
-      if (end_s !== undefined) found.end = snap(end_s);
-      return { ...found };
+      // Every line is found before any moves, so each index means the line get_cut listed there.
+      const found = changes.map((entry) => ({ entry, cue: line(lines, entry.index) }));
+      for (const { entry, cue } of found) {
+        if (entry.text !== undefined) cue.text = entry.text.trim();
+        if (entry.start_s !== undefined) cue.start = snap(entry.start_s);
+        if (entry.end_s !== undefined) cue.end = snap(entry.end_s);
+      }
+      return found.map(({ cue }) => ({ ...cue }));
     }, language);
-    return { line: result, base: next };
+    return entries ? { lines: result, base: next } : { line: result[0], base: next };
   },
 });
 
@@ -116,7 +130,7 @@ export const addSubtitleLine = defineOp({
 
 export const retimeSubtitlesOp = defineOp({
   name: 'retime_subtitles',
-  description: "Time the lines of the cut's subtitles from what the cut says, keeping their words and breaks: each line whose words are found in the film's speech (a shot's dialogue, a narration or dialogue cue's text), in order, goes where its file's transcript heard them, so transcribe the takes and voice files first. Speech never transcribed only brings back a line that shows while its words are not said. Returns the lines moved, and not_said: lines whose words nothing says, left where they are. Refused for subtitles that are not the words spoken, such as a translation. One undo step.",
+  description: "Time the lines of the cut's subtitles (the .srt cut.json names, the one get_cut and assemble use, returned as path; a newer file export_srt wrote without use_in_cut is not it) from what the cut says, keeping their words and breaks: each line whose words are found in the film's speech (a shot's dialogue, a narration or dialogue cue's text), in order, goes where its file's transcript heard them, so transcribe the takes and voice files first. Speech never transcribed only brings back a line that shows while its words are not said. Returns the lines moved, and not_said: lines whose words nothing says, left where they are. Refused for subtitles that are not the words spoken, such as a translation. One undo step.",
   kind: 'write',
   input: { language: version, base },
   run: async ({ language, base: given }, { project }) => {

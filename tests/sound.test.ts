@@ -41,14 +41,18 @@ vi.mock('../src/server/media/deep-filter', async (original) => {
     deepFilterBinary: () => (installed ? 'deep-filter' : null),
   };
 });
-/** The graphs the clean-voice job sent to ComfyUI; each is answered with a 1 kHz tone at AuK's 24 kHz, as long as the piece it asks for. */
+/**
+ * The graphs the clean-voice job sent to ComfyUI; each is answered with a tone at AuK's 24 kHz, as long as the
+ * piece it asks for: 1 kHz for the first piece, 2 kHz for the next, and so on. Saved as the real hook saves every
+ * result, 000000.<ext> in the folder it is given.
+ */
 const aukGraphs: Array<Record<string, any>> = [];
 vi.mock('../src/server/queue/media/voice', async (original) => {
   const real = await original<typeof import('../src/server/queue/media/voice')>();
   const comfy = async (graph: Record<string, any>, into: string) => {
     aukGraphs.push(graph);
-    const output = join(into, `${String(aukGraphs.length).padStart(6, '0')}.flac`);
-    await promisify(execFile)('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'sine=frequency=1000:sample_rate=24000', '-t', String(graph['3'].inputs.generation_seconds), output]);
+    const output = join(into, '000000.flac');
+    await promisify(execFile)('ffmpeg', ['-v', 'error', '-y', '-f', 'lavfi', '-i', `sine=frequency=${1000 * aukGraphs.length}:sample_rate=24000`, '-t', String(graph['3'].inputs.generation_seconds), output]);
     return [output];
   };
   return { ...real, audioEnhance: { ...real.audioEnhance, run: (hooks: Parameters<typeof real.audioEnhance.run>[0]) => real.audioEnhance.run({ ...hooks, comfy }) } };
@@ -266,6 +270,16 @@ test('a measurement is kept per file version: a file rewritten louder is measure
   await copyFile(join(root, 'cut', 'audio', 'speech-02.wav'), file);
   const after = await measureLoudness(file);
   expect(after.integrated_lufs! - before.integrated_lufs!).toBeCloseTo(6, 0);
+});
+
+test('a take with no sound is kept as measured, all null, while a broken file still fails', async () => {
+  // A silent take used to fail its measurement every time, and a failure is not cached, so every read of the cut measured it again.
+  const silent = join(root, 'cut', 'silent.mp4');
+  await run('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'color=c=gray:s=320x180:r=24', '-t', '1', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', silent]);
+  await expect(measureLoudness(silent, { from_s: 0, duration_s: 1 })).resolves.toEqual({ integrated_lufs: null, true_peak_dbtp: null, lra_lu: null });
+  const broken = join(root, 'cut', 'broken.mp4');
+  await writeFile(broken, 'not a video');
+  await expect(measureLoudness(broken)).rejects.toThrow();
 });
 
 /** An op through /api/ops, answered as its result, or `{ error }` when refused. */
@@ -492,6 +506,10 @@ test('a voice longer than AuK takes at once is cleaned in pieces cut at its paus
   expect(pieces[0] + pieces[1]).toBeCloseTo(20, 2);
   const { stdout } = await run('ffprobe', ['-v', 'error', '-show_entries', 'stream=sample_rate,duration_ts', '-of', 'csv=p=0', join(root, 'cut', 'audio', 'clean-01.wav')]);
   expect(stdout.trim()).toBe('48000,960000');
+  // Each piece is put back from its own result: the first piece's tone, then the second's.
+  const clean = join(root, 'cut', 'audio', 'clean-01.wav');
+  expect(await band(clean, 1000, 2)).toBeGreaterThan(await band(clean, 2000, 2) + 10);
+  expect(await band(clean, 2000, 15)).toBeGreaterThan(await band(clean, 1000, 15) + 10);
   expect(JSON.parse(await readFile(join(root, 'cut', 'audio', 'clean-01.json'), 'utf8')).settings).toMatchObject({ pieces: 2 });
 }, 120_000);
 

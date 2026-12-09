@@ -46,7 +46,7 @@ describe('every op Activity can list', () => {
     const groups = (names: string[]) => [...new Set(names.map((name) => activityOp(name)!.group))];
     expect(groups(logged.filter((op) => op.kind === 'paid').map((op) => op.name))).toEqual(['render']);
     expect(Object.keys(ACTIVITY_OPS).filter((name) => activityOp(name)!.group === 'check').sort())
-      .toEqual(['contact_sheet', 'extract_frame', 'preview_motion_catalog', 'preview_scene', 'preview_speech_on_take', 'qa_bundle', 'send_feedback', 'snapshot_motion']);
+      .toEqual(['contact_sheet', 'extract_frame', 'preview_motion_catalog', 'preview_scene', 'preview_speech_on_take', 'qa_bundle', 'send_feedback', 'snap_corners', 'snapshot_motion']);
   });
 });
 

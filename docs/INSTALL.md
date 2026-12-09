@@ -21,7 +21,7 @@ The portable zip needs nothing installed first: unzip it anywhere and double-cli
 | `FAL_KEY` | FAL.AI API key, used when none is saved in Settings. |
 | `MODAL_CONFIG_PATH` | Modal CLI profile file read at sign-in (default `~/.modal.toml`). |
 | `VALRYN_MEDIA_DIR` | Optional override for where provider output is staged before it lands in a project (default `data/assets`). |
-| `VALRYN_CACHE_DIR` | Optional override for the cache of thumbnails, filmstrips, waveforms, loudness, grade LUTs and FAL voice embeddings (default `data/cache`). |
+| `VALRYN_CACHE_DIR` | Optional override for the cache of thumbnails, filmstrips, waveforms, loudness, media probes, export pieces, grade LUTs and FAL voice embeddings (default `data/cache`). |
 | `VALRYN_AUK_PYTHON` | Optional path to a Python with AuK installed, used as given; otherwise the one beside the Local connection's models folder. |
 | `VALRYN_DEEP_FILTER` | Optional path to a `deep-filter` executable of your own, used as given; otherwise `deep-filter/` in the install, then `PATH`. |
 | `VALRYN_WHISPER`, `VALRYN_WHISPER_MODELS` | Optional paths to a `whisper-cli` executable of your own, used as given, and to a folder holding the Whisper transcripts package's two model files; otherwise `whisper/` in the install, then `PATH` for the executable. |

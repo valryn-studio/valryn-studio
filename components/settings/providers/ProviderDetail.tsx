@@ -1,12 +1,13 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import { useT, type MessageKey } from "@/src/i18n";
+import { useT, type MessageKey, uiLocale } from "@/src/i18n";
 import { callStudioOp } from "../../ui/ops";
 import type { ProviderItem } from "../../workspace/ProviderDropdown";
 import { BundledComfy } from "../BundledComfy";
 import { ModelPacks } from "../ModelPacks";
 import { Icon, ICON_STROKE } from "../../ui/icons";
+import { IntegerInput } from "../../ui/IntegerInput";
 import { CONCURRENCY_MAX } from "@/src/server/queue/concurrency-limits";
 import {
   BUTTON_CLASS, ErrorDetails, NUMBER_INPUT_CLASS, PRIMARY_CLASS, TECHNICAL_INPUT_CLASS,
@@ -227,7 +228,7 @@ export function ProviderDetail({
             </button>
           )}
           {credits !== null && (
-            <span className="text-2xs text-ink-dim font-mono">{t("settings.runningHubCredits", { credits: credits.toLocaleString() })}</span>
+            <span className="text-2xs text-ink-dim font-mono">{t("settings.runningHubCredits", { credits: credits.toLocaleString(uiLocale()) })}</span>
           )}
         </div>
       )}
@@ -239,12 +240,9 @@ export function ProviderDetail({
         <div className="pt-3 border-t border-hairline">
           <label className="flex items-center justify-between gap-3 text-2xs text-ink-dim">
             {t("settings.concurrency")}
-            <input
-              type="number" min={1} max={CONCURRENCY_MAX[concurrencyLane]} value={concurrency[concurrencyLane]}
-              onChange={(event) => {
-                const count = Math.trunc(Number(event.target.value));
-                if (count >= 1 && count <= CONCURRENCY_MAX[concurrencyLane]) onConcurrency({ ...concurrency, [concurrencyLane]: count });
-              }}
+            <IntegerInput
+              min={1} max={CONCURRENCY_MAX[concurrencyLane]} value={concurrency[concurrencyLane]}
+              onChange={(count) => { if (count !== null) onConcurrency({ ...concurrency, [concurrencyLane]: count }); }}
               className={NUMBER_INPUT_CLASS}
             />
           </label>
@@ -253,18 +251,21 @@ export function ProviderDetail({
 
       {/* Closed until asked: asking Modal what it holds is a call to Modal. */}
       {isSetUp && WEIGHT_PROVIDERS.includes(kind) && (
-        <div className="pt-3 border-t border-hairline">
+        // An inset box with its own icon and a worded toggle, so it reads as part of this provider, not as another provider row.
+        <div className="rounded-xl border border-hairline bg-bg/40">
           <button
             type="button"
             onClick={() => setModelsOpen((value) => !value)}
             aria-expanded={modelsOpen}
-            className="w-full flex items-center gap-2 text-left text-xs font-medium text-ink"
+            aria-label={t("models.title")}
+            className="w-full px-3 py-2 flex items-center gap-2 text-left text-2xs text-ink-dim hover:text-ink transition-colors"
           >
-            <span className="flex-1">{t("models.title")}</span>
-            <Icon.chevronDown size={12} strokeWidth={ICON_STROKE} className={`text-ink-dim flex-none transition-transform ${modelsOpen ? "rotate-180" : ""}`} />
+            <Icon.layers size={12} strokeWidth={ICON_STROKE} className="flex-none" aria-hidden="true" />
+            <span className="flex-1 font-medium">{t("models.title")}</span>
+            <span className="px-2 py-0.5 rounded-full border border-hairline">{modelsOpen ? t("models.hide") : t("models.show")}</span>
           </button>
           {modelsOpen && (
-            <div className="pt-3">
+            <div className="px-3 pb-3 pt-1 border-t border-hairline">
               <ModelPacks backends={[{ id: item.id, name: item.name, kind }]} showTitle={false} />
             </div>
           )}

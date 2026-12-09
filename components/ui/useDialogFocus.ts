@@ -19,10 +19,17 @@ export function useDialogFocus<T extends HTMLElement>(onClose: () => void, activ
   const dialogRef = useRef<T | null>(null);
   const closeRef = useRef(onClose);
   closeRef.current = onClose;
-  // Read while rendering: by the time the effect runs, an `autoFocus` field inside has already taken focus.
-  const openerRef = useRef<HTMLElement | null>(
-    typeof document !== "undefined" && document.activeElement instanceof HTMLElement ? document.activeElement : null
-  );
+  /*
+    The opener, read while rendering the first active render: by the time the
+    effect runs, an `autoFocus` field inside has already taken focus. A dialog
+    that stays mounted and is opened again reads it again then.
+  */
+  const openerRef = useRef<HTMLElement | null>(null);
+  const wasActive = useRef(false);
+  if (active && !wasActive.current) {
+    openerRef.current = typeof document !== "undefined" && document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  }
+  wasActive.current = active;
 
   useEffect(() => {
     if (!active) return;
@@ -53,10 +60,15 @@ export function useDialogFocus<T extends HTMLElement>(onClose: () => void, activ
       }
       const first = items[0];
       const last = items[items.length - 1];
-      if (event.shiftKey && document.activeElement === first) {
+      const at = document.activeElement;
+      // Focus on the dialog itself, or somehow outside it, re-enters at the end Tab is heading for.
+      if (!at || at === dialog || !dialog.contains(at)) {
+        event.preventDefault();
+        (event.shiftKey ? last : first).focus();
+      } else if (event.shiftKey && at === first) {
         event.preventDefault();
         last.focus();
-      } else if (!event.shiftKey && document.activeElement === last) {
+      } else if (!event.shiftKey && at === last) {
         event.preventDefault();
         first.focus();
       }

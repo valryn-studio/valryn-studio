@@ -4,14 +4,15 @@ import path from 'node:path';
 import type Database from 'better-sqlite3';
 import { z } from 'zod';
 import { defineOp, opError } from './define';
-import { exportCutSrt, exportLanguages, filmFrame, listSubtitleFiles, NARRATION_CLEARANCE_S, planCut, readCut, resolveCut } from '../project-fs/cut';
+import { cutLanguage, exportCutSrt, exportLanguages, filmFrame, listSubtitleFiles, NARRATION_CLEARANCE_S, planCut, readCut, resolveCut, sceneWindow, subtitlesOf, versionSubtitles } from '../project-fs/cut';
 import { scanProject, shotIdOf } from '../project-fs/scan';
-import { addCue, cutBase, cutHistory, placeNarration, removeCue, setGrade, setLanguages, setMix, setSceneSkipped, setSubtitles, updateCue } from '../project-fs/cut-edit';
+import { addCue, cutBase, cutHistory, placeNarration, removeCue, setGrade, setLanguages, setMix, setSceneSkipped, setSubtitles, updateCue, updateCues } from '../project-fs/cut-edit';
 import { gradeSchema, languageTag, subtitleStyleSchema } from '../project-fs/format';
 import { BUS_TARGETS_LUFS, DEFAULT_DELIVERY, DELIVERY_TARGETS, estimatedDuckDb, LUFS_RANGE, TRUE_PEAK_CEILING_DBTP } from '../media/loudness';
 import { exportProjectSrt } from '../project-fs/media-helpers';
 import { matchClips, previewLooks } from '../project-fs/cut-match';
 import { BEAT_TOLERANCE_S, syncReport } from '../project-fs/sync';
+import { layerSlivers } from '../project-fs/qa';
 import { CUT_CROSS_S } from '../project-fs/subtitle-lines';
 import { resolveNewProjectPath } from '../project-fs/paths';
 import { projectModel } from '../project-fs/model';
@@ -49,7 +50,7 @@ export const base = z.string().optional().describe('The base get_cut returned. T
 
 export const getCut = defineOp({
   name: 'get_cut',
-  description: `Read cut.json as the Assembly view shows it: the resolved timeline (every picture item with its id, film time, length and take length; scene blocks; layers and their clips; cues; what cannot be placed; shots without a take; takes_not_passed, each take in the cut with no review_media score or one under the pass mark; the subtitle layer with its lines), the newest film in exports/, \`base\` (pass it to an edit so it is refused if the cut changed since), how many steps undo and redo can take, and sync, the A/V lint from the transcripts: cuts (picture cuts that land inside a clause of narration or a dialogue cue, mid_sentence, and off_beat when over ${BEAT_TOLERANCE_S} s from the nearest pause, each with fix, the snap_cuts entry that moves it onto the pause), subtitles (lines that run over a cut by more than ${CUT_CROSS_S} s, end on a function word such as "For" or "the" (dangling_word), or break mid-clause with a pause close by), untranscribed and without_word_times (cues whose beats are unknown or only timed by segment), and clean when nothing is flagged. For a compact plan with narration overlaps, use assemble({cut: true, plan: true}); for the beats themselves, get_beat_sheet.`,
+  description: `Read cut.json as the Assembly view shows it: the resolved timeline (every picture item with its id, film time, length and take length; scene blocks; layers and their clips; cues; what cannot be placed; shots without a take; takes_not_passed, each take in the cut with no review_media score or one under the pass mark; the subtitle layer with its lines), the newest film in exports/, \`base\` (pass it to an edit so it is refused if the cut changed since), how many steps undo and redo can take, and sync, the A/V lint from the transcripts: cuts (picture cuts that land inside a clause of narration or a dialogue cue, mid_sentence, and off_beat when over ${BEAT_TOLERANCE_S} s from the nearest pause, each with fix, the snap_cuts entry that moves it onto the pause), subtitles (lines that run over a cut by more than ${CUT_CROSS_S} s, end on a function word such as "For" or "the" (dangling_word), or break mid-clause with a pause close by), untranscribed and without_word_times (cues whose beats are unknown or only timed by segment), and clean when nothing is flagged. A mark in a cue's script (update_cue text, or its speech's prompt) counts where the transcript dropped it, so a cut at a written comma sits on a clause; a flag on a cue without word times says so, since its sentence is one clause until it is transcribed with word_times. layer_slivers: layer clips that stop 1 to 6 film frames short of a picture cut, the next clip on their track or the film's end, or start that late after a cut (kind gap: the picture under them flashes), or run that far past a cut or start that early before one (kind spill: they lie over the wrong item), counted in film frames (an item's start_s and duration_s are whole frames, as the export cuts it, and a clip covers frames ceil(start x 24) up to ceil(end x 24)), each with fix, the update_layer_clip start_s and duration_s that put both ends of the clip on their cuts' frames in one edit (every entry of a clip carries the same fix; with in_s: 0 where the clip's file, less its in_s, is shorter than that; null, with file_too_short giving file_s and needs_s, where the whole file is). For a compact plan with narration overlaps, use assemble({cut: true, plan: true}); for the beats themselves, get_beat_sheet.`,
   kind: 'read',
   input: { language: version },
   run: async ({ language }, { project }) => {
@@ -58,6 +59,7 @@ export const getCut = defineOp({
       timeline, render: await latestRender(project.root),
       base: await cutBase(project.root), history: await cutHistory(project.root),
       sync: syncReport(timeline, await scanProject(project.root)),
+      layer_slivers: layerSlivers(timeline),
     };
   },
 });
@@ -114,20 +116,33 @@ export const placeNarrationOp = defineOp({
   },
 });
 
+const cueFields = {
+  start_s: start_s.optional(),
+  in_s: z.number().min(0).nullable().optional(), duration_s: z.number().positive().nullable().optional(), gain_db: z.number().min(-40).max(12).nullable().optional(),
+  fade_in_s: z.number().min(0).max(10).nullable().optional(), fade_out_s: z.number().min(0).max(10).nullable().optional(),
+  note: z.string().nullable().optional(), voice: z.enum(['original', 'clean', 'effects']).nullable().optional(),
+  text: z.string().nullable().optional(),
+  language: languageTag.nullable().optional().describe('The one language whose version plays it; null plays it in every version.'),
+};
+
 export const updateCueOp = defineOp({
   name: 'update_cue',
-  description: "Change a cue in cut.json: its start time, where it starts in its file (in_s), how long it plays (duration_s; null plays to its file's end), its level (gain_db, on top of the level its bus measures it to), its fades, its note, its voice (\"clean\" plays its clean voice from enhance_voice, \"effects\" its sound without the voice), or a narration cue's text (the words it plays, which export_srt({cut: true}) uses before its speech file's own text; set it on a trimmed or split copy). null returns a field to its kind's rule. The audio file is unchanged.",
+  description: "Change a cue in cut.json: its start time, where it starts in its file (in_s), how long it plays (duration_s; null plays to its file's end), its level (gain_db, on top of the level its bus measures it to), its fades, its note, its voice (\"clean\" plays its clean voice from enhance_voice, \"effects\" its sound without the voice), or a narration cue's text (the words it plays, which export_srt({cut: true}) uses before its speech file's own text; set it on a trimmed or split copy). null returns a field to its kind's rule. The audio file is unchanged. Name one cue with cue_id and its fields, or change many in one edit and one undo step with cues (up to 500, each a cue_id with its own fields); a cues entry that is refused refuses them all, naming its cue, and nothing is written.",
   kind: 'write',
   input: {
-    cue_id: z.string().min(1), start_s: start_s.optional(),
-    in_s: z.number().min(0).nullable().optional(), duration_s: z.number().positive().nullable().optional(), gain_db: z.number().min(-40).max(12).nullable().optional(),
-    fade_in_s: z.number().min(0).max(10).nullable().optional(), fade_out_s: z.number().min(0).max(10).nullable().optional(),
-    note: z.string().nullable().optional(), voice: z.enum(['original', 'clean', 'effects']).nullable().optional(),
-    text: z.string().nullable().optional(),
-    language: languageTag.nullable().optional().describe('The one language whose version plays it; null plays it in every version.'), base,
+    cue_id: z.string().min(1).optional(), ...cueFields,
+    cues: z.array(z.object({ cue_id: z.string().min(1), ...cueFields }).strict()).min(1).max(500).optional()
+      .describe('Several cues, each with its own fields, changed in one edit, in place of cue_id and fields.'),
+    base,
   },
-  run: async ({ cue_id, base: given, ...fields }, { project }) => {
-    const { result, base: next } = await updateCue(project.root, project.id, cue_id, fields, given);
+  run: async ({ cue_id, cues, base: given, ...fields }, { project }) => {
+    if (!cue_id === !cues) throw opError(400, 'Name cue_id with its fields, or cues, not both.');
+    if (cues) {
+      if (Object.values(fields).some((value) => value !== undefined)) throw opError(400, "With cues, give each cue's fields in its own entry.");
+      const { result, base: next } = await updateCues(project.root, project.id, cues.map(({ cue_id: id, ...own }) => ({ cue_id: id, fields: own })), given);
+      return { cues: result, base: next };
+    }
+    const { result, base: next } = await updateCue(project.root, project.id, cue_id!, fields, given);
     return { cue: result, base: next };
   },
 });
@@ -222,7 +237,7 @@ export const listSubtitles = defineOp({
 
 export const exportSrt = defineOp({
   name: 'export_srt',
-  description: "Write subtitles into exports/ as .srt, named for the project. With cut: true, on cut.json's own timeline (exports/<project>-subtitles-cut.srt): each shot's dialogue cut with its trim, and each narration cue's spoken text (from its speech sidecar) over the time it plays, a line per sentence; narration without known text is listed. A subtitle longer than a line becomes cards of up to two lines, broken between words (Chinese by its words), at a sentence's or clause's end where one falls, never before a closing mark and never leaving a word or two alone; a line is at most max_chars wide in Chinese characters (a Latin letter or space counts half), by default what fits on a burned line at the film's frame and subtitle size (the result's max_chars). Otherwise shot.json dialogue on the timeline assemble builds (current takes in story order, optionally one scene). Dialogue in a transcribed take is timed from what was heard in it (measured_dialogue_lines, or measured_cues without cut); narration whose voice file was transcribed is timed from it too (measured_narration_lines); the rest is placed by rule. Name the file in cut.json subtitles to lay it over the cut.",
+  description: "Write subtitles into exports/ as .srt, named for the project. With cut: true, on cut.json's own timeline (exports/<project>-subtitles-cut.srt): each shot's dialogue cut with its trim, and each narration cue's spoken text (from its speech sidecar) over the time it plays, a line per sentence; narration without known text is listed. A subtitle longer than a line becomes cards of up to two lines, broken between words (Chinese by its words), at a sentence's or clause's end where one falls, never before a closing mark and never leaving a word or two alone; a line is at most max_chars wide in Chinese characters (a Latin letter or space counts half), by default what fits on a burned line at the film's frame and subtitle size (the result's max_chars). Otherwise shot.json dialogue on the timeline assemble builds (current takes in story order, optionally one scene). Dialogue in a transcribed take is timed from what was heard in it (measured_dialogue_lines, or measured_cues without cut); narration whose voice file was transcribed is timed from it too (measured_narration_lines); the rest is placed by rule. Name the file in cut.json subtitles to lay it over the cut (use_in_cut): until then get_cut, assemble and retime_subtitles keep using the file the cut names, which the result gives as cut_subtitles, with in_cut false and a note when it is not the new file.",
   kind: 'write',
   input: {
     allow_partial: z.boolean().default(false), scene_id: z.string().optional(),
@@ -235,9 +250,18 @@ export const exportSrt = defineOp({
     if ((max_chars || use_in_cut || language) && !cut) throw opError(400, 'max_chars, use_in_cut and language need cut: true.');
     if (!cut) return exportProjectSrt(project.root, { allow_partial, scene_id });
     const made = await exportCutSrt(project.root, { max_chars, language });
-    if (!use_in_cut) return made;
-    // Each shot item's take as these lines were timed on it, so a retake is reported by get_cut.
-    const timed_on = Object.fromEntries((await resolveCut(project.root)).items.filter((item) => item.kind === 'shot' && item.path).map((item) => [item.item_id!, item.path!]));
+    if (!use_in_cut) {
+      // get_cut, assemble and retime_subtitles all use the file cut.json names; a new file is not it until it is set.
+      const { cut: current } = await readCut(project.root);
+      const inCut = subtitlesOf(versionSubtitles(current, cutLanguage(current, language)))?.path ?? null;
+      return { ...made, cut_subtitles: inCut, in_cut: inCut === made.path,
+        ...(inCut !== made.path ? { note: inCut
+          ? `The cut still lays ${inCut} over the film, and get_cut, assemble and retime_subtitles use that file, not this one. To use this one, call export_srt again with use_in_cut: true (or set_subtitles).`
+          : 'The cut has no subtitles; this file is not laid over it. Pass use_in_cut: true to lay it.' } : {}) };
+    }
+    // Each heard shot item's take as these lines were timed on it, so a retake is reported by get_cut; a muted item's sound is in no line.
+    const timed_on = Object.fromEntries((await resolveCut(project.root)).items.filter((item) => item.kind === 'shot' && item.path && !(item.edit as { mute?: boolean }).mute)
+      .map((item) => [item.item_id!, item.path!]));
     await setSubtitles(project.root, project.id, made.path, undefined, { timed_on, language });
     return { ...made, cut_subtitles: made.path };
   },
@@ -271,9 +295,11 @@ export const assemble = defineOp({
       .describe("With cut: also write a share copy that fits an upload limit, beside the export as <name>-<preset>.mp4 (or <name>-<target>MB.mp4); the result's delivery names it. Two-pass H.264 High/AAC MP4 (what WeChat and WhatsApp accept); the frame is chosen from the bitrate the size leaves (about 5 Mb/s or more keeps 1080p, then 720p, 540p, 480p), never larger than the film, and the file is measured and encoded again if over. Refused, with the longest film that fits, when even 480p cannot. plan: true lists every preset's frame and bitrate for this cut."),
     language: exportLanguage, versions: exportVersions,
     zip: z.boolean().default(false).describe('With cut: write the Export zip (picture, stems, subtitles) instead of the mixed film.'),
+    scenes: z.array(z.string().min(1)).min(1).max(200).optional().describe("With cut: render only these scenes, by scene id, as a scene render in exports/scenes/ with their full edit, layers, subtitles and mix (music cut at its edges), to review one scene at a time. Scenes joined to a neighbour by a dissolve or a layer clip come with it, and so do any between the first and last named (the plan's scene_chunks shows the stretches). A later assemble({cut: true}) joins every scene render still current into the film and renders only the stretches that changed."),
   },
-  run: async ({ cut, plan, zip, delivery, language, versions, ...options }, { project, db }) => {
+  run: async ({ cut, plan, zip, delivery, language, versions, scenes, ...options }, { project, db }) => {
     if ((language || versions) && !cut) throw opError(400, 'language and versions need cut: true.');
+    if (scenes && (!cut || plan || zip || versions || delivery)) throw opError(400, 'scenes needs cut: true, without plan, zip, versions or delivery.');
     if (versions && (plan || zip)) throw opError(400, 'A plan and the Export zip are of one version: name its language.');
     if (versions === 'tracks' && delivery) throw opError(400, 'A share copy holds one sound track: export versions separate, or name one language.');
     if ((plan || zip) && !cut) throw opError(400, 'plan and zip need cut: true.');
@@ -293,13 +319,18 @@ export const assemble = defineOp({
       // Subtitles cut.json names but cannot read would otherwise export silently without them.
       const bad = timelines.find((entry) => entry.subtitle_issue);
       if (bad) throw opError(400, `The cut's ${bad.language ? `${bad.language} ` : ''}subtitles cannot be burned in: ${bad.subtitle_issue} Fix or set them with set_subtitles, or take them off with set_subtitles({path: null}).`);
+      // Scenes that do not play in the cut are refused now, not after the job starts.
+      if (scenes) {
+        try { sceneWindow(timeline, scenes); }
+        catch (error) { throw opError(400, (error as Error).message); }
+      }
       // A share copy too long for its size is refused now, not after the whole film has rendered.
       if (delivery) {
         try { planShare(delivery, timeline.total_s, filmFrame(await scanProject(project.root))); }
         catch (error) { throw opError(400, (error as Error).message); }
       }
     }
-    const { jobId, reused } = enqueueAssemble({ projectId: project.id, request: cut ? { mode: 'cut', zip, ...(delivery ? { delivery } : {}), ...(language ? { language } : {}), ...(versions ? { versions } : {}) } : { mode: 'edit', options }, db });
+    const { jobId, reused } = enqueueAssemble({ projectId: project.id, request: cut ? { mode: 'cut', zip, ...(delivery ? { delivery } : {}), ...(language ? { language } : {}), ...(versions ? { versions } : {}), ...(scenes ? { scenes } : {}) } : { mode: 'edit', options }, db });
     return {
       job_id: jobId, status: reused ? 'already queued' : 'queued',
       next: 'Call wait_for_jobs with this job_id; when done, output_path is the export and result lists anything left out.',

@@ -47,6 +47,7 @@ const REQUIRED_FILES = [
   "guide/instructions.md",
   "src/server/db/schema.sql",
   "scripts/motion-render.mjs",
+  "scripts/motion-fence.mjs",
 ];
 
 const log = (msg) => console.log(`[release-smoke] ${msg}`);

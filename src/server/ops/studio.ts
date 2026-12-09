@@ -139,7 +139,7 @@ export const setQueueConcurrency = defineStudioOp({
 
 export const setMotionWorkersOp = defineStudioOp({
   name: 'set_motion_workers',
-  description: "Only when the user asks: how many headless Chrome workers may render one motion graphic at once, from 1 to this computer's logical processors (default: half of them). More renders long or heavy graphics faster and uses about 300 MB more memory each; a render uses at most one per 2 s of its length. null returns to the default. get_studio_status shows the setting.",
+  description: "Only when the user asks: how many headless Chrome workers the motion graphics rendering at once share (up to three render side by side, each with at least one), from 1 to this computer's logical processors (default: half of them). More renders long or heavy graphics faster and uses about 300 MB more memory each; a render uses at most one per 2 s of its length. null returns to the default. get_studio_status shows the setting.",
   kind: 'write',
   input: { workers: z.number().int().min(1).nullable() },
   run: async ({ workers }, { db }) => setMotionWorkers(db, workers),

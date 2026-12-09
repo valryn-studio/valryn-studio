@@ -1116,8 +1116,9 @@ export function enqueueTranscribe(opts: { projectId: string; source: string; dur
   const { db, projectId } = opts;
   const routing = resolveOperationRouting("audio_transcribe", undefined, db);
   const open = db.prepare(
-    "SELECT id, json_extract(params_json, '$.cost.estimated_usd') AS estimate FROM jobs WHERE project_id = ? AND type = 'audio_transcribe' AND status IN ('queued', 'running') AND json_extract(params_json, '$.source') = ?"
-  ).get(projectId, opts.source) as { id: string; estimate: number | null } | undefined;
+    // An open job joins only a request for the same language (or none forced): a forced one is not answered by a guess.
+    "SELECT id, json_extract(params_json, '$.cost.estimated_usd') AS estimate FROM jobs WHERE project_id = ? AND type = 'audio_transcribe' AND status IN ('queued', 'running') AND json_extract(params_json, '$.source') = ? AND (? IS NULL OR json_extract(params_json, '$.language') IS ?)"
+  ).get(projectId, opts.source, opts.language ?? null, opts.language ?? null) as { id: string; estimate: number | null } | undefined;
   if (open) return { jobId: open.id, reused: true, estimate_usd: open.estimate, provider: routing.provider };
   const cost = { totalUsd: 0, breakdown: "Local CPU" };
   const jobId = queueJob({
@@ -1131,7 +1132,7 @@ export function enqueueTranscribe(opts: { projectId: string; source: string; dur
 
 /** What an assemble job renders: cut.json (as the film or the Export zip), an edit list, or the current takes. */
 export type AssembleRequest =
-  | { mode: "cut"; zip: boolean; delivery?: DeliveryTarget; language?: string; versions?: "separate" | "tracks" }
+  | { mode: "cut"; zip: boolean; delivery?: DeliveryTarget; language?: string; versions?: "separate" | "tracks"; scenes?: string[] }
   | { mode: "edit"; options: Record<string, unknown> };
 
 /**

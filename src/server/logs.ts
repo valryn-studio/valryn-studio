@@ -1,5 +1,6 @@
 /** Activity and cost events live in SQLite alongside jobs and projects. */
 import { getDb } from "./db/connection";
+import { redactSecrets } from "./providers/redact";
 
 export type LogLevel = "info" | "warn" | "error";
 
@@ -57,7 +58,9 @@ function decode(row: EventRow): LogEntry {
   return normalizeLogEntry(entry);
 }
 
-function persist(entry: Omit<LogEntry, "id">): LogEntry {
+function persist(raw: Omit<LogEntry, "id">): LogEntry {
+  // Provider and CLI text can echo a key; the activity log is shown and exported.
+  const entry = { ...raw, message: redactSecrets(raw.message), ...(raw.detail ? { detail: redactSecrets(raw.detail) } : {}) };
   try {
     const cost = entry.cost;
     const db = getDb();

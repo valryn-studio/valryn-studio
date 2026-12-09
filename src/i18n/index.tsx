@@ -94,6 +94,11 @@ export function applyHtmlLang(language: Language): void {
   if (typeof document !== "undefined") document.documentElement.lang = HTML_LANG[language];
 }
 
+/** The locale dates and numbers are written in: the interface language's, not the browser's. */
+export function uiLocale(language: Language = getSnapshot()): string {
+  return HTML_LANG[language];
+}
+
 export function useLanguage(): Language {
   return useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot);
 }

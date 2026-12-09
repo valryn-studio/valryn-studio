@@ -18,6 +18,9 @@ PROMPT_MISSING_TIMEOUT_SECONDS = 60
 MAX_GRAPH_NODES = 512
 MAX_STAGED_INPUT_BYTES = 256 * 1024 * 1024
 ALLOWED_LOADERS = {"LoadImage": "image", "LoadVideo": "file", "LoadAudio": "audio"}
+# Core nodes that read a named file from ComfyUI's folders: refused, since no server-built graph uses them
+# and their file is never one staged in the request.
+REFUSED_LOADERS = {"LoadImageMask", "LoadImageOutput", "LoadLatent", "VHS_LoadVideo", "VHS_LoadVideoPath", "VHS_LoadAudio", "VHS_LoadImages", "VHS_LoadImagesPath"}
 
 
 class WorkflowStalled(TimeoutError):
@@ -74,6 +77,8 @@ def validate_graph(graph: object, staged_names: set[str]) -> dict[str, Any]:
         inputs = node.get("inputs")
         if not isinstance(class_type, str) or not isinstance(inputs, dict):
             raise ValueError(f"prompt graph node {node_id} is malformed")
+        if class_type in REFUSED_LOADERS:
+            raise ValueError(f"prompt graph node {node_id} loads a file Valryn did not stage ({class_type})")
         key = ALLOWED_LOADERS.get(class_type)
         if key:
             value = inputs.get(key)
@@ -127,7 +132,7 @@ def persist_outputs(outputs: dict[str, Any], output_root: str, job_dir: Path, jo
             for item in items:
                 if not isinstance(item, dict) or not isinstance(item.get("filename"), str):
                     continue
-                source = Path(output_root) / str(item.get("subfolder") or "") / item["filename"]
+                source = _output_file(output_root, item)
                 if not source.is_file():
                     raise FileNotFoundError(f"ComfyUI output is missing: {item['filename']}")
                 safe_name = f"{len(sources):03d}-{Path(item['filename']).name}"
@@ -135,6 +140,22 @@ def persist_outputs(outputs: dict[str, Any], output_root: str, job_dir: Path, jo
                 sources.append(source)
                 item.update({"filename": safe_name, "subfolder": job_id, "type": "durable"})
     return persisted, sources
+
+
+def _output_file(output_root: str, item: dict[str, Any]) -> Path:
+    """The file a ComfyUI output item names, refused unless it lies inside the output folder.
+
+    Persisted outputs are copied out and later deleted, so a subfolder of ".."
+    or an absolute filename must never reach a file outside that folder.
+    """
+    source = Path(output_root) / str(item.get("subfolder") or "") / str(item["filename"])
+    if source.is_symlink():
+        raise ValueError(f"ComfyUI output is a link: {item['filename']}")
+    base = Path(output_root).resolve()
+    resolved = source.resolve()
+    if resolved == base or not resolved.is_relative_to(base):
+        raise ValueError(f"ComfyUI output leaves the output folder: {item['filename']}")
+    return source
 
 
 def rewrite_staged_names(graph: dict[str, Any], names: dict[str, str]) -> None:

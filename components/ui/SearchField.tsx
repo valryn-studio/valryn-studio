@@ -21,14 +21,21 @@ export function SearchField({
   value,
   onChange,
   placeholder,
+  label,
+  className = "relative flex-1 min-w-40 max-w-xs",
+  inputClassName = "w-full pl-8 pr-8 py-1.5 rounded-full bg-surface-1 border border-hairline text-xs text-ink placeholder:text-ink-faint focus:outline-none focus:border-ink/30 transition-colors",
 }: {
   value: string;
   onChange: (next: string) => void;
   placeholder?: string;
+  /** The field's name for a screen reader; the placeholder is not one. */
+  label?: string;
+  className?: string;
+  inputClassName?: string;
 }) {
   const t = useT();
   return (
-    <div className="relative flex-1 min-w-40 max-w-xs">
+    <div className={className}>
       <span className="absolute left-3 top-1/2 -translate-y-1/2 text-ink-faint pointer-events-none">
         <Icon.search size={13} strokeWidth={ICON_STROKE} />
       </span>
@@ -36,10 +43,15 @@ export function SearchField({
         value={value}
         onChange={(e) => onChange(e.target.value)}
         onKeyDown={(e) => {
-          if (e.key === "Escape") onChange("");
+          // Escape clears a query first; only an empty field lets it close the dialog or view around it.
+          if (e.key !== "Escape" || !value) return;
+          e.stopPropagation();
+          e.nativeEvent.stopImmediatePropagation();
+          onChange("");
         }}
+        aria-label={label ?? placeholder ?? t("search.placeholder")}
         placeholder={placeholder ?? t("search.placeholder")}
-        className="w-full pl-8 pr-8 py-1.5 rounded-full bg-surface-1 border border-hairline text-xs text-ink placeholder:text-ink-faint focus:outline-none focus:border-ink/30 transition-colors"
+        className={inputClassName}
       />
       {value && (
         <button

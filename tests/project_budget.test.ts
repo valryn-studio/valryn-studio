@@ -35,6 +35,14 @@ it("counts only its own project's spend, so another project's work never uses it
   expect(() => checkBudget(db, "other", 1000)).not.toThrow();
 });
 
+it("never refuses free work, even once spend is past the cap", () => {
+  setBudget(db, "film", 5);
+  paid("over", "film", 6, new Date(Date.now() + 1000).toISOString());
+  // A motion render or transcript adds nothing; it was refused with 402 when the film was already over.
+  expect(() => checkBudget(db, "film", 0)).not.toThrow();
+  expect(() => checkBudget(db, "film", 0.01)).toThrow(/would be exceeded/);
+});
+
 it("keeps its spend when the cap changes, and counts from now after Reset", () => {
   setBudget(db, "film", 5);
   paid("before", "film", 4, new Date(Date.now() + 1000).toISOString());

@@ -7,6 +7,7 @@ import { downloadMediaFile, resolveFalApiKey } from "../fal/client";
 import { logInfo, logWarn } from "../logs";
 import { assembleCut, exportCutStems } from "../project-fs/cut";
 import { assembleEdit, needsEditAssembly, type EditOptions } from "../project-fs/edit-assembly";
+import { retireExports } from "../project-fs/export-series";
 import { fitExportToSize } from "../project-fs/fit-size";
 import { assembleProjectFilm } from "../project-fs/media-helpers";
 import { getProjectRoot } from "../project-fs/registry";
@@ -22,7 +23,8 @@ import { partitionNodeOutput } from "./outputs";
  * film or the Export zip, an edit list, or the current takes. The export's
  * path is the job's output; what the render reports beside it (shots left
  * out, cues not placed) is its result. A cancel that lands mid-render keeps
- * the job canceled; the finished file stays in exports/ like any export.
+ * the job canceled; the finished file stays in exports/ like any export. A finished export moves
+ * older renders of the same film to the Trash (`retireExports`).
  */
 export async function processAssembleJob(worker: WorkerContext, job: QueueJob, db: Database.Database) {
   worker.currentJobBilled = false;
@@ -38,9 +40,11 @@ export async function processAssembleJob(worker: WorkerContext, job: QueueJob, d
     let result: Record<string, unknown>;
     if (request.mode === "cut") {
       const which = { language: request.language, versions: request.versions };
-      const rendered = request.zip ? await exportCutStems(root, undefined, which) : await assembleCut(root, undefined, which);
+      const rendered = request.zip ? await exportCutStems(root, undefined, which) : await assembleCut(root, undefined, which, request.scenes);
       output = rendered.path;
       result = { missing_shots: rendered.missing_shots, cue_issues: rendered.cue_issues, subtitle_cues: rendered.subtitle_cues, duration_s: rendered.duration_s };
+      // The scene renders the film was joined from (or the one a scene render made), each marked reused or made now.
+      if ("scene_renders" in rendered && Array.isArray(rendered.scene_renders) && rendered.scene_renders.length) result.scene_renders = rendered.scene_renders;
       // A file per language: every one is named, and the first stays the job's output.
       const files = "exports" in rendered ? rendered.exports : undefined;
       if (files) result.exports = files;
@@ -62,6 +66,13 @@ export async function processAssembleJob(worker: WorkerContext, job: QueueJob, d
       result = rest;
     }
     worker.assertLive(db, job);
+    // Older renders of the films this job made go to the Trash: the newest two of each stay (export-series.ts).
+    if (output) {
+      const made = [output, ...((result.exports as Array<{ path: string }> | undefined) ?? []).map((file) => file.path),
+        ...((result.scene_renders as Array<{ path: string; reused: boolean }> | undefined) ?? []).filter((render) => !render.reused).map((render) => render.path)];
+      const retired = await retireExports(root, job.project_id, db, made, job.id).catch((error) => { logWarn("ffmpeg", "Old exports were not retired", error?.message ?? String(error)); return []; });
+      if (retired.length) result.retired_exports = retired;
+    }
     db.prepare("UPDATE jobs SET output_path = ?, result_json = ? WHERE id = ?").run(output, JSON.stringify(result), job.id);
     worker.finishJob(db, job, "done");
     worker.notify({ jobId: job.id, status: "done", progress: 1 });

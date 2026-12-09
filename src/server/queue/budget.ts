@@ -16,7 +16,7 @@ import { estimateFalImageCost, estimateFalVideoCost, estimateFromHistory, measur
 */
 
 /** The cap a newly registered project starts with; the user changes or removes it in Settings. */
-export const DEFAULT_PROJECT_BUDGET_USD = 30;
+export const DEFAULT_PROJECT_BUDGET_USD = 50;
 
 const KEY_PREFIX = 'project_budget:';
 const keyOf = (projectId: string) => `${KEY_PREFIX}${projectId}`;
@@ -155,8 +155,14 @@ export function keepBudgetSpend<T>(db: Database.Database, remove: () => T): T {
   })();
 }
 
-/** Refuse work whose known estimate would take the project's known spend past its cap. */
+/**
+ * Refuse work whose known estimate would take the project's known spend past
+ * its cap. Work that adds no known cost (free Local work, or work of unknown
+ * cost, which allow_unknown_cost guards) is never refused, even once spend is
+ * already past the cap.
+ */
 export function checkBudget(db: Database.Database, projectId: string, knownEstimate: number) {
+  if (!(knownEstimate > 0)) return;
   const budget = getBudget(db, projectId);
   if (budget.budget_usd === null) return;
   const total = knownEstimate + budget.known_spent_usd + budget.known_committed_usd;

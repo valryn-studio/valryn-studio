@@ -90,7 +90,7 @@ export function VideosView({
   const mediaName = useMediaName();
   const tx = useTx();
   const [audios, setAudios] = useState<ProjectAudioGeneration[]>([]);
-  type ShotStoryboard = ReusableImage & { width: number | null; height: number | null; created_at: string; is_favorite?: boolean; review_score?: number | null };
+  type ShotStoryboard = ReusableImage & { width: number | null; height: number | null; created_at: string; modified_ms?: number; is_favorite?: boolean; review_score?: number | null };
   const [shotStoryboards, setShotStoryboards] = useState<ShotStoryboard[]>([]);
   const [openStoryboard, setOpenStoryboard] = useState<ShotStoryboard | null>(null);
   const [storyboardReload, setStoryboardReload] = useState(0);
@@ -909,7 +909,7 @@ export function VideosView({
                     <MediaCard
                       key={image.id}
                       aspectRatio={aspectRatio}
-                      imgSrc={mediaRequestUrl(image.file_path)}
+                      imgSrc={mediaRequestUrl(image.file_path, image.modified_ms ?? image.created_at)}
                       title={mediaName(image.name)}
                       reviewScore={image.review_score}
                       isFavorite={Boolean(image.is_favorite)}
@@ -941,7 +941,7 @@ export function VideosView({
                     {visibleVideos.map((vid) => {
                     const videoUrl = mediaRequestUrl(vid.file_path);
                     const thumbUrl = vid.thumb_path
-                      ? mediaRequestUrl(vid.thumb_path)
+                      ? mediaRequestUrl(vid.thumb_path, vid.modified_ms ?? vid.created_at)
                       : null;
 
                     const isFav = Boolean(vid.is_favorite || vid.is_selected);

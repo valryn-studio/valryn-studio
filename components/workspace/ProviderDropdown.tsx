@@ -59,7 +59,7 @@ export function ProviderDropdown({
 
   const containerRef = useRef<HTMLDivElement>(null);
 
-  useDismiss(isOpen, containerRef, () => setIsOpen(false));
+  useDismiss(isOpen, containerRef, () => setIsOpen(false), { escape: true });
 
   const fetchStatus = useCallback(async () => {
     setLoading(true);
@@ -288,23 +288,8 @@ export function ProviderDropdown({
 
                     <div className="mt-0.5 pl-3.5 flex items-center gap-1.5 text-2xs text-ink-dim">
                       {isNotSetup ? (
-                        <span
-                          role="button"
-                          tabIndex={0}
-                          className="text-accent underline cursor-pointer hover:opacity-80"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setIsOpen(false);
-                            onOpenSettings?.(item.provider);
-                          }}
-                          onKeyDown={(e) => {
-                            if (e.key !== "Enter" && e.key !== " ") return;
-                            e.preventDefault();
-                            e.stopPropagation();
-                            setIsOpen(false);
-                            onOpenSettings?.(item.provider);
-                          }}
-                        >
+                        // The whole row opens Settings for a provider not set up; a control inside a menu item would be a second one.
+                        <span className="text-accent underline">
                           {t("provider.notSetUpConfigure")}
                         </span>
                       ) : isUnavailable ? (

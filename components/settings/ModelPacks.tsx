@@ -683,7 +683,7 @@ export function ModelPacks({ backends, showTitle = true }: { backends: WeightBac
       )}
 
       {notice && <p className="text-2xs text-ink-dim">{notice}</p>}
-      {error && <p className="text-2xs text-fail/90">{error}</p>}
+      {error && <p role="alert" className="text-2xs text-fail/90">{error}</p>}
     </div>
   );
 }

@@ -27,6 +27,7 @@ let projectId: string;
 let items: string[];
 let cueId: string;
 const shot = (folder: string) => join(root, 'scenes', '01-intro', 'shots', folder);
+const readShot = async (folder: string) => JSON.parse(await readFile(join(shot(folder), 'shot.json'), 'utf8')) as { pinned_take?: string };
 const srt = () => readFile(join(root, 'subtitles', 'cut.srt'), 'utf8');
 
 const LINES: Array<[number, number, string]> = [[0.5, 2, 'Good evening'], [2, 3.5, 'to you all'], [4.5, 6, 'A long time ago'], [6, 7.5, 'in a quiet town'], [9, 10.5, 'Never again']];
@@ -128,8 +129,9 @@ test('update_item swaps a take in place: its trim, mute and the cues stay, and a
   // The item follows the shot's current take, the newest (take-03, 2 s). Played to its end, the 6 s take lengthens it: the film after it moves by that, named in the result; the narration over it stays.
   const cStart = async () => (await resolveCut(root)).items[2].start_s;
   const cWas = await cStart();
-  const longer = await op('update_item', { item_id: items[1], take: 'takes/take-02.mp4' });
-  expect(longer.swapped).toEqual([{ item_id: items[1], take_was: 'scenes/01-intro/shots/02-b/takes/take-03.mp4', take: 'scenes/01-intro/shots/02-b/takes/take-02.mp4', film_after_moved_s: 4 }]);
+  // A take is also named by its file name alone, beside its shot.
+  const longer = await op('update_item', { item_id: items[1], take: 'take-02' });
+  expect(longer.swapped).toEqual([{ item_id: items[1], shot_id: expect.any(String), take_was: 'scenes/01-intro/shots/02-b/takes/take-03.mp4', take: 'scenes/01-intro/shots/02-b/takes/take-02.mp4', current_take: false, film_after_moved_s: 4 }]);
   expect(await cStart()).toBeCloseTo(cWas + 4, 3);
   expect(await cueAt()).toBe(4.5);
   await op('undo');
@@ -149,6 +151,31 @@ test('update_item swaps a take in place: its trim, mute and the cues stay, and a
   const other = await projectOp(projectId, 'update_item', { item_id: items[1], take: 'scenes/01-intro/shots/01-a/takes/take-01.mp4' });
   expect(other.error?.message).toMatch(/not a take of this shot/);
   expect((await projectOp(projectId, 'update_item', { item_id: items[1], take: null })).error?.message).toMatch(/shorter than the item's out_s/);
+  // Where an item starts and ends is trim's: update_item refuses in_s and says so.
+  expect((await projectOp(projectId, 'update_item', { item_id: items[1], in_s: 1 })).error?.message).toMatch(/takes no in_s\. in_s: use trim\./);
+  // pin makes the swapped take its shot's current take, so the item plays the current take again; without it the pin is untouched.
+  expect((await readShot('02-b')).pinned_take).toBeUndefined();
+  const pinned = await op('update_item', { item_id: items[1], take: 'take-01', pin: true });
+  expect(pinned.swapped[0]).toMatchObject({ take: 'scenes/01-intro/shots/02-b/takes/take-01.mp4', current_take: true });
+  expect((await readShot('02-b')).pinned_take).toBe('takes/take-01.mp4');
+  expect((await projectOp(projectId, 'update_item', { item_id: items[1], mute: false, pin: true })).error?.message).toMatch(/pin pins the take named with take/);
+  // A mute sent with the swap is set on the take the item now plays, so get_cut has nothing to report about it.
+  const swappedMuted = await op('update_item', { item_id: items[1], take: 'take-02', pin: true, mute: true });
+  expect(swappedMuted.item).toMatchObject({ mute: true, muted_on: 'scenes/01-intro/shots/02-b/takes/take-02.mp4' });
+  expect((await resolveCut(root)).issues.filter((issue) => issue.message.includes('muted while it played'))).toEqual([]);
+}, 60_000);
+
+test("a line over a track extract_audio took from a video is not checked against extract_audio's note; a fast English line is read in characters", async () => {
+  // A dialogue cue plays sound taken from an archive video: its sidecar's prompt says where it came from, not what is said.
+  await writeFile(join(root, 'cut', 'audio', 'archive-01-audio.json'), JSON.stringify({ id: crypto.randomUUID(), kind: 'audio', role: 'speech', origin: 'valryn',
+    created_at: new Date().toISOString(), prompt: 'Audio extracted from unassigned/videos/archive-01.mp4', references: [] }));
+  await run('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'sine=frequency=300:sample_rate=48000', '-t', '3', join(root, 'cut', 'audio', 'archive-01-audio.wav')]);
+  await op('add_cue', { kind: 'dialogue', path: 'cut/audio/archive-01-audio.wav', start_s: 10.6 });
+  await writeFile(join(root, 'subtitles', 'cut.srt'), asSrt([...LINES, [10.6, 11.8, 'Resilience matters in success.']]));
+  const found = await issues();
+  expect(found.filter((issue) => issue.includes('Nothing the cut is known to say'))).toEqual([]);
+  // 30 characters in 1.2 s: 25 a second against 20, said in characters, not in Chinese ones.
+  expect(found).toContain('5: Line 6 is 25.0 characters a second; 20 is about as fast as subtitles read. Shorten it, or give it more time.');
 }, 60_000);
 
 test('speech trimmed away takes its line; a narration cue cut in two keeps every line', async () => {
@@ -202,6 +229,8 @@ test('narration whose voice file was transcribed is written from it', async () =
   await op('update_cue', { cue_id: cueId, text: null });
   const made = await op('export_srt', { cut: true });
   expect(made.measured_narration_lines).toBe(2);
+  // Without use_in_cut the cut keeps its own file, and the result says which, so a retime is not looked for in the new one.
+  expect(made).toMatchObject({ cut_subtitles: 'subtitles/cut.srt', in_cut: false, note: expect.stringContaining('subtitles/cut.srt') });
   const text = await readFile(join(root, made.path), 'utf8');
   expect(text).toContain('00:00:04,750 --> 00:00:05,500\nA long time ago!');
   expect(text).toContain('00:00:06,500 --> 00:00:07,250\nIn a quiet town.');

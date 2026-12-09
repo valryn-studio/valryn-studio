@@ -20,13 +20,15 @@ describe("the portable release", () => {
       "data/valryn.db", "data/runninghub.key", "modal/.venv/Lib/site.py", "config/secret.pem", ".env",
       ".next-build/server/app/api/ops/route.js.nft.json",
       "public/deny.txt",
+      "modal/.pytest_cache/v/cache/nodeids", "modal/.ruff_cache/x", ".next-build/cache/images/k/a.webp", ".next-build/static/chunks/a.js",
     ];
     for (const rel of files) {
       mkdirSync(path.dirname(path.join(scratch, rel)), { recursive: true });
       writeFileSync(path.join(scratch, rel), "");
     }
     expect((forbiddenFiles(scratch) as string[]).sort()).toEqual(
-      [".env", ".next-build/server/app/api/ops/route.js.nft.json", "config/secret.pem", "data/runninghub.key", "data/valryn.db", "modal/.venv/Lib/site.py", "public/deny.txt"],
+      [".env", ".next-build/cache/images/k/a.webp", ".next-build/server/app/api/ops/route.js.nft.json", "config/secret.pem", "data/runninghub.key", "data/valryn.db",
+        "modal/.pytest_cache/v/cache/nodeids", "modal/.ruff_cache/x", "modal/.venv/Lib/site.py", "public/deny.txt"],
     );
   });
 

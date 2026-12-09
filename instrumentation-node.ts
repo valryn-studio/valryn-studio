@@ -32,12 +32,14 @@ void startInstaller(getDb()).catch((error: unknown) => {
   on demand, and nothing else removes entries for files that changed or went.
 */
 void (async () => {
-  const [{ pruneLuts }, { pruneLoudness }, { pruneThumbnails }] = await Promise.all([
+  const [{ pruneLuts }, { pruneLoudness }, { pruneProbes }, { prunePieces }, { pruneThumbnails }] = await Promise.all([
     import("./src/server/media/grade"),
     import("./src/server/media/loudness"),
+    import("./src/server/media/probe-cache"),
+    import("./src/server/project-fs/piece-cache"),
     import("./src/server/project-fs/thumbs"),
   ]);
-  const removed = (await Promise.all([pruneLuts(Date.now(), true), pruneLoudness(), pruneThumbnails()])).reduce((a, b) => a + b, 0);
+  const removed = (await Promise.all([pruneLuts(Date.now(), true), pruneLoudness(), pruneProbes(), prunePieces(), pruneThumbnails()])).reduce((a, b) => a + b, 0);
   if (removed) console.log(`Cache: removed ${removed} unused file${removed === 1 ? "" : "s"}.`);
 })().catch((error: unknown) => {
   console.error("Cache pruning stopped:", (error as Error).message);

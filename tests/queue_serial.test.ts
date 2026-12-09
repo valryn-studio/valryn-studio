@@ -478,6 +478,20 @@ it('runs lanes beside each other: an export is dispatched while a local render h
   expect(render.mock.calls[0][0]).toMatchObject({ id: 'first' });
 });
 
+it('starts a motion snapshot while the files lane is busy with other work', async () => {
+  const lanes = JobQueueWorker.withLanes(false) as any;
+  const lane = (name: string) => lanes.lanes.find((entry: any) => entry.lane === name);
+  insert('queued', 'assemble', 'film'); insert('queued', 'motion_render', 'snap');
+  const hold = deferred(); const entered = deferred();
+  vi.spyOn(lane('files'), 'processAssembleJob').mockImplementation(() => { entered.resolve(); return hold.promise; });
+  const pending = lanes.tick();
+  await entered.promise;
+  await lanes.tick();
+  // The export still holds the files lane; the snapshot has already left the queue on its own lane.
+  expect(status('snap')).not.toBe('queued');
+  hold.resolve(); await pending; await lanes.whenIdle();
+});
+
 it("leaves another lane's running job alone: only its own lane recovers or fails it", async () => {
   const lanes = JobQueueWorker.withLanes(false) as any;
   const lane = (name: string) => lanes.lanes.find((entry: any) => entry.lane === name);
@@ -554,8 +568,55 @@ it('never recovers a running job a sibling slot holds, and cancels through that 
   expect(status('held')).toBe('failed');
 });
 
+it("cancels a queued job without touching the busy slot it routes through: the running job keeps its price and clock", async () => {
+  const lanes = JobQueueWorker.withLanes(false) as any;
+  const [first] = falSlots(lanes);
+  insertFal('running');
+  insertFal('waiting');
+  const gate = deferred(); const entered = deferred();
+  vi.spyOn(first, 'processFalJob').mockImplementation(async (job: any) => {
+    db.prepare("UPDATE jobs SET status = 'running' WHERE id = ?").run(job.id);
+    first.currentJobFalCost = { usd: 0.04, details: 'priced at dispatch' };
+    first.currentJobStartedMs = Date.now() - 60_000;
+    entered.resolve(); await gate.promise;
+  });
+  const pending = first.tick();
+  await entered.promise;
+  // The queued job routes to the lane's first slot, which is busy with the other one.
+  expect(await lanes.cancelJob('waiting')).toBe(true);
+  expect(status('waiting')).toBe('canceled');
+  expect((db.prepare("SELECT exec_ms FROM jobs WHERE id = 'waiting'").get() as any).exec_ms).toBeNull();
+  expect(first.currentJobFalCost).toEqual({ usd: 0.04, details: 'priced at dispatch' });
+  first.finishJob(db, { ...(db.prepare("SELECT * FROM jobs WHERE id = 'running'").get() as any) }, 'done');
+  expect((db.prepare("SELECT cost_usd FROM jobs WHERE id = 'running'").get() as any).cost_usd).toBe(0.04);
+  gate.resolve(); await pending;
+});
+
+it('recovers running jobs one per slot after a restart, and dispatches nothing new while they hold the slots', async () => {
+  const lanes = JobQueueWorker.withLanes(false) as any;
+  const slots = falSlots(lanes);
+  insertFal('one', 'running'); insertFal('two', 'running'); insertFal('three');
+  db.prepare("UPDATE jobs SET remote_id = 'req-' || id WHERE id IN ('one','two')").run();
+  // FAL says both are still rendering, so each recovery waits ("hold") on the job it took.
+  const asked: string[] = [];
+  vi.stubGlobal('fetch', vi.fn(async (input: any) => {
+    asked.push(String(input instanceof Request ? input.url : input));
+    return new Response(JSON.stringify({ status: 'IN_PROGRESS' }), { status: 200, headers: { 'content-type': 'application/json' } });
+  }));
+  const dispatched = slots.map((slot: any) => vi.spyOn(slot, 'processFalJob').mockResolvedValue(undefined));
+  try {
+    await lanes.tick();
+  } finally { vi.unstubAllGlobals(); }
+  // Each slot took one of the two: neither waits behind the other, and no third job joins them.
+  expect(asked.some((url) => url.includes('req-one'))).toBe(true);
+  expect(asked.some((url) => url.includes('req-two'))).toBe(true);
+  for (const spy of dispatched) expect(spy).not.toHaveBeenCalled();
+  expect(status('three')).toBe('queued');
+});
+
 /** A Local ComfyUI for tick(): reachable, and counting how often it is asked to free its memory. */
-function localClient(freeMemory = vi.fn(async () => {})) {
+function localClient(freeMemory = vi.fn(async () => {}), graceMs = 0) {
+  worker.localReleaseGraceMs = graceMs;
   vi.spyOn(worker, 'getClient').mockReturnValue({ getSystemStats: async () => ({}), getObjectInfo: async () => ({}), freeMemory });
   vi.spyOn(worker, 'processJob').mockImplementation(async (job: any) => { db.prepare("UPDATE jobs SET status='done' WHERE id=?").run(job.id); });
   return freeMemory;
@@ -577,6 +638,35 @@ it("frees ComfyUI's memory once Local has no more work, not between jobs", async
   // Idle ticks never call it again: someone else may be using that ComfyUI.
   await worker.tick();
   expect(freeMemory).toHaveBeenCalledOnce();
+});
+
+it('keeps the models loaded while Local is idle for less than the grace period, so the next batch does not reload them', async () => {
+  insert('queued', 'image_generate', 'first');
+  const freeMemory = localClient(undefined, 60_000);
+  let now = Date.parse('2026-12-01T10:00:00Z');
+  vi.spyOn(Date, 'now').mockImplementation(() => now);
+  await worker.tick();
+  worker.lastCheckpoint = 'qwen_image.safetensors';
+  expect(status('first')).toBe('done');
+  // Idle 59 s: still loaded.
+  await worker.tick();
+  now += 59_000;
+  await worker.tick();
+  expect(freeMemory).not.toHaveBeenCalled();
+  expect(worker.lastCheckpoint).toBe('qwen_image.safetensors');
+  // The next batch arrives inside the window and runs on the loaded model; its idle clock starts again after it.
+  insert('queued', 'image_generate', 'second');
+  await worker.tick();
+  expect(status('second')).toBe('done');
+  await worker.tick();
+  now += 59_000;
+  await worker.tick();
+  expect(freeMemory).not.toHaveBeenCalled();
+  // A full minute with no work frees it.
+  now += 1_000;
+  await worker.tick();
+  expect(freeMemory).toHaveBeenCalledOnce();
+  expect(worker.lastCheckpoint).toBeNull();
 });
 
 it('frees the memory after a Local render recovered from a restart, and after one that failed', async () => {
@@ -614,4 +704,57 @@ it('frees nothing after work that ran elsewhere, and an unreachable ComfyUI fail
   await worker.tick();
   expect(status('local')).toBe('done');
   expect(freeMemory).toHaveBeenCalledOnce();
+});
+
+it('a polling lane takes its next job as soon as one finishes, and never spins on a job that stays queued', async () => {
+  const lanes = JobQueueWorker.withLanes(false) as any;
+  // Polling without the 1.5 s timer: only an immediate tick can start the second export.
+  lanes.pollInterval = setInterval(() => {}, 1e9);
+  const files = lanes.lanes.find((entry: any) => entry.lane === 'files');
+  insert('queued', 'assemble', 'one'); insert('queued', 'assemble', 'two');
+  const ran: string[] = [];
+  vi.spyOn(files, 'processAssembleJob').mockImplementation(async (job: any) => {
+    ran.push(job.id);
+    db.prepare("UPDATE jobs SET status = 'done' WHERE id = ?").run(job.id);
+  });
+  await files.tick();
+  await vi.waitFor(() => expect(ran).toEqual(['one', 'two']));
+  await lanes.whenIdle();
+
+  // A job its lane takes but leaves queued (its connection paused) waits for the poll.
+  insert('queued', 'assemble', 'held');
+  const tries = vi.spyOn(files, 'processAssembleJob').mockImplementation(async () => {});
+  tries.mockClear();
+  await files.tick();
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(tries).toHaveBeenCalledOnce();
+
+  // So does one it leaves running (its output not collected yet): its recovery is not tried again at once.
+  db.prepare("UPDATE jobs SET status = 'done' WHERE id = 'held'").run();
+  insert('queued', 'assemble', 'pending');
+  const reconcile = vi.spyOn(files, 'reconcileInFlight');
+  tries.mockImplementation(async (job: any) => { db.prepare("UPDATE jobs SET status = 'running' WHERE id = ?").run(job.id); });
+  tries.mockClear(); reconcile.mockClear();
+  await files.tick();
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(tries).toHaveBeenCalledOnce();
+  expect(reconcile).toHaveBeenCalledOnce();
+  db.prepare("UPDATE jobs SET status = 'done' WHERE id = 'pending'").run();
+  clearInterval(lanes.pollInterval);
+});
+
+it('reports no Modal outage when a job is canceled while its outputs are being collected', async () => {
+  const { recoverModalRun } = await import('../src/server/queue/run-modal');
+  const { JobCanceledError } = await import('../src/server/queue/job-context');
+  const job = insert('running', 'image_generate', 'collecting');
+  const modal = { status: async () => ({ status: 'completed', result: { outputs: { '9': { images: [{ filename: 'a.png' }] } } } }) };
+  vi.spyOn(worker, 'getModalJobClient').mockReturnValue(modal as any);
+  vi.spyOn(worker, 'handleJobOutputs').mockImplementation(async () => {
+    db.prepare("UPDATE jobs SET status = 'canceled' WHERE id = 'collecting'").run();
+    throw new JobCanceledError();
+  });
+  const outage = vi.spyOn(worker, 'setBackendAvailability');
+  const answer = await recoverModalRun(worker, job, { url: 'https://w--valryn-studio-run.modal.run', name: 'Modal', kind: 'modal' }, db);
+  expect(answer).toBe('hold');
+  expect(outage).not.toHaveBeenCalled();
 });

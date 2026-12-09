@@ -177,6 +177,25 @@ describe("cut.json follows the files it names when folders are renumbered or med
     expect(JSON.parse(snapshot.text).edit[0].take).toBe(moved);
   });
 
+  it("keeps the take a mute, a matched grade and the subtitles' timing were decided on when its folder is renumbered", () => {
+    const first = writeScene(projectId, "Dawn", {}, db);
+    const second = writeScene(projectId, "Dusk", {}, db);
+    const shot = writeShot(projectId, first.folder, {}, db);
+    const take = writeProjectMedia(projectId, `${shot.folder}/takes/take-01.mp4`, {}, { db });
+    const itemId = uuid();
+    fs.writeFileSync(path.join(root, "cut.json"), JSON.stringify({
+      edit: [{ id: itemId, take: take.path, mute: true, muted_on: take.path, grade: { match: true, matched_on: take.path } }],
+      subtitles: { path: "cut/subtitles.srt", timed_on: { [itemId]: take.path } },
+    }));
+
+    reorderScenes(projectId, [second.id, first.id], db);
+
+    const moved = take.path.replace(first.folder, first.folder.replace(/^scenes\/01-/, "scenes/02-"));
+    const after = readProjectJson(projectId, "cut.json", db);
+    expect(after.edit[0]).toMatchObject({ take: moved, muted_on: moved, grade: { matched_on: moved } });
+    expect(after.subtitles.timed_on).toEqual({ [itemId]: moved });
+  });
+
   it("rewrites a picture item's path when its unassigned take is added to a shot", () => {
     const scene = writeScene(projectId, "Dawn", {}, db);
     const shot = writeShot(projectId, scene.folder, {}, db);

@@ -94,6 +94,9 @@ export interface Loudness {
   lra_lu: number | null;
 }
 
+/** A file with no sound to measure. */
+const SOUNDLESS: Loudness = { integrated_lufs: null, true_peak_dbtp: null, lra_lu: null };
+
 const cacheRoot = process.env.VALRYN_CACHE_DIR
   ? path.join(path.resolve(process.env.VALRYN_CACHE_DIR), 'loudness')
   : path.resolve(process.cwd(), 'data', 'cache', 'loudness');
@@ -149,7 +152,16 @@ export async function measureLoudness(file: string, range?: { from_s: number; du
     const target = path.join(cacheRoot, `${key}.json`);
     try { const known = JSON.parse(await readFile(target, 'utf8')) as Loudness; await touchCacheEntry(target); return known; }
     catch { /* Not measured yet. */ }
-    const measured = await measureNow(file, range && { from_s: span![0] / 1000, duration_s: span![1] / 1000 });
+    const measured = await measureNow(file, range && { from_s: span![0] / 1000, duration_s: span![1] / 1000 }).catch((error) => {
+      /*
+        A file with no sound (a silent graphics take) has nothing to measure, and
+        that is as lasting as a level: it is kept like one, all null, so it is not
+        measured again on every read of the cut. Any other failure (a file still
+        being written) is measured again next time.
+      */
+      if (/does not contain any stream/.test(String((error as { stderr?: unknown }).stderr ?? ''))) return SOUNDLESS;
+      throw error;
+    });
     await mkdir(cacheRoot, { recursive: true });
     const temporary = `${target}.${process.pid}.${Date.now()}.tmp`;
     await writeFile(temporary, JSON.stringify(measured));

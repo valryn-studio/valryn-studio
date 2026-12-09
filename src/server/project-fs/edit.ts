@@ -7,7 +7,7 @@ import { getDb } from '../db/connection';
 import { moveManyToSystemTrash } from '../media/system-trash';
 import { cutSchema, MEDIA_EXTENSIONS, schemas, sidecarSchema, type SidecarFile } from './format';
 import { highestNumber, landFolderMedia, type FolderJobTarget, type LandedOutput } from './land';
-import { renameWithRetrySync, writeJsonAtomicSync, writeTextAtomicSync } from './atomic-write';
+import { createTextSync, renameWithRetrySync, writeJsonAtomicSync, writeTextAtomicSync } from './atomic-write';
 import {
   allMedia, derivedId, findMedia, invalidateProjectModel, mediaId, requireProjectModel,
   type ProjectModel,
@@ -32,13 +32,19 @@ type Json = Record<string, any>;
 const CUT_FILE = 'cut.json';
 const CUT_HISTORY = '.valryn/history/cut';
 /** The fields of cut.json (and its undo snapshots) that name a project file. */
-const CUT_PATH_KEYS = new Set(['take', 'image', 'path', 'lut', 'subtitles']);
+// The take a mute, a matched grade or the subtitles' timing was decided on is named by path too: a renamed folder keeps the decision.
+const CUT_PATH_KEYS = new Set(['take', 'image', 'path', 'lut', 'subtitles', 'muted_on', 'matched_on']);
+/** Records whose values are paths, under keys that are not (timed_on: item id to take). */
+const CUT_PATH_RECORDS = new Set(['timed_on']);
 
 /** `value` with every project path it names put through `move`, which returns a path's new place or the path itself. */
 function repointPaths(value: unknown, move: (relative: string) => string, key?: string): unknown {
   if (typeof value === 'string') return key && CUT_PATH_KEYS.has(key) ? move(value) : value;
   if (Array.isArray(value)) return value.map((entry) => repointPaths(entry, move, key));
-  if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([name, entry]) => [name, repointPaths(entry, move, name)]));
+  if (value && typeof value === 'object') {
+    if (key && CUT_PATH_RECORDS.has(key)) return Object.fromEntries(Object.entries(value).map(([name, entry]) => [name, typeof entry === 'string' ? move(entry) : entry]));
+    return Object.fromEntries(Object.entries(value).map(([name, entry]) => [name, repointPaths(entry, move, name)]));
+  }
   return value;
 }
 
@@ -528,9 +534,10 @@ export function roleForFolder(folder: string, kind: 'image' | 'video' | 'audio',
   return fallback ?? (kind === 'video' ? 'take' : kind === 'audio' ? 'speech' : 'view');
 }
 
+/** Create a file whole (atomic-write.ts), or false when the name is taken. */
 function createExclusiveText(target: string, text: string): boolean {
   try {
-    fs.writeFileSync(target, text, { flag: 'wx' });
+    createTextSync(target, text);
     return true;
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'EEXIST') return false;

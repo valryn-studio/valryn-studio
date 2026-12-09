@@ -19,10 +19,15 @@ const shot_id = z.string().min(1).describe('The shot by id or folder path (scene
 
 export const pinTakeOp = defineOp({
   name: 'pin_take',
-  description: 'Explicitly pin a shot take, or clear its pin with null. Preserves ownership and updates the app.',
+  description: "Explicitly pin a shot take, or clear its pin with null. Name the take as update_item does, by take or take_id: its media id, project path, path in the shot (takes/take-02.mp4) or file name (take-02). Preserves ownership and updates the app.",
   kind: 'write',
-  input: { shot_id, take_id: z.string().nullable() },
-  run: async ({ shot_id, take_id }, { project, db }) => pinTake(project.root, shot_id, take_id, db),
+  input: { shot_id, take: z.string().min(1).nullable().optional().describe("The take: its media id, project path, path in the shot or file name; null clears the pin."),
+    take_id: z.string().nullable().optional().describe('The same as take.') },
+  run: async ({ shot_id, take, take_id }, { project, db }) => {
+    if (take === undefined && take_id === undefined) throw opError(400, 'Name the take with take (or take_id), or pass null to clear the pin.');
+    if (take !== undefined && take_id !== undefined && take !== take_id) throw opError(400, 'Pass take or take_id, not both.');
+    return pinTake(project.root, shot_id, take !== undefined ? take : take_id!, db);
+  },
 });
 
 export const setFavoriteOp = defineOp({

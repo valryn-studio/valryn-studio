@@ -237,6 +237,8 @@ export async function recoverModalRun(worker: WorkerContext, job: QueueJob & { r
     worker.notify({ jobId: job.id, status: "done", progress: 1 });
     await releaseModalOutputs(worker, modal, job, db);
   } catch (err: any) {
+    // A job canceled while it was being collected is no outage of Modal.
+    if (err instanceof JobCanceledError || !worker.isLive(db, job)) return "hold";
     worker.setBackendAvailability(false, backend.name, backend.url, `Recovery paused: ${err.message}`, backend.kind);
     return "hold";
   }

@@ -26,7 +26,8 @@ import { laneConcurrency, laneSlots } from "./concurrency";
 import { JobCanceledError, type WorkerContext } from "./job-context";
 import { jobInputFiles } from "./job-inputs";
 import { handleJobOutputs, insertGeneration } from "./job-outputs";
-import { localConnectionOf, releaseLocalMemory } from "./release-memory";
+import { LOCAL_RELEASE_GRACE_MS, localConnectionOf, releaseLocalMemory } from "./release-memory";
+import { transcribeLanded, transcribesOnLanding } from "./auto-transcribe";
 import { awaitCompletion, recoverComfyRun, runComfyJob, uploadGraphInputs } from "./run-comfy";
 import { recoverFalRun, runFalJob } from "./run-fal";
 import { processAssembleJob, processMediaJob } from "./run-local";
@@ -54,6 +55,10 @@ export class JobQueueWorker implements WorkerContext {
 
   /** The Local connections this worker's jobs ran on since their ComfyUI was last asked to free its memory. */
   private usedLocal = new Set<string>();
+  /** Since when the lane has found no work while Local still holds models; null while it has work. */
+  private localIdleSince: number | null = null;
+  /** How long Local may sit idle before its memory is freed (release-memory.ts). */
+  public localReleaseGraceMs = LOCAL_RELEASE_GRACE_MS;
 
   /** Cold-start duration of the most recent wake, in ms. See src/server/cost.ts. */
   public lastWakeMs: number | null = null;
@@ -149,6 +154,11 @@ export class JobQueueWorker implements WorkerContext {
     if (this.heldElsewhere(jobId)) return false;
     this.parent.heldJobs.set(jobId, this);
     return true;
+  }
+
+  /** Whether this slot holds a job: what it dispatched or recovers. A worker without lanes holds whatever it runs. */
+  private holds(jobId: string): boolean {
+    return this.parent ? this.parent.heldJobs.get(jobId) === this : true;
   }
 
   private releaseClaims() {
@@ -358,8 +368,11 @@ export class JobQueueWorker implements WorkerContext {
   /** Resolves once no tick is running: a test closing its database waits for the work it started. */
   public whenIdle(): Promise<void> {
     if (this.lanes.length) return Promise.all(this.lanes.map((worker) => worker.whenIdle())).then(() => undefined);
-    return this.ticking ?? Promise.resolve();
+    return Promise.all([this.ticking, ...this.background]).then(() => undefined);
   }
+
+  /** Work a finished job set off (queueing its transcript), which `whenIdle` waits for too. */
+  private readonly background = new Set<Promise<unknown>>();
 
   public async tick() {
     if (this.lanes.length) {
@@ -387,6 +400,7 @@ export class JobQueueWorker implements WorkerContext {
     this.isProcessing = true;
     let finished!: () => void;
     this.ticking = new Promise<void>((resolve) => { finished = resolve; });
+    this.dispatched = null;
     try {
       await this.tickInner();
     } finally {
@@ -397,7 +411,34 @@ export class JobQueueWorker implements WorkerContext {
       // A cancellation only suppresses callbacks while its executor can still
       // emit them. Durable state, not an ever-growing set, owns the outcome.
       this.cancelRequested.clear();
+      this.tickAgainIfEnded();
     }
+  }
+
+  /** The job this slot's tick took, if any. */
+  private dispatched: string | null = null;
+
+  /*
+    A slot that just finished a job looks for its next one at once instead of
+    at the next poll, up to 1.5 s later (about 0.9 s a job on Local, measured
+    over a film's 1,700 back-to-back jobs). Only when the job it took has
+    finished, failed or been canceled: one that stays queued (its connection
+    paused) or running (its output not yet collected) waits for the poll, so
+    nothing spins or asks a provider again at once; and only on a polling
+    worker, the server's.
+  */
+  private tickAgainIfEnded() {
+    const jobId = this.dispatched;
+    this.dispatched = null;
+    if (!jobId || !(this.parent ?? this).pollInterval) return;
+    let status: string | undefined;
+    try {
+      status = (getDb().prepare("SELECT status FROM jobs WHERE id = ?").get(jobId) as { status: string } | undefined)?.status;
+    } catch {
+      return;
+    }
+    if (status !== "done" && status !== "failed" && status !== "canceled") return;
+    setImmediate(() => { this.tick().catch((err) => console.error(`Queue tick error (${this.lane ?? "queue"}):`, err)); });
   }
 
   private async tickInner() {
@@ -411,14 +452,20 @@ export class JobQueueWorker implements WorkerContext {
     if (!nextJob) {
       // Releases are owed to Modal, so the Modal lane retries them.
       if (this.lane === null || (this.lane === "modal" && this.slot === 0)) await retryPendingReleases(this, db);
-      // Out of work: what Local's ComfyUI still holds goes back to the machine.
+      // Out of work for a while: what Local's ComfyUI still holds goes back to the machine.
       if (this.usedLocal.size) {
-        this.lastCheckpoint = null;
-        await releaseLocalMemory(this, this.usedLocal, db);
+        this.localIdleSince ??= Date.now();
+        if (Date.now() - this.localIdleSince >= this.localReleaseGraceMs) {
+          this.localIdleSince = null;
+          this.lastCheckpoint = null;
+          await releaseLocalMemory(this, this.usedLocal, db);
+        }
       }
       return;
     }
+    this.localIdleSince = null;
     if (!this.claim(nextJob.id)) return;
+    this.dispatched = nextJob.id;
     const local = localConnectionOf(nextJob);
     if (local) this.usedLocal.add(local);
     if (this.jobProjects.size > 500) this.jobProjects.clear();
@@ -427,6 +474,8 @@ export class JobQueueWorker implements WorkerContext {
     // Nothing is billed until a metered dispatch says otherwise. Every branch
     // below this line either returns or is the ComfyUI path that raises it.
     this.currentJobBilled = false;
+    // Nor has it started: a job refused before its dispatch starts the clock records no time, not the last job's.
+    this.currentJobStartedMs = null;
 
     if (nextJob.type === "assemble") {
       await this.processAssembleJob(nextJob, db);
@@ -660,10 +709,13 @@ export class JobQueueWorker implements WorkerContext {
       .prepare(`SELECT ${JOB_COLUMNS}, ${JOB_PROVIDER_SQL} AS provider FROM jobs WHERE status = 'running'
         OR (status = 'canceled' AND remote_id IS NOT NULL) ORDER BY created_at, rowid`)
       .all() as Array<QueueJob & { provider: string | null }>)
-      // A job a sibling slot holds is in flight there, not left over to recover.
-      .filter((row) => this.mine(row) && this.claim(row.id));
+      .filter((row) => this.mine(row));
 
+    let recovered = 0;
     for (const job of running) {
+      // Taken one at a time: a job a sibling slot holds is in flight or recovering there, and one held here waits for this slot.
+      if (!this.claim(job.id)) continue;
+      recovered++;
       this.currentJobBilled = false;
       this.currentJobStartedMs = null;
       const local = localConnectionOf(job);
@@ -724,7 +776,7 @@ export class JobQueueWorker implements WorkerContext {
 
       if (await recoverComfyRun(this, job as QueueJob & { remote_id: string }, backend, db) === "hold") return true;
     }
-    return running.length > 0;
+    return recovered > 0;
   }
 
   // -------------------------------------------------------------------------
@@ -793,10 +845,12 @@ export class JobQueueWorker implements WorkerContext {
 
   public finishJob(db: Database.Database, job: QueueJob, status: "done" | "canceled") {
     if (!this.isLive(db, job)) throw new JobCanceledError();
+    // This slot's clock, price and idle stretch belong to the job it holds, never to another one ended through it.
+    const own = this.holds(job.id);
     const finishedAt = new Date().toISOString();
     const changed = db.prepare(
       "UPDATE jobs SET status = ?, progress = ?, finished_at = ?, exec_ms = ? WHERE id = ? AND status IN ('queued', 'running')"
-    ).run(status, status === "done" ? 1 : 0, finishedAt, this.elapsedJobMs(), job.id);
+    ).run(status, status === "done" ? 1 : 0, finishedAt, own ? this.elapsedJobMs() : null, job.id);
     if (!changed.changes) throw new JobCanceledError();
     // Any terminal job means a container was awake just now, which is how
     // container warmth is inferred without a probe that would wake it.
@@ -810,21 +864,21 @@ export class JobQueueWorker implements WorkerContext {
       carries the completion; where there is not - a cancel, or a local ComfyUI
       that bills electricity rather than dollars - the queue line stands alone.
     */
-    const execMs = this.elapsedJobMs();
+    const execMs = own ? this.elapsedJobMs() : null;
+    const falCost = own ? this.currentJobFalCost : null;
     if (jobProvider(job) === 'modal' && status === 'done') {
       logModalJobCost(db, job, 'done');
     } else if (jobProvider(job) === 'runninghub' && status === 'done') {
       logRunningHubJobCost(db, job, 'done');
-    } else if (this.currentJobFalCost && status === "done") {
-      db.prepare("UPDATE jobs SET cost_usd = ?, cost_basis = 'estimated' WHERE id = ?").run(this.currentJobFalCost.usd, job.id);
+    } else if (falCost && status === "done") {
+      db.prepare("UPDATE jobs SET cost_usd = ?, cost_basis = 'estimated' WHERE id = ?").run(falCost.usd, job.id);
       // FAL bills whole seconds, so the per-second figure uses the billed clip.
       const clip = clipSecondsOf(job);
       logCost(
-        { system: "fal", kind: costKind(job.type), status: "done", usd: this.currentJobFalCost.usd, basis: this.currentJobFalCost.usd === null ? null : "estimated", clip_s: clip === null ? undefined : clampDuration(clip), render_s: execMs === null ? undefined : execMs / 1000, job_id: job.id, request_id: requestIdOf(db, job), formula: this.currentJobFalCost.details, project_id: job.project_id, shot_id: jobShotId(job) },
-        jobCostTitle(jobLabel(job.type), this.currentJobFalCost.usd, clip === null ? null : clampDuration(clip)),
-        `FAL.AI ${this.currentJobFalCost.details} · ${job.id}`
+        { system: "fal", kind: costKind(job.type), status: "done", usd: falCost.usd, basis: falCost.usd === null ? null : "estimated", clip_s: clip === null ? undefined : clampDuration(clip), render_s: execMs === null ? undefined : execMs / 1000, job_id: job.id, request_id: requestIdOf(db, job), formula: falCost.details, project_id: job.project_id, shot_id: jobShotId(job) },
+        jobCostTitle(jobLabel(job.type), falCost.usd, clip === null ? null : clampDuration(clip)),
+        `FAL.AI ${falCost.details} · ${job.id}`
       );
-      this.currentJobFalCost = null;
     } else if (status === "done" && (job.type === "video_generate" || job.type === "image_generate") && jobProvider(job) === "local") {
       logCost(
         { system: "local", kind: costKind(job.type), status: "done", usd: 0, basis: "measured", clip_s: clipSecondsOf(job) ?? undefined, render_s: execMs === null ? undefined : execMs / 1000, job_id: job.id, request_id: requestIdOf(db, job), project_id: job.project_id, shot_id: jobShotId(job) },
@@ -834,8 +888,14 @@ export class JobQueueWorker implements WorkerContext {
       logInfo("queue", `${job.type} ${status}`, job.id);
     }
     // A canceled FAL job's price must not carry over to the next job.
-    this.currentJobFalCost = null;
-    this.beginIdle(job);
+    if (own) this.currentJobFalCost = null;
+    if (own) this.beginIdle(job);
+    // What it landed is heard on the transcribe lane now, beside the work still queued (auto-transcribe.ts).
+    if (status === "done" && transcribesOnLanding(job)) {
+      const landing = transcribeLanded(db, job).catch(() => null);
+      this.background.add(landing);
+      void landing.finally(() => this.background.delete(landing));
+    }
 
   }
 
@@ -868,9 +928,30 @@ export class JobQueueWorker implements WorkerContext {
     // The lane running the job holds its download and suppresses its late events.
     if (this.lanes.length) return this.laneFor(job).cancelJob(jobId);
 
+    /*
+      A queued job is only a row. It goes through no slot's bookkeeping: the
+      slot this lands on may be running another job, whose price, clock and
+      idle stretch are not this one's.
+    */
+    if (job.status === "queued") {
+      const changed = db.prepare("UPDATE jobs SET status = 'canceled', progress = 0, finished_at = ? WHERE id = ? AND status = 'queued'")
+        .run(new Date().toISOString(), jobId);
+      if (!changed.changes) return false;
+      this.cancelRequested.add(jobId);
+      logInfo("queue", `${job.type} canceled`, job.id);
+      this.notify({ jobId, status: "canceled", progress: 0 });
+      return true;
+    }
+
     this.cancelRequested.add(jobId);
     this.downloads.get(jobId)?.abort();
-    this.finishJob(db, job, "canceled");
+    try {
+      this.finishJob(db, job, "canceled");
+    } catch (error) {
+      // It finished, failed or was canceled elsewhere since it was read.
+      if (error instanceof JobCanceledError) return false;
+      throw error;
+    }
     this.notify({ jobId, status: "canceled", progress: 0 });
 
     if (job.status === "running") {
@@ -1007,6 +1088,11 @@ declare global {
 
 export function getQueueWorker(): JobQueueWorker {
   return globalThis.__valrynQueueWorker ??= JobQueueWorker.withLanes();
+}
+
+/** The server's worker if it runs, without creating one. */
+export function runningQueueWorker(): JobQueueWorker | undefined {
+  return globalThis.__valrynQueueWorker;
 }
 
 /** When the running worker was created, without creating one. */

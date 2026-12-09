@@ -261,10 +261,13 @@ export function EditorView({ projectId, aspectRatio = "16:9", refreshTrigger }: 
     const move = (e: PointerEvent) => { last = clampSplit((e.clientY - box.top) / box.height); setPlayerShare(last); };
     const up = () => {
       window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      window.removeEventListener("pointercancel", up);
       try { window.localStorage.setItem(SPLIT_KEY, String(last)); } catch {}
     };
     window.addEventListener("pointermove", move);
-    window.addEventListener("pointerup", up, { once: true });
+    window.addEventListener("pointerup", up);
+    window.addEventListener("pointercancel", up);
   };
 
   // Keyboard, while the editor is open and no field has focus.
@@ -293,7 +296,8 @@ export function EditorView({ projectId, aspectRatio = "16:9", refreshTrigger }: 
       else if (!mod && event.key.toLowerCase() === "j") { event.preventDefault(); clock.seek(clock.time - 1); }
       else if (!mod && event.key.toLowerCase() === "k") { event.preventDefault(); clock.pause(); }
       else if (!mod && event.shiftKey && event.key.toLowerCase() === "l") {
-        if (marks.in !== null && marks.out !== null && marks.out > marks.in) { setLoopMarks((current) => !current); clock.seek(marks.in); clock.play(); }
+        // Turning the loop on starts it from the in mark; turning it off leaves the playhead where it is.
+        if (marks.in !== null && marks.out !== null && marks.out > marks.in) { setLoopMarks(!loopMarks); if (!loopMarks) { clock.seek(marks.in); clock.play(); } }
       }
       else if (!mod && event.key.toLowerCase() === "l") { event.preventDefault(); clock.play(); }
       else if (event.key === "+" || event.key === "=") zoomAround((zoom ?? 20) * 1.25);
@@ -307,7 +311,7 @@ export function EditorView({ projectId, aspectRatio = "16:9", refreshTrigger }: 
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [timeline, fps, clock, runOp, split, removeSelection, marks, zoom, zoomAround, drafts]);
+  }, [timeline, fps, clock, runOp, split, removeSelection, marks, loopMarks, zoom, zoomAround, drafts]);
 
   /** The film or the stems zip (the agent's assemble job), either upscaled first (upscale_film). */
   const exportCut = async (choice: ExportChoice) => {
@@ -354,7 +358,7 @@ export function EditorView({ projectId, aspectRatio = "16:9", refreshTrigger }: 
   };
 
   if (!timeline) {
-    return <div className="p-4 text-xs text-ink-faint">{error ? <span className="text-fail">{error}</span> : t("editor.reading")}</div>;
+    return <div className="p-4 text-xs text-ink-faint">{error ? <span role="alert" className="text-fail">{error}</span> : t("editor.reading")}</div>;
   }
 
   const kept = timeline.scenes.filter((scene) => !scene.skipped).length;

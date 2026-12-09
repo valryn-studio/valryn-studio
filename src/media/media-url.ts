@@ -14,9 +14,21 @@
  */
 const STORED_MEDIA_PREFIX = /^\/data\/assets/;
 
-export function mediaRequestUrl(storedPath: string): string {
-  if (storedPath.startsWith('/project-media/')) return `/api${storedPath}`;
-  return `/api/media${storedPath.replace(STORED_MEDIA_PREFIX, "")}`;
+/**
+ * The request URL for a stored media path.
+ *
+ * When `version` (typically the file's `modified_ms`) is given, it is attached
+ * as `?v=<version>` so Next.js's `/_next/image` optimizer — which ignores
+ * `Cache-Control: no-cache`, enforces `minimumCacheTTL`, and serves expired
+ * disk entries stale-while-revalidate — gets a distinct cache key whenever a
+ * file is deleted and recreated or overwritten at the same path.
+ */
+export function mediaRequestUrl(storedPath: string, version?: string | number | null): string {
+  const base = storedPath.startsWith('/project-media/')
+    ? `/api${storedPath}`
+    : `/api/media${storedPath.replace(STORED_MEDIA_PREFIX, "")}`;
+  if (version === undefined || version === null || version === "") return base;
+  return `${base}${base.includes('?') ? '&' : '?'}v=${encodeURIComponent(String(version))}`;
 }
 
 /**

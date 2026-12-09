@@ -821,6 +821,8 @@ export function CanvasView({ projectName, scenes, shots, assets, aspectRatio, go
       const target = event.target;
       if (target instanceof Element && target.closest("input, textarea, select, [contenteditable='true'], [role='dialog']")) return;
       if (event.key !== "Escape") return;
+      // An open dialog owns Escape, wherever focus is.
+      if (document.querySelector("[role='dialog']")) return;
       if (pinned) setPinned(null);
       else if (openShot !== null) setOpenShot(null);
       else if (selected !== null) setSelected(null);

@@ -9,7 +9,7 @@ import { nameOldSubjects } from './call-subject';
 
 export const listJobs = defineOp({
   name: 'list_jobs',
-  description: "Jobs of this project, newest first (100 by default, up to 500): status, progress, error, where each output landed, and created_at, started_at, finished_at with run_seconds (measured from the queue's start and finish, so far for a running job). Narrow by status, type, provider, batch_id or since (created at or after an ISO time).",
+  description: "Jobs of this project, newest first (100 by default, up to 500): status, progress, error, target (what it works on: a shot, scene or asset by id and folder path, or the file it reads, such as an upscale's take), where each output landed, and created_at, started_at, finished_at with run_seconds (measured from the queue's start and finish, so far for a running job). Narrow by status, type, provider, batch_id or since (created at or after an ISO time).",
   kind: 'read',
   input: {
     status: z.array(z.enum(['queued', 'running', 'done', 'failed', 'canceled'])).min(1).optional(),
@@ -28,11 +28,15 @@ export const waitForJobsOp = defineOp({
   kind: 'read',
   input: {
     job_ids: z.array(z.string().min(1)).optional(),
-    batch_ids: z.array(z.string().min(1)).max(100).optional().describe('batch_id values from generate calls: every job each call queued.'),
-    timeout_seconds: z.number().int().min(1).max(WAIT_MAX_SECONDS).default(30),
+    batch_ids: z.array(z.string().min(1)).max(100).optional().describe('batch_id values from generate calls: every job each call queued. Whole, or the short form ops print (a unique start of 8 or more characters); so are job_ids.'),
+    timeout_s: z.number().int().min(1).max(WAIT_MAX_SECONDS).optional().describe(`Seconds to wait, up to ${WAIT_MAX_SECONDS}; 30 when omitted.`),
+    timeout_seconds: z.number().int().min(1).max(WAIT_MAX_SECONDS).optional().describe('The same as timeout_s.'),
     mode: z.enum(['any', 'all']).default('all'),
   },
-  run: async ({ job_ids, batch_ids, timeout_seconds, mode }, { project, db, signal }) => waitForJobs(project.root, job_ids ?? [], timeout_seconds, db, { mode, signal, batchIds: batch_ids }),
+  run: async ({ job_ids, batch_ids, timeout_s, timeout_seconds, mode }, { project, db, signal }) => {
+    if (timeout_s !== undefined && timeout_seconds !== undefined && timeout_s !== timeout_seconds) throw opError(400, 'Pass timeout_s or timeout_seconds, not both.');
+    return waitForJobs(project.root, job_ids ?? [], timeout_s ?? timeout_seconds ?? 30, db, { mode, signal, batchIds: batch_ids });
+  },
 });
 
 export const cancelJobsOp = defineOp({

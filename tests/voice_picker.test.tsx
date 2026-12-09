@@ -64,3 +64,16 @@ it("filters designed voices that have sex and age metadata", () => {
   fireEvent.click(screen.getByRole("button", { name: "20s–30s" }));
   expect(names()).toEqual(["Designed Heroine"]);
 });
+
+it("Escape in the voice search clears the query first, and only an empty field closes the chooser", () => {
+  render(React.createElement(VoicePicker, { voices, value: null, onChange: vi.fn() }));
+  fireEvent.click(screen.getByRole("button", { name: "Choose voice" }));
+  const search = screen.getByRole("textbox", { name: "Search voices" }) as HTMLInputElement;
+  fireEvent.change(search, { target: { value: "Old" } });
+  expect(names()).toEqual(["Old Woman"]);
+  fireEvent.keyDown(search, { key: "Escape" });
+  expect(search.value).toBe("");
+  expect(screen.queryByRole("dialog")).toBeTruthy();
+  fireEvent.keyDown(search, { key: "Escape" });
+  expect(screen.queryByRole("dialog")).toBeNull();
+});

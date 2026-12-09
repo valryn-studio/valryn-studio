@@ -30,7 +30,7 @@ import {
   falSpeechCost,
   type StoryboardReferenceChoice,
 } from '../../queue/intake';
-import { getQueueWorker } from '../../queue/worker';
+import { getQueueWorker, runningQueueWorker } from '../../queue/worker';
 import { resolveReferencePrompt } from '../../../prompt/reference-draft';
 import {
   findFolderAsset,
@@ -106,6 +106,8 @@ export interface GenerationBatchResult {
   waiting: number;
   failed: number;
   items: GenerationItemResult[];
+  /** generate_speech: the engine every line of this call speaks with. */
+  engine?: SpeechEngine;
 }
 
 export interface SpendOptions {
@@ -198,9 +200,11 @@ function falLinePrice(projectId: string, text: string, voice: QwenVoice | null |
 
 
 /** Breeze TTS 2 and Drama 3 run on every ComfyUI provider; FAL has neither endpoint, so there they are refused before anything is queued. */
-function refuseSpeechEngineOn(provider: string, engine: SpeechEngine | undefined): void {
+function refuseSpeechEngineOn(provider: string, engine: SpeechEngine | undefined, fromProject = false): void {
   if (engine && engine !== 'qwen' && provider === 'fal') {
-    throw refused(`engine ${engine} (${COMFY_SPEECH_ENGINES[engine].name}) runs on Local, Modal or RunningHub, not on FAL.AI. Select one of them, or drop engine.`);
+    throw refused(fromProject
+      ? `This project speaks with ${engine} (${COMFY_SPEECH_ENGINES[engine].name}, speech_engine in valryn.json), which runs on Local, Modal or RunningHub, not on FAL.AI. Select one of them, or name engine for this call.`
+      : `engine ${engine} (${COMFY_SPEECH_ENGINES[engine].name}) runs on Local, Modal or RunningHub, not on FAL.AI. Select one of them, or drop engine.`);
   }
 }
 
@@ -536,11 +540,13 @@ async function generateSpeechNow(project: string, input: SpendOptions & {
 }, db: Database.Database = getDb()): Promise<GenerationBatchResult> {
   const ctx = await folderContext(project, db);
   const provider = getRememberedProvider(db).provider;
-  refuseSpeechEngineOn(provider, input.engine);
+  // A call that names no engine speaks with the project's own (valryn.json speech_engine), never a silent default.
+  const engine = input.engine ?? ctx.scan.project?.speech_engine;
+  refuseSpeechEngineOn(provider, engine, !input.engine);
   const pending = pendingWork(ctx);
   const plan: GenerationItemResult[] = [];
   const enqueue = new Map<GenerationItemResult, () => Promise<{ job_ids: string[]; prompt?: string }>>();
-  const speechPrice = (text: string, voice: QwenVoice | null | undefined) => measuredOn(provider) ? measuredAudioEstimate(db, provider, 'speech', { text }, input.engine)
+  const speechPrice = (text: string, voice: QwenVoice | null | undefined) => measuredOn(provider) ? measuredAudioEstimate(db, provider, 'speech', { text }, engine)
     : priced(provider, () => falLinePrice(ctx.projectId, text, voice));
 
   if (input.text !== undefined) {
@@ -561,7 +567,7 @@ async function generateSpeechNow(project: string, input: SpendOptions & {
       const item: GenerationItemResult = { target, status: 'queued', prompt: text, estimate_usd: speechPrice(text, character ? character.qwen_voice : ctx.scan.project?.narrator) };
       plan.push(item);
       enqueue.set(item, async () => ({ job_ids: [enqueueAudioTts({
-        projectId: ctx.projectId, text, notify: false, db, languageCode: input.language, engine: input.engine,
+        projectId: ctx.projectId, text, notify: false, db, languageCode: input.language, engine,
         ...(character ? { assetId: character.id } : {}),
         ...(shot ? { shotId: shot.shot.data.id } : {}),
         // Narration for the cut lands in cut/audio/; a line for a shot in its audio/; a character's line in their own audio/; the narrator's is unassigned.
@@ -602,11 +608,11 @@ async function generateSpeechNow(project: string, input: SpendOptions & {
     const item: GenerationItemResult = { target, status: 'queued', prompt: line.text, estimate_usd: speechPrice(line.text, character.qwen_voice) };
     plan.push(item);
     enqueue.set(item, async () => ({ job_ids: [enqueueAudioTts({
-      projectId: ctx.projectId, assetId: character.id, text: line.text, notify: false, db, languageCode: line.language, engine: input.engine,
+      projectId: ctx.projectId, assetId: character.id, text: line.text, notify: false, db, languageCode: line.language, engine,
       folder: { target_id: found.shot.data.id, target_kind: 'shot', subfolder: 'audio', role: 'speech' },
     }).jobId] }));
   }
-  return run(ctx, input, plan, enqueue);
+  return { ...await run(ctx, input, plan, enqueue), engine: engine ?? 'qwen' };
 }
 
 async function generateAudioNow(project: string, kind: 'music' | 'sfx', input: SpendOptions & {
@@ -935,7 +941,8 @@ export async function listProjectJobs(project: string, db: Database.Database = g
   if (filter.since) { where.push('created_at >= ?'); params.push(filter.since); }
   const rows = db.prepare(`SELECT ${JOB_COLUMNS}
     FROM jobs WHERE ${where.join(' AND ')} ORDER BY created_at DESC LIMIT ?`).all(...params, filter.limit ?? 100) as JobRow[];
-  return { jobs: rows.map(jobView) };
+  // Each job names what it works on (a shot, scene or asset by id and folder, or the file it reads), as wait_for_jobs does.
+  return { jobs: rows.map((row) => ({ ...jobView(row), ...jobTarget(ctx.scan, row) })) };
 }
 
 /**
@@ -948,10 +955,25 @@ export async function waitForJobs(project: string, jobIds: string[], timeoutSeco
 } = {}) {
   const ctx = await folderContext(project, db);
   const mode = options.mode ?? 'all';
-  for (const batchId of options.batchIds ?? []) {
+  // A job or batch id may be given whole or by a unique prefix of 8 or more characters, as ops print them short.
+  const prefix = (id: string) => `${id.replace(/[!%_]/g, (mark) => `!${mark}`)}%`;
+  jobIds = jobIds.map((id) => {
+    if (id.length >= 36 || id.length < 8) return id;
+    const found = ctx.db.prepare(`SELECT id FROM jobs WHERE project_id = ? AND id LIKE ? ESCAPE '!' LIMIT 2`).all(ctx.projectId, prefix(id)) as Array<{ id: string }>;
+    if (found.length > 1) throw refused(`Job id ${id} is the start of more than one job of this project; give more of it.`);
+    return found[0]?.id ?? id;
+  });
+  for (const named of options.batchIds ?? []) {
+    let batchId = named;
+    if (named.length >= 8 && named.length < 36) {
+      const found = ctx.db.prepare(`SELECT DISTINCT json_extract(params_json, '$.batch_id') AS batch_id FROM jobs WHERE project_id = ? AND json_valid(params_json) AND json_extract(params_json, '$.batch_id') LIKE ? ESCAPE '!' LIMIT 2`)
+        .all(ctx.projectId, prefix(named)) as Array<{ batch_id: string }>;
+      if (found.length > 1) throw refused(`Batch id ${named} is the start of more than one batch of this project; give more of it.`);
+      if (found.length) batchId = found[0].batch_id;
+    }
     const rows = ctx.db.prepare(`SELECT id FROM jobs WHERE project_id = ? AND json_valid(params_json) AND json_extract(params_json, '$.batch_id') = ? ORDER BY created_at, rowid`)
       .all(ctx.projectId, batchId) as Array<{ id: string }>;
-    if (!rows.length) throw notFound(`No job of this project has batch_id ${batchId}.`);
+    if (!rows.length) throw notFound(`No job of this project has batch_id ${named}.`);
     jobIds = [...jobIds, ...rows.map((row) => row.id).filter((id) => !jobIds.includes(id))];
   }
   if (!jobIds.length) throw refused('Name job_ids or batch_ids to wait for.');
@@ -967,8 +989,29 @@ export async function waitForJobs(project: string, jobIds: string[], timeoutSeco
     if (complete || Date.now() >= deadline) {
       return { complete, mode, finished, total: jobs.length, ...batchRemaining(rows as JobRow[], jobs), jobs: await withLandedOutput(ctx, jobs) };
     }
-    await new Promise((resolve) => setTimeout(resolve, 1000));
+    await jobFinishes(jobIds, 1000, options.signal);
   }
+}
+
+/**
+ * Resolves when one of `jobIds` reports a finished status, or after `ms`:
+ * a wait returns as its job lands instead of up to a second later, and the
+ * timer still reads SQLite when the event comes from another process (a second
+ * dev server) or the queue is not running here.
+ */
+function jobFinishes(jobIds: string[], ms: number, signal?: AbortSignal): Promise<void> {
+  const watched = new Set(jobIds);
+  return new Promise((resolve) => {
+    let unsubscribe = () => {};
+    // A request the caller dropped ends the wait at once; the loop then reports it canceled.
+    const done = () => { clearTimeout(timer); unsubscribe(); signal?.removeEventListener('abort', done); resolve(); };
+    const timer = setTimeout(done, ms);
+    signal?.addEventListener('abort', done, { once: true });
+    unsubscribe = runningQueueWorker()?.subscribe((event) => {
+      if (event.jobId && watched.has(event.jobId) && event.status && TERMINAL.has(event.status)) done();
+    }) ?? unsubscribe;
+    if (signal?.aborted) done();
+  });
 }
 
 /**
@@ -979,8 +1022,10 @@ export async function waitForJobs(project: string, jobIds: string[], timeoutSeco
 export async function cancelJobs(project: string, input: { job_ids?: string[]; all?: boolean; batchId?: string; queuedOnly?: boolean }, db: Database.Database = getDb()) {
   const ctx = await folderContext(project, db);
   const open = input.queuedOnly ? "('queued')" : "('queued', 'running')";
+  // Queued jobs first: a slot a running job's cancel frees is never handed to work about to be canceled.
   const ids = input.all || input.batchId
-    ? (db.prepare(`SELECT id FROM jobs WHERE project_id = ? AND status IN ${open} AND (? IS NULL OR json_extract(params_json, '$.batch_id') = ?) ORDER BY created_at`)
+    ? (db.prepare(`SELECT id FROM jobs WHERE project_id = ? AND status IN ${open} AND (? IS NULL OR json_extract(params_json, '$.batch_id') = ?)
+        ORDER BY CASE status WHEN 'queued' THEN 0 ELSE 1 END, created_at`)
       .all(ctx.projectId, input.batchId ?? null, input.batchId ?? null) as Array<{ id: string }>).map((row) => row.id)
     : input.job_ids ?? [];
   const results = [];
@@ -1061,7 +1106,8 @@ export async function estimateWork(project: string, input: {
       items[items.length - 1].estimate_usd = one === null ? null : round(one * count);
     }
   }
-  if (input.speech_shots?.length) refuseSpeechEngineOn(provider, input.speech_engine);
+  const speechEngine = input.speech_engine ?? ctx.scan.project?.speech_engine;
+  if (input.speech_shots?.length) refuseSpeechEngineOn(provider, speechEngine, !input.speech_engine);
   for (const target of input.speech_shots ?? []) {
     const found = findFolderShot(ctx.scan, target);
     const line = found?.shot.data.dialogue?.[0];
@@ -1072,7 +1118,7 @@ export async function estimateWork(project: string, input: {
       kind: 'speech',
       target,
       provider,
-      estimate_usd: measuredOn(provider) ? measuredAudioEstimate(db, provider, 'speech', { text }, input.speech_engine)
+      estimate_usd: measuredOn(provider) ? measuredAudioEstimate(db, provider, 'speech', { text }, speechEngine)
         : priced(provider, () => falLinePrice(ctx.projectId, text, voice)),
     });
   }
@@ -1081,7 +1127,9 @@ export async function estimateWork(project: string, input: {
   refuseTurbo(input.turbo, provider, plugin?.id);
   for (const target of input.videos ?? []) {
     const found = findFolderShot(ctx.scan, target);
-    items.push({ kind: 'video', target, estimate_usd: !found ? null : plugin ? workflowEstimate(plugin, provider, ctx, found, count)
+    // A shot that is not there has no price; a null would read as a price unknown.
+    if (!found) throw Object.assign(new Error(`No shot '${target}' in this project; pass a shot id or folder as describe_project lists it.`), { status: 404 });
+    items.push({ kind: 'video', target, estimate_usd: plugin ? workflowEstimate(plugin, provider, ctx, found, count)
       : videoEstimate(provider, ctx, found, count, input.turbo) });
   }
   const unknown = items.some((item) => item.estimate_usd === null);

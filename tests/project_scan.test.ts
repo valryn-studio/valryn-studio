@@ -91,6 +91,34 @@ test('stills filed as role-NN are named for their owner, not their file name', a
   expect(model.images.map((image) => image.name).sort()).toEqual(['mine', '母亲 · Sheet 01', '母亲 · Sheet 02']);
 });
 
+test('a still or take recreated under the same name carries a new modified_ms, so its card URL changes', async () => {
+  // Deleting the newest take frees its number, and the next one lands on the same path.
+  // Cards version their URL with modified_ms; the same value would serve the old picture.
+  const { utimes } = await import('node:fs/promises');
+  const { buildModel } = await import('../src/server/project-fs/model');
+  const root = await fixture();
+  const still = join(root, 'characters', 'mother', 'images', 'sheet-02.png');
+  const take = join(root, 'scenes', '01-first', 'shots', '01-first', 'takes', 'take-02.mp4');
+  const versions = async () => {
+    const scan = await scanProject(root);
+    const model = buildModel(scan.project!.id, scan, null);
+    return {
+      still: model.images.find((image) => image.path.endsWith('sheet-02.png'))!.modified_ms,
+      take: model.generations.find((item) => item.path.endsWith('take-02.mp4'))!.modified_ms,
+    };
+  };
+  await utimes(still, 1_800_000_000, 1_800_000_000);
+  await utimes(take, 1_800_000_000, 1_800_000_000);
+  expect(await versions()).toEqual({ still: 1_800_000_000_000, take: 1_800_000_000_000 });
+  await rm(still);
+  await rm(take);
+  await writeFile(still, 'replacement');
+  await writeFile(take, 'replacement');
+  await utimes(still, 1_800_000_060, 1_800_000_060);
+  await utimes(take, 1_800_000_060, 1_800_000_060);
+  expect(await versions()).toEqual({ still: 1_800_000_060_000, take: 1_800_000_060_000 });
+});
+
 test('a shot\'s speech is its favorite clip, else the newest', async () => {
   const root = await fixture();
   const audio = join(root, 'scenes', '01-first', 'shots', '01-first', 'audio');

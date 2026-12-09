@@ -1,7 +1,9 @@
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import Database from "better-sqlite3";
 import { migrate } from "../src/server/db/migrate";
-import { createProject, readProjectJson, stageFile, writeProjectMedia } from "./helpers/project";
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { createProject, projectRoot, readProjectJson, stageFile, writeProjectMedia } from "./helpers/project";
 import { projectModel } from "../src/server/project-fs/model";
 import { attachAssetToShot } from "../src/server/db/accessors/shots";
 import { listAssets, setAssetFavoriteMedia } from "../src/server/db/accessors/assets";
@@ -255,6 +257,23 @@ describe("Remove / Unassign Media from Containers", () => {
       expect(unassignGeneration(video.id, projectId, db)).toBe(true);
 
       expect(listAssets(projectId, "character", db)[0].primary_thumb_path).toBe(still.stored);
+    });
+  });
+
+  describe("A refused move changes nothing", () => {
+    it("keeps a take's pin and favorite when cut.json does not read and names it", () => {
+      const scene = createScene(projectId, "Scene 1", undefined, undefined, db);
+      const shot = createShot({ project_id: projectId, scene_id: scene.id }, db);
+      const takeId = inShot(shot.id, "take-01.mp4", new Date().toISOString(), { favorite: true });
+      setPinnedTake(shot.id, takeId, db);
+      const takePath = projectModel(projectId, db)!.generations.find((item) => item.id === takeId)!.path;
+      const root = projectRoot(projectId, db);
+      writeFileSync(join(root, "cut.json"), `{ "edit": [ { "shot": "${takePath}" `);
+
+      expect(() => unassignGeneration(takeId, projectId, db)).toThrow(/cut\.json does not read/);
+      expect(getShot(shot.id, db)?.pinned_take_id).toBe(takeId);
+      const sidecarPath = takePath.replace(/[.]mp4$/, ".json");
+      expect(readProjectJson(projectId, sidecarPath, db).favorite).toBe(true);
     });
   });
 });

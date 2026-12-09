@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { LAYER_FITS, LAYER_TRACKS, SPEED_RANGE } from '../project-fs/format';
 import { defineOp, opError } from './define';
+import { pinTake } from './lib/selections';
 import { base } from './cut';
 import { cutItemInputSchema, type CutItem } from '../project-fs/format';
 import { scanProject, shotIdOf } from '../project-fs/scan';
@@ -87,7 +88,7 @@ export const moveItemsOp = defineOp({
 
 export const updateItemOp = defineOp({
   name: 'update_item',
-  description: "Change a picture item, or several the same way in one edit (item_ids; one undo takes them all back, and one that cannot take the change refuses it all): a shot item's own sound in the cut (gain_db on top of the level it is measured to, mute, voice: \"clean\" to play the take's clean voice from enhance_voice, \"effects\" its sound without the voice, \"original\" its own track), its dissolve from the item before (dissolve_s; 0 or null removes it, and the film after it, cues and layer clips included, moves by the change), or a title's words (title, subtitle). null clears a field. A mute is kept with the take it was set on; get_cut reports it once the item plays another take. speed and freeze_s retime a shot item; the film after it moves by the change. take swaps a shot item onto another take of its own shot in place (a media id, its project path, or its path in the shot; null follows the shot's current take again): in_s, out_s, speed, freeze, sound, mute and grade stay, so with an out_s set nothing else on the film moves; without one the film after it moves by the new take's length, and swapped names how far (film_after_moved_s). Refused when the new take is shorter than out_s. Where an item starts and ends in its take is set with trim, not here.",
+  description: "Change a picture item, or several the same way in one edit (item_ids; one undo takes them all back, and one that cannot take the change refuses it all): a shot item's own sound in the cut (gain_db on top of the level it is measured to, mute, voice: \"clean\" to play the take's clean voice from enhance_voice, \"effects\" its sound without the voice, \"original\" its own track), its dissolve from the item before (dissolve_s; 0 or null removes it, and the film after it, cues and layer clips included, moves by the change), or a title's words (title, subtitle). null clears a field. A mute is kept with the take it was set on; get_cut reports it once the item plays another take. speed and freeze_s retime a shot item; the film after it moves by the change. take swaps a shot item onto another take of its own shot in place (a media id, its project path, its path in the shot, or its file name such as take-02; null follows the shot's current take again): in_s, out_s, speed, freeze, sound, mute and grade stay, so with an out_s set nothing else on the film moves; without one the film after it moves by the new take's length, and swapped names how far (film_after_moved_s). Refused when the new take is shorter than out_s. Where an item starts and ends in its take is set with trim, not here.",
   kind: 'write',
   input: { item_id: itemId.optional(), item_ids: z.array(z.string().min(1)).min(1).max(500).optional().describe('Several item ids from get_cut, in place of item_id.'), gain_db: z.number().min(-60).max(12).nullable().optional(), mute: z.boolean().nullable().optional(),
     voice: z.enum(['original', 'clean', 'effects']).nullable().optional(),
@@ -96,10 +97,21 @@ export const updateItemOp = defineOp({
     dissolve_s: z.number().min(0).max(5).nullable().optional(), title: z.string().min(1).optional(), subtitle: z.string().nullable().optional(),
     speed: z.number().min(SPEED_RANGE.min).max(SPEED_RANGE.max).nullable().optional().describe("A shot item's playback speed, picture and sound together (0.5 is half speed); null or 1 plays it as shot."),
     freeze_s: z.number().min(0).max(10).nullable().optional().describe("Seconds a shot item holds its last frame after it plays, over silence; 0 or null removes the hold."),
-    take: z.string().min(1).nullable().optional().describe("Another take of the item's own shot to play in place; null follows the shot's current take."), base },
-  run: async ({ base: given, item_id, item_ids, ...input }, { project }) => {
+    take: z.string().min(1).nullable().optional().describe("Another take of the item's own shot to play in place: its media id, project path, path in the shot (takes/take-02.mp4) or file name (take-02); null follows the shot's current take."), base,
+    pin: z.boolean().default(false).describe("With take: also pin that take as its shot's current take (pin_take), so the shot plays it everywhere and qa_bundle no longer lists the item under not_current_take. Without it the shot's current take is unchanged.") },
+  elsewhere: { in_s: 'trim', out_s: 'trim', duration_s: 'trim' },
+  run: async ({ base: given, item_id, item_ids, pin, ...input }, { project, db }) => {
     if (!item_id === !item_ids) throw opError(400, 'Pass item_id, or item_ids for several items.');
+    if (pin && !input.take) throw opError(400, 'pin pins the take named with take; name one (pin_take pins a take without a swap).');
     const { result, base: next } = await updateItem(project.root, project.id, { ...input, item_ids: item_ids ?? [item_id!] }, given);
+    const swapped = (result as { swapped?: Array<{ shot_id: string; take: string; current_take: boolean }> }).swapped;
+    if (pin && swapped) {
+      // The swap is written first; the pin is the shot's own choice, apart from the cut's undo.
+      for (const swap of swapped.filter((entry, index, all) => !entry.current_take && all.findIndex((other) => other.shot_id === entry.shot_id) === index)) {
+        await pinTake(project.root, swap.shot_id, swap.take, db);
+      }
+      for (const swap of swapped) swap.current_take = true;
+    }
     return { ...result, base: next };
   },
 });

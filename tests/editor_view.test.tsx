@@ -129,7 +129,8 @@ test("an edit refused because the agent changed the cut reads it again and says 
   fireEvent.keyDown(document.body, { key: "s" });
   expect(await screen.findByRole("status")).toHaveProperty("textContent", expect.stringContaining("The cut was changed elsewhere"));
   expect(calls.filter((call) => call.op === "get_cut").length).toBe(2);
-  expect(screen.queryByRole("alert")).toBeNull();
+  // The mock refuses every op, the media bin's listing too; the edit's refusal itself is no error.
+  expect(screen.queryAllByRole("alert").filter((alert) => /changed|cut\.json/.test(alert.textContent ?? ""))).toEqual([]);
 });
 
 test("Isolate voice separates the voice the first time and then plays it, with the base read after the job; once separated it only switches", async () => {
@@ -308,4 +309,18 @@ test("a film without languages shows no version switch and no cue language", asy
   act(() => { window.dispatchEvent(new PointerEvent("pointerup", { clientX: 2 })); });
   expect(await screen.findByLabelText("Note")).toBeTruthy();
   expect(screen.queryByLabelText("Language")).toBeNull();
+});
+
+test("dragging through the subtitle colour picker sends one edit, when the picker settles", async () => {
+  await openEditor();
+  const line = screen.getByRole("button", { name: "Subtitle 1: 你好" });
+  fireEvent.pointerDown(line, { clientX: 3, button: 0 });
+  act(() => { window.dispatchEvent(new PointerEvent("pointerup", { clientX: 3 })); });
+  const well = await screen.findByLabelText("Subtitle color") as HTMLInputElement;
+  const before = edits().length;
+  for (const value of ["#110000", "#220000", "#330000"]) fireEvent.input(well, { target: { value } });
+  expect(edits().length).toBe(before);
+  fireEvent.change(well, { target: { value: "#330000" } });
+  await waitFor(() => expect(edits().length).toBe(before + 1));
+  expect(JSON.stringify(edits().at(-1))).toContain("#330000");
 });

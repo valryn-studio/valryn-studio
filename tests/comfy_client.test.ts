@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { deriveModalCheckStatusUrl } from "../src/server/comfy/preflight";
-import { ComfyClient, modalAuthHeaders } from "../src/server/comfy/client";
+import { ComfyClient, modalAuthHeaders, modalControlPlaneOrigin } from "../src/server/comfy/client";
 
 describe("ComfyClient Auth & Configuration", () => {
   it.each(["null", "", "false", "0", "{}", "[]", "not JSON", '{"name":"x","type":"input"}'])
@@ -108,6 +108,11 @@ describe("ComfyClient Auth & Configuration", () => {
   it("derives CPU check-status URL from Modal proxy URL", () => {
     const url = deriveModalCheckStatusUrl("https://example-ws--valryn-studio-proxy.modal.run");
     expect(url).toBe("https://example-ws--valryn-studio-job-control.modal.run/status");
+  });
+
+  it("never derives a control plane from a plain-HTTP Modal address, which would carry the keys in clear", () => {
+    expect(modalControlPlaneOrigin("http://example-ws--valryn-studio-proxy.modal.run")).toBeNull();
+    expect(modalControlPlaneOrigin("https://example-ws--valryn-studio-proxy.modal.run")).toBe("https://example-ws--valryn-studio-job-control.modal.run");
   });
 
   it("returns a non-Modal URL unchanged so the caller can tell there is no status endpoint", () => {

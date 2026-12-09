@@ -491,6 +491,31 @@ export async function downloadPortableEntry(
 /** The file that records which commit of a custom node Valryn installed; written last. */
 export const NODE_MARKER = ".valryn-installed";
 
+/**
+ * What a node's marker says: its commit, and with patches a hash of them, so
+ * a node installed before its patches changed reads as missing and is
+ * installed again.
+ */
+export function nodeMarker(entry: NodeEntry): string {
+  if (!entry.patches.length) return entry.revision;
+  return `${entry.revision}+${createHash("sha256").update(JSON.stringify(entry.patches)).digest("hex").slice(0, 12)}`;
+}
+
+/** Apply a node's patches to its unpacked folder; one that does not match exactly once stops the install. */
+async function patchNode(entry: NodeEntry, root: string) {
+  for (const patch of entry.patches) {
+    const file = resolveWeightPath(root, entry.directory, patch.file);
+    const text = await fsp.readFile(file, "utf8");
+    // The commit's zip keeps the repository's own line endings.
+    const crlf = text.includes("\r\n");
+    const find = crlf ? patch.find.replace(/\r?\n/g, "\r\n") : patch.find;
+    const replace = crlf ? patch.replace.replace(/\r?\n/g, "\r\n") : patch.replace;
+    const count = text.split(find).length - 1;
+    if (count !== 1) throw new WeightIntegrityError(`${entry.repo} at ${entry.revision}: the patch to ${patch.file} matched ${count} times, not once, so it was not installed.`);
+    await fsp.writeFile(file, text.replace(find, () => replace));
+  }
+}
+
 /** The bundled Python a node entry's `pip` runs with: its portable entry's key file. */
 function portablePython(entry: NodeEntry, root: string): string {
   const portable = loadManifest().host_models.find((other) => other.id === entry.needs);
@@ -500,6 +525,7 @@ function portablePython(entry: NodeEntry, root: string): string {
 
 /**
  * Install a ComfyUI custom node at its pinned commit into the bundled ComfyUI,
+ * apply its patches,
  * then its Python packages with that ComfyUI's own Python.
  *
  * The marker naming the commit is written last, so a node whose pip step failed
@@ -540,11 +566,12 @@ export async function installNodeEntry(
   if ((await sizeOf(path.join(target, entry.key_file))) === 0) {
     throw new WeightIntegrityError(`${entry.repo} at ${entry.revision} holds no ${entry.key_file}.`);
   }
+  await patchNode(entry, root);
   const run = hooks.run ?? runProgram;
   for (const args of entry.pip) {
     await run(python, ["-s", "-m", "pip", ...args], { cwd: target, signal: hooks.signal });
   }
-  await fsp.writeFile(marker, `${entry.revision}\n`);
+  await fsp.writeFile(marker, `${nodeMarker(entry)}\n`);
   hooks.onProgress?.(entry.size_bytes, entry.size_bytes);
   return { skipped: false };
 }
@@ -570,7 +597,7 @@ export async function hostEntryInstalled(entry: HostEntry, root: string): Promis
   if (entry.kind === "archive" || entry.kind === "portable") return (await sizeOf(resolveWeightPath(root, entry.directory, entry.key_file))) > 0;
   if (entry.kind === "node") {
     const marker = await fsp.readFile(resolveWeightPath(root, entry.directory, NODE_MARKER), "utf8").catch(() => "");
-    return marker.trim() === entry.revision;
+    return marker.trim() === nodeMarker(entry);
   }
   return (await sizeOf(resolveWeightPath(root, entry.directory, entry.filename))) === entry.size_bytes;
 }

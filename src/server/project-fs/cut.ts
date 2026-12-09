@@ -3,7 +3,8 @@ import { createHash } from 'node:crypto';
 import { findLook, lookList } from '../media/looks';
 import { readdir, readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
-import { probeAudioAsync, probeVideoAsync } from '../media/probe';
+import { probeAudioAsync, probeVideoAsync, type VideoProbe } from '../media/probe';
+import { cachedProbe } from '../media/probe-cache';
 import { BUS_TARGETS_LUFS, BUSES, DEFAULT_DELIVERY, DELIVERY_TARGETS, deliveryProfile, LEVEL_MAX_BOOST_DB, levelGain, LUFS_RANGE, measureLoudness, TRUE_PEAK_CEILING_DBTP, type Bus, type DeliveryTarget } from '../media/loudness';
 import { cutSchema, layerTracks, SUBTITLE_STYLE_DEFAULTS, type CutCue, type CutFile, type CutGrade, type CutLayerClip, type CutMix, type CutSubtitles, type LayerTrack, type SubtitleStyle } from './format';
 
@@ -12,13 +13,14 @@ export const TRACK_NAMES: Record<LayerTrack, string> = { overlay: 'Overlay', gra
 import { gradeLut, isIdentity, lutFile, parseCube } from '../media/grade';
 import { parseProjectJson } from './json';
 import { resolveProjectPath } from './paths';
-import { currentTake, scanProject, type ScannedProject } from './scan';
-import { assembleEdit, findTake, FILM_FPS, type EditItem, type EditOptions } from './edit-assembly';
+import { currentTake, scanProject, type ProjectMedia, type ScannedProject } from './scan';
+import { assembleEdit, itemFrame as frameAt, findTake, FILM_FPS, sceneWindowKeys, type EditItem, type EditOptions } from './edit-assembly';
+import { keptSound } from './piece-cache';
 import { fileSafe, writeUnderFreeName } from './export-name';
-import { parseSrt, shotCues, srtText, type Cue } from './media-helpers';
+import { parseSrt, shotCues, srtText, writtenWords, type Cue } from './media-helpers';
 import { allMedia } from './model';
 import { reviewPassed } from '../media/review';
-import { breakCue, CUT_OVERHANG_S, CUT_SNAP_S, FASTEST_READ, lineFits, lineWidth, LONGEST_SUBTITLE_S, readableWidth, sentences, SHORTEST_SUBTITLE_S, splitAtUnit } from './subtitle-lines';
+import { breakCue, CUT_OVERHANG_S, CUT_SNAP_S, FASTEST_READ, hasWideText, lineFits, lineWidth, LONGEST_SUBTITLE_S, readableWidth, sentences, SHORTEST_SUBTITLE_S, splitAtUnit } from './subtitle-lines';
 import { isSpoken, spokenUnits, whenSaid, type Heard, type Speech, type SpokenCue, type SpokenUnit } from './subtitle-follow';
 import { heardSegments, lineUnits, type Transcript, type TranscriptSegment } from '../media/transcript';
 import { resolveVideoDimensions } from '../comfy/dims';
@@ -242,18 +244,11 @@ export interface Timeline {
   subtitle_issue: string | null;
 }
 
-const probes = new Map<string, { mtimeMs: number; duration: number | null }>();
-
 export async function mediaLength(root: string, relative: string, kind: 'video' | 'audio'): Promise<number | null> {
-  const absolute = await resolveProjectPath(root, relative);
-  const { mtimeMs } = await stat(absolute);
-  const key = `${kind}:${absolute}`;
-  const cached = probes.get(key);
-  if (cached && cached.mtimeMs === mtimeMs) return cached.duration;
-  const probe = kind === 'video' ? await probeVideoAsync(absolute) : await probeAudioAsync(absolute);
-  const duration = probe.duration_s && probe.duration_s > 0 ? probe.duration_s : null;
-  probes.set(key, { mtimeMs, duration });
-  return duration;
+  return cachedProbe(`length:${kind}`, await resolveProjectPath(root, relative), async (absolute) => {
+    const probe = kind === 'video' ? await probeVideoAsync(absolute) : await probeAudioAsync(absolute);
+    return probe.duration_s && probe.duration_s > 0 ? probe.duration_s : null;
+  });
 }
 
 /**
@@ -352,7 +347,7 @@ export async function resolveCut(root: string, given?: { cut: CutFile; exists: b
   let clock = 0;
   for (const [editIndex, item] of edit.entries()) {
     const sceneId = sceneOf(item);
-    if (sceneId && skipped.has(sceneId)) { sceneBlock(sceneId, clock, true).shots++; continue; }
+    if (sceneId && skipped.has(sceneId)) { sceneBlock(sceneId, frameAt(clock) / FILM_FPS, true).shots++; continue; }
     const index = items.length;
     const dissolve = index ? Math.max(0, item.dissolve_s ?? 0) : 0;
     const item_id = (item as { id?: string }).id ?? derivedItemId(editIndex, item);
@@ -375,9 +370,9 @@ export async function resolveCut(root: string, given?: { cut: CutFile; exists: b
       // A matched grade or a mute was decided on one take; a retake that became current leaves it to be decided again.
       if (item.grade?.match && item.grade.matched_on && item.grade.matched_on !== take.path) issues.push({ item_id, message:
         `${label}: its matched grade was measured on ${item.grade.matched_on}, but it now plays ${take.path}. Run match_clips for its scene again.` });
-      // Subtitles timed on one take run late or early over a retake.
+      // Subtitles timed on one take run late or early over a retake; a muted item's take is not heard, so no line is timed on it.
       const timedOn = ownSubtitles?.timed_on[item_id];
-      if (timedOn && timedOn !== take.path) issues.push({ item_id, message:
+      if (timedOn && timedOn !== take.path && !item.mute) issues.push({ item_id, message:
         `${label}: the cut's subtitles were timed on ${timedOn}, but it now plays ${take.path}. Transcribe the new take and run retime_subtitles, or write the subtitles again with export_srt({cut: true, use_in_cut: true}).` });
       if (item.mute && item.muted_on && item.muted_on !== take.path) issues.push({ item_id, message:
         `${label}: it was muted while it played ${item.muted_on}, but it now plays ${take.path}. Listen to the new take, then keep the mute or clear it with update_item.` });
@@ -389,17 +384,20 @@ export async function resolveCut(root: string, given?: { cut: CutFile; exists: b
         from_s: start, duration_s: entry.duration_s, gain_db: item.gain_db, issue: { item_id } });
     }
     clock -= dissolve;
-    items.push({ ...entry, sound: null, lut: null, cutout: entry.kind === 'shot' && entry.path ? cutoutOf.get(entry.path) ?? null : null, index, item_id, start_s: clock, dissolve_s: dissolve, edit: index ? item : { ...item, dissolve_s: undefined } });
+    // An item is reported on the film frames the render cuts it to (itemFrame, the render's own rounding of its place on the clock), so a layer
+    // clip, cue or edit placed at its start_s or end lands on its frames, and ripples move things by whole frames.
+    const [first, last] = [frameAt(clock), frameAt(clock + entry.duration_s)];
+    items.push({ ...entry, duration_s: (last - first) / FILM_FPS, sound: null, lut: null, cutout: entry.kind === 'shot' && entry.path ? cutoutOf.get(entry.path) ?? null : null, index, item_id, start_s: first / FILM_FPS, dissolve_s: dissolve, edit: index ? item : { ...item, dissolve_s: undefined } });
     itemSounds.push(sound);
     itemLuts.push(entry.kind === 'title' ? Promise.resolve(null) : lutOf((item as { grade?: CutGrade }).grade ?? null, item_id));
     if (entry.scene_id) {
-      const block = sceneBlock(entry.scene_id, clock, false);
+      const block = sceneBlock(entry.scene_id, first / FILM_FPS, false);
       block.shots++;
-      block.duration_s = clock + entry.duration_s - block.start_s;
+      block.duration_s = (last - frameAt(block.start_s)) / FILM_FPS;
     }
     clock += entry.duration_s;
   }
-  const total_s = clock;
+  const total_s = frameAt(clock) / FILM_FPS;
 
   const placedCues: Array<Omit<TimelineCue, 'sound' | 'mix'>> = [];
   const cueSounds: Array<Promise<ClipSound>> = [];
@@ -546,6 +544,16 @@ const LAYER_IMAGE = /\.(png|jpe?g|webp)$/i;
  * a video from `in_s` for `duration_s`, else to the end of its file; neither
  * past the film's end.
  */
+/*
+  A layer file's probe, cached by its version: checking a track for overlaps
+  and resolving the cut both place every clip on it, and one ffprobe per clip
+  made each layer edit of a long cut take seconds. A file that did not probe
+  may be half written: it is probed again next time.
+*/
+function layerProbe(absolute: string): Promise<VideoProbe> {
+  return cachedProbe('video', absolute, probeVideoAsync, (probe) => !!probe.duration_s);
+}
+
 export async function placeLayerClip(root: string, clip: CutLayerClip, total: number):
   Promise<{ kind: 'video' | 'image'; play_s: number; file_duration_s: number | null; has_alpha: boolean } | { message: string }> {
   if (clip.start_s >= total) return { message: `It starts at ${clip.start_s} s, after the film ends at ${total.toFixed(1)} s.` };
@@ -556,7 +564,7 @@ export async function placeLayerClip(root: string, clip: CutLayerClip, total: nu
     if (!clip.duration_s) return { message: `${clip.path} is an image, so it needs duration_s.` };
     return { kind: 'image', play_s: Math.min(clip.duration_s, total - clip.start_s), file_duration_s: null, has_alpha: /\.(png|webp)$/i.test(clip.path) };
   }
-  const probe = await probeVideoAsync(absolute);
+  const probe = await layerProbe(absolute);
   if (!probe.duration_s || !probe.width) return { message: `${clip.path} is not a video or image in this project.` };
   const from = clip.in_s ?? 0;
   if (from >= probe.duration_s) return { message: `in_s ${from} s is past the end of its ${probe.duration_s.toFixed(1)} s file.` };
@@ -594,7 +602,7 @@ function fileWords(scan: ScannedProject): Map<string, string> {
     const text = (shot.data.dialogue ?? []).map((line) => line.text.trim()).filter(Boolean).join(' ');
     if (text) for (const take of shot.media) if (take.kind === 'video') words.set(take.path, text);
   }
-  for (const { path: relative, sidecar } of allMedia(scan)) if (sidecar?.role === 'speech' && sidecar.prompt?.trim()) words.set(relative, sidecar.prompt.trim());
+  for (const { path: relative, sidecar } of allMedia(scan)) { const text = writtenWords(sidecar); if (text) words.set(relative, text); }
   return words;
 }
 
@@ -696,7 +704,10 @@ async function readSubtitles(root: string, given: ReturnType<typeof subtitlesOf>
     for (const [position, cue] of all.entries()) {
       const seconds = cue.end - cue.start;
       const rate = lineWidth(cue.text.replace(/\s+/g, ' ')) / seconds;
-      if (rate > FASTEST_READ + 0.05) issues.push({ index: cue.index, message: `Line ${cue.index + 1} is ${rate.toFixed(1)} Chinese characters a second (a Latin letter is half of one); ${FASTEST_READ} is about as fast as subtitles read. Shorten it, or give it more time.` });
+      // Latin script is counted in characters, twice the width units it measures (a letter or space is half a Chinese character).
+      const wideText = hasWideText(cue.text);
+      const reads = wideText ? `${rate.toFixed(1)} Chinese characters a second (a Latin letter is half of one); ${FASTEST_READ}` : `${(rate * 2).toFixed(1)} characters a second; ${FASTEST_READ * 2}`;
+      if (rate > FASTEST_READ + 0.05) issues.push({ index: cue.index, message: `Line ${cue.index + 1} is ${reads} is about as fast as subtitles read. Shorten it, or give it more time.` });
       if (seconds < SHORTEST_SUBTITLE_S - 1e-3) issues.push({ index: cue.index, message: `Line ${cue.index + 1} is up for ${seconds.toFixed(2)} s, under ${SHORTEST_SUBTITLE_S.toFixed(2)} s: merge it, or let it run longer.` });
       if (seconds > LONGEST_SUBTITLE_S + 1e-3) issues.push({ index: cue.index, message: `Line ${cue.index + 1} is up for ${seconds.toFixed(2)} s, over ${LONGEST_SUBTITLE_S} s: split it, or end it sooner.` });
       // A line that ends or starts within a frame of the cut changes with it.
@@ -715,7 +726,7 @@ async function readSubtitles(root: string, given: ReturnType<typeof subtitlesOf>
       const longest = Math.max(...cue.text.split('\n').map((text) => [...text].length));
       if (given.style.max_chars && longest > given.style.max_chars) issues.push({ index: cue.index, message: `Line ${cue.index + 1} has ${longest} characters on a line; the style allows ${given.style.max_chars}.` });
       const wide = cue.text.split('\n').find((text) => lineWidth(text.trim()) > fits);
-      if (given.burn && wide) issues.push({ index: cue.index, message: `Line ${cue.index + 1} is wider than the picture at this size ("${wide.trim()}"; about ${fits} Chinese characters fit), so the renderer will wrap it wherever it likes. Put a line break in it with update_subtitle_line, split it, or lower the size.` });
+      if (given.burn && wide) issues.push({ index: cue.index, message: `Line ${cue.index + 1} is wider than the picture at this size ("${wide.trim()}"; about ${wideText ? `${fits} Chinese characters` : `${fits * 2} letters`} fit), so the renderer will wrap it wherever it likes. Put a line break in it with update_subtitle_line, split it, or lower the size.` });
     }
     return { subtitles: { path: given.path, lines, past_end: all.length - lines.length, style: given.style, burn: given.burn, soft: given.soft, line_fits: fits, issues }, subtitle_issue: null };
   } catch (error) {
@@ -727,10 +738,10 @@ async function readSubtitles(root: string, given: ReturnType<typeof subtitlesOf>
  * Render the cut into exports/: the picture as resolved, each placed cue mixed
  * at its film time. Cues with an issue are left out and reported, never moved.
  */
-export async function assembleCut(root: string, upscale?: EditOptions['upscale'], which: CutVersions = {}) {
-  const { timeline, result } = await renderCut(root, false, upscale, which);
+export async function assembleCut(root: string, upscale?: EditOptions['upscale'], which: CutVersions = {}, scenes?: string[]) {
+  const { timeline, result, scene_renders } = await renderCut(root, false, upscale, which, scenes);
   if (!result.sidecar_path) throw new Error('The cut did not assemble.');
-  return { ...result, path: result.path, sidecar_path: result.sidecar_path, missing_shots: timeline.missing_shots, cue_issues: timeline.issues };
+  return { ...result, path: result.path, sidecar_path: result.sidecar_path, missing_shots: timeline.missing_shots, cue_issues: timeline.issues, scene_renders };
 }
 
 /**
@@ -760,15 +771,101 @@ export function exportLanguages(cut: Pick<CutFile, 'language' | 'versions'>, whi
   return languages;
 }
 
-async function renderCut(root: string, stems: boolean, upscale?: EditOptions['upscale'], which: CutVersions = {}) {
-  const given = await readCut(root);
-  const timelines: Timeline[] = [];
-  for (const language of exportLanguages(given.cut, which)) timelines.push(await resolveCut(root, given, { language }));
-  // What any version could not place is reported once.
-  const issues = [...new Map(timelines.flatMap((entry) => entry.issues).map((issue) => [JSON.stringify(issue), issue])).values()];
-  const timeline = { ...timelines[0], issues };
-  if (!timeline.items.length) throw Object.assign(new Error('Nothing to assemble yet: no shot has a take.'), { status: 400 });
-  const result = await assembleEdit(root, {
+/**
+ * The cut in stretches that render on their own: each scene's run of items
+ * (a title or still belongs to the scene before it, or after it at the
+ * start), joined to the next where the picture does not cut cleanly between
+ * them: a dissolve, a take playing straight on, or a layer clip over the
+ * join. Music may run across a join: the film mixes its sound as one.
+ */
+export interface SceneChunk { first: number; last: number; scenes: string[]; from_s: number; to_s: number }
+
+export function sceneChunks(timeline: Pick<Timeline, 'items' | 'layers'>): SceneChunk[] {
+  const { items } = timeline;
+  if (!items.length) return [];
+  const owner: Array<string | null> = items.map((item) => item.scene_id);
+  for (let index = 1; index < owner.length; index++) owner[index] ??= owner[index - 1];
+  for (let index = owner.length - 2; index >= 0; index--) owner[index] ??= owner[index + 1];
+  const clean = new Set(pictureCuts(items).map((cut) => cut.after.index));
+  const clips = timeline.layers.flatMap((layer) => layer.clips);
+  const joined = (index: number) => {
+    const at = items[index].start_s;
+    return !clean.has(items[index].index) || clips.some((clip) => clip.start_s < at - 1e-3 && clip.start_s + clip.play_s > at + 1e-3);
+  };
+  const chunks: Array<{ first: number; last: number; scenes: string[] }> = [];
+  for (const [index] of items.entries()) {
+    const scene = owner[index] ?? 'film';
+    const last = chunks[chunks.length - 1];
+    if (last && (owner[index - 1] === owner[index] || joined(index))) {
+      last.last = index;
+      if (!last.scenes.includes(scene)) last.scenes.push(scene);
+    } else chunks.push({ first: index, last: index, scenes: [scene] });
+  }
+  return chunks.map((chunk) => ({ ...chunk, from_s: items[chunk.first].start_s, to_s: items[chunk.last].start_s + items[chunk.last].duration_s }));
+}
+
+/** A scene render's file name part: its scene's folder, or the first and last scenes' folders. */
+function windowName(scan: ScannedProject, scenes: string[]): string {
+  const folder = (id: string) => path.posix.basename(scan.scenes.find((scene) => scene.data.id === id)?.path ?? id);
+  return scenes.length === 1 ? folder(scenes[0]) : `${folder(scenes[0])}-to-${folder(scenes[scenes.length - 1])}`;
+}
+
+/** The stretch a scene render of `wanted` scenes covers: every chunk from the first holding one of them to the last, so scenes between come too. */
+export function sceneWindow(timeline: Timeline, wanted: string[]): SceneChunk {
+  const chunks = sceneChunks(timeline);
+  for (const id of wanted) if (!chunks.some((chunk) => chunk.scenes.includes(id))) {
+    const block = timeline.scenes.find((entry) => entry.scene_id === id);
+    throw Object.assign(new Error(block?.skipped ? `Scene ${id} is skipped in the cut (skip_scenes): nothing of it plays.` : `No scene ${id} plays in the cut. Pass the \`id\` from its scene.json, as get_cut lists scenes.`), { status: 400 });
+  }
+  const held = chunks.filter((chunk) => chunk.scenes.some((id) => wanted.includes(id)));
+  const [first, last] = [held[0], held[held.length - 1]];
+  const covered = chunks.filter((chunk) => chunk.first >= first.first && chunk.last <= last.last);
+  return { first: first.first, last: last.last, scenes: [...new Set(covered.flatMap((chunk) => chunk.scenes))], from_s: first.from_s, to_s: last.to_s };
+}
+
+/** A scene render already in exports/scenes/: its stretch by its first and last item, and its keys. */
+type SceneRenderSettings = { key: string; scenes: string[]; first_item_id: string | null; last_item_id: string | null; picture_key: string; whole_key: string };
+export const sceneRenderOf = (media: ProjectMedia) => (media.sidecar?.role === 'export' && media.kind === 'video'
+  ? (media.sidecar.settings as { scene_render?: SceneRenderSettings } | undefined)?.scene_render ?? null : null);
+const languageOf = (media: ProjectMedia) => ((media.sidecar?.settings as { language?: string } | undefined)?.language ?? null);
+
+/** Where a scene render's stretch lies in the cut as it is now, by its first and last item; null when either is gone. */
+export function renderWindow(timeline: Timeline, render: Pick<SceneRenderSettings, 'first_item_id' | 'last_item_id'>) {
+  const first = timeline.items.findIndex((item) => item.item_id === render.first_item_id);
+  const last = timeline.items.findIndex((item) => item.item_id === render.last_item_id);
+  return first >= 0 && last >= first ? { first, last, from_s: timeline.items[first].start_s, to_s: timeline.items[last].start_s + timeline.items[last].duration_s } : null;
+}
+
+/**
+ * The scene renders in exports/scenes/ for this version of the cut, each with
+ * where it lies in the cut now and whether it is `current` (its whole key
+ * matches: what a review sees is what the cut plays) and `joinable` (its
+ * picture key matches and its take sound is kept: a film can join it).
+ */
+export async function sceneRenders(root: string, timeline: Timeline, language: string | null = timeline.language) {
+  const scan = await scanProject(root);
+  const found = scan.exports.flatMap((media) => {
+    const render = sceneRenderOf(media);
+    if (!render || languageOf(media) !== language) return [];
+    const window = renderWindow(timeline, render);
+    return [{ media, render, window }];
+  });
+  const placed = found.filter((entry) => entry.window);
+  const keys = placed.length ? await sceneWindowKeys(root, editOptions([timeline]), placed.map((entry) => ({ first: entry.window!.first, last: entry.window!.last }))).catch(() => null) : null;
+  return Promise.all(found.map(async (entry) => {
+    const key = entry.window && keys ? keys[placed.indexOf(entry)] : null;
+    const encoder = (entry.media.sidecar?.settings as { encoder?: string } | undefined)?.encoder;
+    const sound = key && key.picture === entry.render.picture_key && encoder === key.encoder ? await keptSound(entry.render.picture_key) : null;
+    return { path: entry.media.path, made_at: entry.media.sidecar?.created_at ?? new Date(entry.media.modifiedMs).toISOString(), modifiedMs: entry.media.modifiedMs,
+      key: entry.render.key, scenes: entry.render.scenes, window: entry.window,
+      current: !!key && key.whole === entry.render.whole_key, joinable: !!sound, sound };
+  }));
+}
+
+/** What renderCut hands the render: the cut's items, sounds, grades, cues, layers and subtitles, for each version. */
+function editOptions(timelines: Timeline[], which: CutVersions = {}): EditOptions {
+  const [timeline] = timelines;
+  return {
     edit: timeline.items.map((item) => item.edit),
     placed: timeline.items.map((item) => ({ item_id: item.item_id, path: item.path, start_s: Math.round(item.start_s * 1e4) / 1e4, duration_s: Math.round(item.duration_s * 1e4) / 1e4 })),
     // Each shot item's sound as levelled: its file (the take, or its clean version) and its gain.
@@ -787,14 +884,86 @@ async function renderCut(root: string, stems: boolean, upscale?: EditOptions['up
     // Where the takes' own sound is a spoken line, for the export's voice-against-music measurement.
     speech_spans: timeline.items.filter((item) => item.sound?.bus === 'dialogue' && !(item.edit as { mute?: boolean }).mute)
       .map((item) => ({ from_s: item.start_s, to_s: item.start_s + item.duration_s })),
-    ...(upscale ? { upscale } : {}),
     loudness_lufs: timeline.mix.lufs,
     true_peak_dbtp: timeline.mix.true_peak_dbtp,
+  };
+}
+
+/** A scene render made or joined by an export: its file, its scenes, and whether an earlier one was used as it was. */
+export type UsedSceneRender = { path: string; key: string; scenes: string[]; reused: boolean };
+
+/**
+ * The film from scene renders: every stretch of the cut (`sceneChunks`) is
+ * covered by a scene render still joinable, the longest first where several
+ * start at one place, and each stretch with none is rendered now as its own
+ * scene render. Their pictures are joined without encoding again and the film
+ * is mixed as one. Null when they do not share one encoder (NVENC failed part
+ * way), for a whole render instead.
+ */
+async function joinSceneRenders(root: string, timeline: Timeline, options: EditOptions) {
+  const scan = await scanProject(root);
+  const chunks = sceneChunks(timeline);
+  const existing = (await sceneRenders(root, timeline)).filter((entry) => entry.joinable && entry.window)
+    .sort((a, b) => b.window!.last - a.window!.last || b.modifiedMs - a.modifiedMs);
+  const parts: Array<{ video: string; sound: string; encoder: string }> = [];
+  const used: UsedSceneRender[] = [];
+  for (let at = 0; at < chunks.length;) {
+    const chunk = chunks[at];
+    const reuse = existing.find((entry) => entry.window!.first === chunk.first && chunks.some((other) => other.last === entry.window!.last));
+    if (reuse) {
+      const media = scan.exports.find((entry) => entry.path === reuse.path)!;
+      parts.push({ video: await resolveProjectPath(root, reuse.path), sound: reuse.sound!, encoder: String((media.sidecar?.settings as { encoder?: string }).encoder) });
+      used.push({ path: reuse.path, key: reuse.key, scenes: reuse.scenes, reused: true });
+      at = chunks.findIndex((other) => other.last === reuse.window!.last) + 1;
+      continue;
+    }
+    const key = chunk.scenes.join('+');
+    const made = await assembleEdit(root, { ...options, window: { first: chunk.first, last: chunk.last, key, scenes: chunk.scenes, name: windowName(scan, chunk.scenes) } });
+    const render = (made as { scene_render?: { picture_key: string; encoder: string } }).scene_render;
+    const sound = render ? await keptSound(render.picture_key) : null;
+    if (!made.path || !render || !sound) throw new Error(`The scene render of ${key} did not finish.`);
+    parts.push({ video: await resolveProjectPath(root, made.path), sound, encoder: render.encoder });
+    used.push({ path: made.path, key, scenes: chunk.scenes, reused: false });
+    at++;
+  }
+  if (new Set(parts.map((part) => part.encoder)).size > 1) return null;
+  const result = await assembleEdit(root, { ...options, scene_parts: parts.map(({ video, sound }) => ({ video, sound })) });
+  return { result, used };
+}
+
+async function renderCut(root: string, stems: boolean, upscale?: EditOptions['upscale'], which: CutVersions = {}, scenes?: string[]) {
+  const given = await readCut(root);
+  const timelines: Timeline[] = [];
+  for (const language of exportLanguages(given.cut, which)) timelines.push(await resolveCut(root, given, { language }));
+  // What any version could not place is reported once.
+  const issues = [...new Map(timelines.flatMap((entry) => entry.issues).map((issue) => [JSON.stringify(issue), issue])).values()];
+  const timeline = { ...timelines[0], issues };
+  if (!timeline.items.length) throw Object.assign(new Error('Nothing to assemble yet: no shot has a take.'), { status: 400 });
+  const options = editOptions(timelines, which);
+  if (scenes?.length) {
+    if (stems || upscale || which.versions) throw Object.assign(new Error('A scene render is one version of the mixed film: no zip, upscale or versions.'), { status: 400 });
+    const window = sceneWindow(timeline, scenes);
+    const key = window.scenes.join('+');
+    const result = await assembleEdit(root, { ...options, window: { first: window.first, last: window.last, key, scenes: window.scenes, name: windowName(await scanProject(root), window.scenes) } });
+    if (!result.assembled || !result.path) throw new Error('The scene render did not assemble.');
+    return { timeline, result: { ...result, path: result.path }, scene_renders: [{ path: result.path, key, scenes: window.scenes, reused: false }] as UsedSceneRender[] };
+  }
+  // One mixed film of one version is joined from scene renders; an upscale, the zip and several versions render whole.
+  if (!stems && !upscale && !which.versions) {
+    const joined = await joinSceneRenders(root, timeline, options);
+    if (joined) {
+      if (!joined.result.assembled || !joined.result.path) throw new Error('The cut did not assemble.');
+      return { timeline, result: { ...joined.result, path: joined.result.path }, scene_renders: joined.used };
+    }
+  }
+  const result = await assembleEdit(root, {
+    ...options,
+    ...(upscale ? { upscale } : {}),
     stems,
   });
   // An explicit edit list always assembles; only a partial default cut can stop short.
   if (!result.assembled || !result.path) throw new Error('The cut did not assemble.');
-  return { timeline, result: { ...result, path: result.path } };
+  return { timeline, result: { ...result, path: result.path }, scene_renders: [] as UsedSceneRender[] };
 }
 
 /** The .srt files in the project, newest first, for choosing the cut's subtitles. Dot-folders are skipped. */
@@ -956,7 +1125,7 @@ export async function exportCutSrt(root: string, options: { max_chars?: number; 
       continue;
     }
     const sidecar = media.get(cue.path)?.sidecar;
-    const text = sidecar?.role === 'speech' ? sidecar.prompt?.trim() : undefined;
+    const text = writtenWords(sidecar);
     if (!text) { unspoken.push(cue.path); continue; }
     /*
       The text spans the whole recording; a cue that starts into its file
@@ -1105,6 +1274,8 @@ export async function planCut(root: string, language?: string) {
     share: timeline.total_s > 0 ? planShares(timeline.total_s, filmFrame(scan)) : [],
     narration_overlaps: narrationOverlaps({ ...timeline, subtitles }, scan),
     narration_past_scene: narrationPastScene(timeline),
+    // The stretches the film renders in, each a scene render of its own: assemble({cut: true, scenes}) makes one.
+    scene_chunks: sceneChunks(timeline).map((chunk) => ({ scenes: chunk.scenes, from_s: chunk.from_s, to_s: chunk.to_s, items: chunk.last - chunk.first + 1 })),
     items: timeline.items.map(({ edit: _edit, ...item }) => item),
     subtitles: subtitles && { path: subtitles.path, lines: subtitles.lines.length, first_s: subtitles.lines[0]?.start ?? null,
       last_s: subtitles.lines[subtitles.lines.length - 1]?.end ?? null, past_end: subtitles.past_end, line_fits: subtitles.line_fits, issues: subtitles.issues },

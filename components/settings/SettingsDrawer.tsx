@@ -7,7 +7,7 @@ import { ProjectBudget } from "./ProjectBudget";
 import { ProvidersPanel } from "./providers/ProvidersPanel";
 import type { ProviderKind } from "./providers/ProviderDetail";
 import { LocalTools } from "./LocalTools";
-import { useT } from "@/src/i18n";
+import { useT, uiLocale } from "@/src/i18n";
 
 export type SettingsTab = "budget" | "providers" | "agents";
 
@@ -106,7 +106,8 @@ export function SettingsDrawer({ projectId, onClose, onRefresh, initialTab = "pr
             <div className="rounded-block bg-surface-2 p-4 border border-hairline space-y-4">
               <p className="text-xs text-ink leading-relaxed whitespace-pre-wrap select-text">{agentPrompt}</p>
               <button type="button" onClick={async () => {
-                await navigator.clipboard.writeText(agentPrompt);
+                // A refused write (no permission, no focus) leaves the button as it was; the prompt stays selectable above.
+                try { await navigator.clipboard.writeText(agentPrompt); } catch { return; }
                 setCopiedEndpoint(true);
                 setTimeout(() => setCopiedEndpoint(false), 2000);
               }} className="px-4 py-2 rounded-full bg-accent text-bg text-xs font-medium">
@@ -116,7 +117,7 @@ export function SettingsDrawer({ projectId, onClose, onRefresh, initialTab = "pr
             {/* The last caller outside this browser, so the user can see an agent reached Valryn. */}
             <p className="text-xs text-ink-dim leading-relaxed">
               {agentApi?.last_client && agentApi.last_seen_at
-                ? t("settings.lastAgentCall", { client: agentApi.last_client, when: new Date(agentApi.last_seen_at).toLocaleString() })
+                ? t("settings.lastAgentCall", { client: agentApi.last_client, when: new Date(agentApi.last_seen_at).toLocaleString(uiLocale()) })
                 : t("settings.noAgentYet")}
             </p>
           </div>

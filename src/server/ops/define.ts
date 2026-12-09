@@ -46,6 +46,8 @@ interface OpBase<Shape extends z.ZodRawShape> {
   description: string;
   kind: OpKind;
   input: Shape;
+  /** Fields this op does not take that another op does, by the op that takes them: a refusal of one names it. */
+  elsewhere?: Record<string, string>;
 }
 
 export interface ProjectOp<Shape extends z.ZodRawShape = z.ZodRawShape, Result = unknown> extends OpBase<Shape> {

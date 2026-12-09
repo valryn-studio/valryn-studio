@@ -119,7 +119,7 @@ export function DraftsView({ projectId, refreshTrigger, onOpenInCut }: {
     if (await act("add_review_note", { export: current, at_s: video.current?.currentTime ?? time, text: writing.trim() })) setWriting("");
   };
 
-  if (!drafts) return <p className="p-2 text-xs text-ink-faint">{error ? <span className="text-fail">{error}</span> : t("drafts.reading")}</p>;
+  if (!drafts) return <p className="p-2 text-xs text-ink-faint">{error ? <span role="alert" className="text-fail">{error}</span> : t("drafts.reading")}</p>;
   if (!drafts.length) return <p className="p-2 text-xs text-ink-dim">{t("drafts.none")}</p>;
 
   const own = notes.filter((note) => note.export === current && (!openOnly || !note.done));

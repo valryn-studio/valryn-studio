@@ -1,14 +1,14 @@
 import { execFile } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { constants, createWriteStream } from 'node:fs';
-import { copyFile, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, mkdtemp, rm, stat, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import yazl from 'yazl';
 import { resolveVideoDimensions } from '../comfy/dims';
 import { FFMPEG_TIMEOUT_MS } from '../assemble';
-import { probeAudioAsync, probeVideoAsync } from '../media/probe';
+import { probeVideoAsync } from '../media/probe';
 import { busLoudness, duckFilter, measureNow, momentaryLoudness, TRUE_PEAK_CEILING_DBTP, type BusLoudness, type Loudness } from '../media/loudness';
 import { SUBTITLE_STYLE_DEFAULTS, type CutGrade, type SidecarFile, type SubtitleStyle } from './format';
 import { mediaId } from './model';
@@ -17,13 +17,42 @@ import { createJsonSync, createTextSync } from './atomic-write';
 import { currentSpeech, currentTake, findScannedShot, scanProject, SHOT_NOT_FOUND, type ScannedProject } from './scan';
 import { shotCues, srtText, type Cue } from './media-helpers';
 import { nextExportPath } from './export-name';
+import { cachedPiece, keepSound } from './piece-cache';
+import { cachedProbe } from '../media/probe-cache';
 import type { PlacedItem } from './drafts';
 import { ffmpegPath, ffprobePath } from "../media/ffmpeg";
+import { inParallel } from '../media/in-parallel';
+import { encodesAtOnce, ENCODER_ARGS, exportEncoder, isNvencFailure, nvencFailed, type ExportEncoder } from '../media/encoder';
 
 const run = promisify(execFile);
+
+/** How many item encodes an assembly runs at once: a quarter of the processors, at least one and at most four. */
+const ITEM_ENCODES = Math.max(1, Math.min(4, Math.floor(os.availableParallelism() / 4)));
+
+export { inParallel };
 /** The film's frame rate: every item is cut to whole frames of it. */
 export const FILM_FPS = 24;
 const FPS = FILM_FPS;
+
+/**
+ * The first film frame at or after a time: a picture laid from `start_s` to
+ * `end_s` shows on frames [filmFrame(start_s), filmFrame(end_s)). A time a hair
+ * past a frame (3.16667 for frame 76) counts as that frame, so two clips that
+ * meet at a rounded time share no frame and leave none between them.
+ */
+export function filmFrame(seconds: number): number {
+  return Math.ceil(seconds * FPS - 1e-3);
+}
+
+/**
+ * The film frame an item's edge falls on, from its place on the film's clock:
+ * the nearest one. The render cuts items here, and the timeline reports items
+ * on these frames (resolveCut), so an item's start_s and end are whole frames
+ * and filmFrame of them is this frame too.
+ */
+export function itemFrame(seconds: number): number {
+  return Math.round(seconds * FPS);
+}
 
 /** One entry of an edit list. `dissolve_s` cross-fades from the entry before it. */
 export type EditItem =
@@ -97,7 +126,28 @@ export interface EditOptions {
    * measured from. Absent counts none of the takes' sound as voice.
    */
   speech_spans?: Array<{ from_s: number; to_s: number }>;
+  /**
+   * Render only items `first` to `last` (indices into the edit), cut on the
+   * whole film's frames, as a scene render in exports/scenes/: the cues,
+   * layers, subtitles and spans given on the film's clock are cut to its
+   * stretch. Neither edge may fall inside a dissolve. Its take sound is kept
+   * in the cache under its picture key, for a later film to join.
+   */
+  window?: SceneWindow;
+  /**
+   * Join these scene renders, in film order, in place of encoding the items:
+   * each one's picture as it is (layers and burned subtitles in it) and its
+   * kept take sound; then the film is mixed and delivered as one.
+   */
+  scene_parts?: Array<{ video: string; sound: string }>;
 }
+
+/** A stretch of the film rendered on its own: its edit items, and the scenes it holds under one key. */
+export interface SceneWindow { first: number; last: number; key: string; scenes: string[]; name: string }
+
+/** Raised when a scene render is made differently, so no render made the old way is joined into a film. */
+const SCENE_RENDER_VERSION = 1;
+
 
 /** One language's version of a film: its sounds and subtitles over the shared picture. `language` null is a film that names none. */
 export interface FilmVersion {
@@ -148,7 +198,8 @@ export interface OverlayClip {
 /**
  * The shot and take an edit item names: a shot alone is its current take; a
  * take is its media id, its project-relative path, or its path inside the
- * shot (`takes/take-02.mp4`), with or without the shot beside it. Errors say
+ * shot (`takes/take-02.mp4`), with or without the shot beside it, or, beside
+ * its shot, its file name with or without the extension (`take-02`). Errors say
  * which of these failed, so a cut can be fixed from the message.
  */
 export function findTake(scan: ScannedProject, item: { shot?: string; take?: string }, label: string) {
@@ -164,15 +215,17 @@ export function findTake(scan: ScannedProject, item: { shot?: string; take?: str
     return { shot: shot!, take };
   }
   const named = item.take;
-  // A path inside a shot names a take only beside its shot; alone it would match the first shot with that file.
+  // A path inside a shot, or a file name, names a take only beside its shot; alone it would match the first shot with that file.
+  const fileName = (media: { path: string }) => media.path.slice(media.path.lastIndexOf('/') + 1);
   const matches = (owner: (typeof shots)[number], media: (typeof shots)[number]['media'][number]) => media.kind === 'video' &&
-    (media.path === named || (!!shot && media.path === `${owner.path}/${named}`) || mediaId(projectId, media) === named);
+    (media.path === named || mediaId(projectId, media) === named || (!!shot && (media.path === `${owner.path}/${named}`
+      || fileName(media) === named || fileName(media).replace(/\.[^.]+$/, '') === named)));
   for (const owner of shot ? [shot] : shots) {
     const take = owner.media.find((media) => matches(owner, media));
     if (take) return { shot: owner, take };
   }
   throw new Error(shot
-    ? `${label}: ${named} is not a take of this shot (give its id, its path in the project, or its path in the shot such as takes/take-01.mp4).`
+    ? `${label}: ${named} is not a take of this shot (give its id, its path in the project, its path in the shot such as takes/take-01.mp4, or its file name such as take-01).`
     : `${label}: ${named} is not a take in this project (give its id or its path in the project, or name its shot to use a path in the shot).`);
 }
 
@@ -237,15 +290,15 @@ function picture(frame: { width: number; height: number }, duration: number, lut
     `pad=${frame.width}:${frame.height}:(ow-iw)/2:(oh-ih)/2,setsar=1,format=yuv420p,tpad=stop_mode=clone:stop_duration=${duration}`;
 }
 
-/** Copy an item's compiled LUT into the work folder under a plain name, so the filter needs no path escaping. */
-async function stageLut(work: string, index: number, file: string | null | undefined): Promise<string | undefined> {
+/** Copy an item's compiled LUT into its folder under a plain name, so the filter needs no path escaping. */
+async function stageLut(dir: string, file: string | null | undefined): Promise<string | undefined> {
   if (!file) return undefined;
-  const name = `grade-${index}.cube`;
-  await copyFile(file, path.join(work, name));
-  return name;
+  await copyFile(file, path.join(dir, 'grade.cube'));
+  return 'grade.cube';
 }
 
-const VIDEO_CODEC = ['-c:v', 'libx264', '-preset', 'fast', '-crf', '18', '-pix_fmt', 'yuv420p', '-r', String(FPS), '-video_track_timescale', '24000'];
+/** An export's picture encode, with its encoder (media/encoder.ts): every piece, dissolve and the layer pass. */
+const videoCodec = (encoder: ExportEncoder) => [...ENCODER_ARGS[encoder], '-pix_fmt', 'yuv420p', '-r', String(FPS), '-video_track_timescale', '24000'];
 const WAV_CODEC = ['-c:a', 'pcm_s24le', '-ar', String(JOIN_RATE), '-ac', '2'];
 
 /** A stream's own length in seconds, which can differ from the container's. */
@@ -299,12 +352,82 @@ function fromRoot(root: string, file: string): string {
   return `file:${path.relative(root, file).replace(/\\/g, '/')}`;
 }
 
+/** Samples in a millisecond at the mix's join rate: a cue starts on a whole millisecond, as adelay places it. */
+const MS_SAMPLES = JOIN_RATE / 1000;
+
+/**
+ * The cues, each trimmed, faded and levelled, placed at their film times on as
+ * few full-length lanes as they fit (sound `i` is input `firstInput + i`).
+ * Cues of one kind and ducking that do not overlap share a lane, each padded
+ * only to where the next one starts: a long film's mix then carries a few
+ * full-length streams, not one per cue (184 cues each padded to a 12-minute
+ * film took the mix 163 s). The mix sums the same samples either way.
+ */
+export function laneSounds(sounds: Array<SoundCue & { duck: boolean }>, firstInput: number, total: number) {
+  const placed = sounds.map((sound, index) => {
+    const play = Math.min(sound.play_s, total - sound.start_s);
+    const at = Math.round(sound.start_s * 1000) * MS_SAMPLES;
+    // A millisecond to spare, so no cue is cut by the one after it however its length rounds.
+    return { sound, index, play, at, end: at + Math.ceil(play * JOIN_RATE) + MS_SAMPLES };
+  });
+  const lanes: Array<{ kind: SoundCue['kind']; duck: boolean; cues: typeof placed }> = [];
+  for (const cue of [...placed].sort((a, b) => a.at - b.at || a.index - b.index)) {
+    const lane = lanes.find((entry) => entry.kind === cue.sound.kind && entry.duck === cue.sound.duck && entry.cues[entry.cues.length - 1].end <= cue.at);
+    if (lane) lane.cues.push(cue);
+    else lanes.push({ kind: cue.sound.kind, duck: cue.sound.duck, cues: [cue] });
+  }
+  const filters: string[] = [];
+  for (const [laneIndex, lane] of lanes.entries()) {
+    const pieces = lane.cues.map((cue, order) => {
+      const { sound, play } = cue;
+      const fadeIn = Math.min(Math.max(EDGE_FADE_S, sound.fade_in_s ?? 0), play / 2);
+      const fadeOut = Math.min(Math.max(EDGE_FADE_S, sound.fade_out_s ?? 0), play / 2);
+      const next = lane.cues[order + 1];
+      const chain = [`atrim=start=${Math.max(0, sound.trim_in_s ?? 0)}:duration=${play}`, 'asetpts=PTS-STARTPTS', `aresample=${JOIN_RATE}`,
+        ...(fadeIn ? [`afade=t=in:d=${fadeIn}`] : []), ...(fadeOut ? [`afade=t=out:st=${play - fadeOut}:d=${fadeOut}`] : []),
+        `volume=${sound.gain_db ?? 0}dB`,
+        // The lane's first cue is delayed to its start; each later one follows the one before, padded to exactly where it starts.
+        ...(order ? [] : [`adelay=${cue.at / MS_SAMPLES}:all=1`]),
+        // adelay stamps a trimmed sound's lead-in wrongly, so the closing trim would drop the delay; count samples afresh.
+        'asetpts=N/SR/TB',
+        ...(next ? [`apad=whole_len=${next.at - (order ? cue.at : 0)}`, `atrim=end_sample=${next.at - (order ? cue.at : 0)}`] : [])];
+      filters.push(`[${firstInput + cue.index}:a:0]${chain.join(',')}[c${laneIndex}_${order}]`);
+      return `[c${laneIndex}_${order}]`;
+    });
+    filters.push(`${pieces.join('')}${pieces.length > 1 ? `concat=n=${pieces.length}:v=0:a=1,asetpts=N/SR/TB,` : 'anull,'}apad,atrim=end=${total},` +
+      /*
+        Even frames, the samples unchanged. Cues at the mix's own rate reach it
+        in apad's and atrim's uneven frames, and FFmpeg 7 then ended the ducked
+        music's tap up to a second early, at random.
+      */
+      `asetnsamples=n=1024:p=0[s${laneIndex}]`);
+  }
+  return { filters, lanes: lanes.map((lane, index) => ({ label: `s${index}`, kind: lane.kind, duck: lane.duck })) };
+}
+
 /**
  * Assemble from an edit list (or the current takes in story order), optionally
  * mixing shot speech and a music bed and burning in dialogue subtitles. Every
  * input is a file already in the project; nothing is generated.
  */
 export async function assembleEdit(root: string, options: EditOptions) {
+  const encoder = await exportEncoder();
+  try {
+    return await assembleWith(root, options, encoder);
+  } catch (error) {
+    if (encoder !== 'h264_nvenc' || !isNvencFailure(error)) throw error;
+    // NVENC could not encode (the GPU's memory full, say): the export is made again on the CPU.
+    nvencFailed();
+    return assembleWith(root, options, 'libx264');
+  }
+}
+
+/**
+ * Every item's place on the film, before anything is encoded: its length, its
+ * first and last frame on the film's clock, the dissolves, and which items
+ * play on from the sample the one before stopped at.
+ */
+async function planEdit(root: string, options: EditOptions) {
   const scan = await scanProject(root);
   if (!scan.project) throw new Error('Invalid project folder.');
   const projectName = scan.project.name;
@@ -323,7 +446,7 @@ export async function assembleEdit(root: string, options: EditOptions) {
         else missingShots.push({ scene_name: entry.data.name, shot_name: shot.data.description || path.basename(shot.path), shot_id: shot.data.id });
       }
     }
-    if (missingShots.length && !options.allow_partial) return { assembled: false, missing_shots: missingShots };
+    if (missingShots.length && !options.allow_partial) return { missing: missingShots } as const;
   }
   if (!items.length) throw new Error('No takes available to assemble.');
 
@@ -343,7 +466,7 @@ export async function assembleEdit(root: string, options: EditOptions) {
     }
     const resolved = resolveTake(item, index);
     const source = await resolveProjectPath(root, resolved.take.path);
-    const probe = await probeVideoAsync(source);
+    const probe = await cachedProbe('video', source, probeVideoAsync, (answer) => !!answer.duration_s);
     const length = probe.duration_s || resolved.shot.data.duration_s;
     const start = item.in_s ?? 0;
     const end = item.out_s ?? length;
@@ -375,7 +498,7 @@ export async function assembleEdit(root: string, options: EditOptions) {
     never from its own length, so rounding cannot build up along a long film:
     the picture ends within half a frame of the plan however many items it has.
   */
-  const bounds = planned.map((entry, index) => ({ first: Math.round(starts[index] * FPS), last: Math.round((starts[index] + entry.duration) * FPS) }));
+  const bounds = planned.map((entry, index) => ({ first: itemFrame(starts[index]), last: itemFrame(starts[index] + entry.duration) }));
   const frames = bounds.map((bound) => bound.last - bound.first);
   const overlap = bounds.map((bound, index) => index ? bounds[index - 1].last - bound.first : 0);
   for (const [index, count] of frames.entries()) {
@@ -395,15 +518,174 @@ export async function assembleEdit(root: string, options: EditOptions) {
       && before.source === after.source && before.speed === after.speed && Math.abs(before.start + before.span - after.start) < 0.001
       && soundOf(index - 1) === soundOf(index);
   };
+  return { scan, projectName, scene, frame, missingShots, items, planned, starts, bounds, frames, overlap, totalFrames, total, runsOn } as const;
+}
+
+type EditPlan = Exclude<Awaited<ReturnType<typeof planEdit>>, { missing: unknown }>;
+
+/** The stretch of a span `start`..`start + play` inside `from`..`to`, or null when none of it is. */
+function within(start: number, play: number, from: number, to: number) {
+  const a = Math.max(start, from), b = Math.min(start + play, to);
+  return b - a > 1e-6 ? { a, b, head: a - start, tail: start + play - b } : null;
+}
+
+/** Fades where a scene render cuts a sound short: long enough not to click, short enough to hear where it was cut. */
+const SCENE_EDGE_FADE_S = 0.25;
+
+/** The options on a scene render's own clock: cues, layers, subtitles and spans cut to `from`..`to` and moved to start at 0. */
+function windowed(options: EditOptions, from: number, to: number): EditOptions {
+  const cue = (sound: SoundCue): SoundCue[] => {
+    const span = within(sound.start_s, sound.play_s, from, to);
+    if (!span) return [];
+    return [{ ...sound, start_s: span.a - from, play_s: span.b - span.a, trim_in_s: (sound.trim_in_s ?? 0) + span.head,
+      fade_in_s: span.head > 1e-6 ? SCENE_EDGE_FADE_S : sound.fade_in_s, fade_out_s: span.tail > 1e-6 ? SCENE_EDGE_FADE_S : sound.fade_out_s }];
+  };
+  const lines = (file: EditOptions['subtitle_file']) => file && {
+    ...file, cues: file.cues.filter((line) => line.end > from && line.start < to).map((line) => ({ ...line, start: Math.max(line.start, from) - from, end: Math.min(line.end, to) - from })),
+  };
+  return {
+    ...options,
+    cues: options.cues?.flatMap(cue),
+    subtitle_file: lines(options.subtitle_file),
+    versions: options.versions?.map((version) => ({ ...version, cues: version.cues?.flatMap(cue), subtitle_file: lines(version.subtitle_file) })),
+    layers: options.layers?.flatMap((clip) => {
+      const span = within(clip.start_s, clip.play_s, from, to);
+      if (!span) return [];
+      return [{ ...clip, start_s: span.a - from, play_s: span.b - span.a, ...(clip.kind === 'video' ? { in_s: (clip.in_s ?? 0) + span.head } : {}),
+        fade_in_s: span.head > 1e-6 ? 0 : clip.fade_in_s, fade_out_s: span.tail > 1e-6 ? 0 : clip.fade_out_s }];
+    }),
+    speech_spans: options.speech_spans?.flatMap((span) => span.to_s > from && span.from_s < to ? [{ from_s: Math.max(span.from_s, from) - from, to_s: Math.min(span.to_s, to) - from }] : []),
+  };
+}
+
+/** A file's version (size, modification time), or null when it is not there. */
+async function versionOf(file: string): Promise<[string, number, number] | [string, null]> {
+  const info = await stat(file).catch(() => null);
+  return info?.isFile() ? [file, info.size, info.mtimeMs] : [file, null];
+}
+
+const hashOf = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
+
+/**
+ * What a scene render of items `first`..`last` is made of, as two keys:
+ * `picture`, everything its picture and take sound come from (the items, their
+ * frames, files and grades, the layers and burned subtitles over them, the
+ * encoder), which a film joining it must match; and `whole`, that and its own
+ * mix (cues, levels), which says whether the render is current for review.
+ * Places are on the render's own clock, so an edit elsewhere in the film
+ * leaves them alone.
+ */
+async function windowKeys(root: string, plan: EditPlan, options: EditOptions, encoder: ExportEncoder, first: number, last: number) {
+  const offset = plan.bounds[first].first;
+  const from = offset / FPS, to = plan.bounds[last].last / FPS;
+  const own = windowed(options, from, to);
+  const resolved = async (relative: string | undefined) => relative ? versionOf(await resolveProjectPath(root, relative)) : null;
+  const items = [];
+  for (let index = first; index <= last; index++) {
+    const item = plan.items[index] as { image?: string; backdrop?: { image?: string } };
+    const sound = options.item_sounds?.[index] ?? null;
+    const lut = options.item_luts?.[index] ?? null;
+    items.push({
+      // An item's id names it, and is written into cut.json on its first edit; it makes no picture.
+      edit: { ...plan.items[index], id: undefined }, frames: [plan.bounds[index].first - offset, plan.bounds[index].last - offset], into: index > first ? plan.overlap[index] : 0,
+      runs_on: [index > first && plan.runsOn(index), index < last && plan.runsOn(index + 1)],
+      take: plan.planned[index].take ? await versionOf(plan.planned[index].take!.source) : null, length: plan.planned[index].take?.length ?? null,
+      // A compiled grade is named by the hash of what it holds.
+      sound, sound_file: sound ? await resolved(sound.path) : null, lut: lut ? path.basename(lut) : null,
+      image: await resolved(item.image), backdrop: await resolved(item.backdrop?.image),
+    });
+  }
+  const layers = [];
+  for (const clip of own.layers ?? []) layers.push({ ...clip, file: await resolved(clip.path) });
+  const versions = own.versions ?? [{ language: null, cues: own.cues, subtitle_file: own.subtitle_file }];
+  // Only one file of one version burns its subtitles with the picture; others burn theirs when each is delivered.
+  const burned = versions.length === 1 && !options.tracks && versions[0].subtitle_file?.burn !== false ? versions[0].subtitle_file ?? null : null;
+  const picture = hashOf([SCENE_RENDER_VERSION, encoder, plan.frame, items, layers, burned && { cues: burned.cues, style: burned.style }]);
+  const sounds = [];
+  for (const version of versions) for (const cue of version.cues ?? []) sounds.push({ ...cue, language: version.language, file: await resolved(cue.path) });
+  const whole = hashOf([picture, sounds, versions.map((version) => [version.language, version.subtitle_file?.cues ?? null, version.subtitle_file?.soft ?? false]),
+    options.duck !== false, options.loudness_lufs ?? null, options.true_peak_dbtp ?? null, own.speech_spans ?? null]);
+  return { picture, whole, from_s: from, to_s: to };
+}
+
+/**
+ * The keys of scene renders of these stretches (`windowKeys`), as the film is
+ * now, without rendering anything: a film joins a scene render whose picture
+ * key still matches, and QA reviews one whose whole key does. A stretch a
+ * dissolve now crosses has no keys (null): no render of it can be joined.
+ */
+export async function sceneWindowKeys(root: string, options: EditOptions, windows: Array<{ first: number; last: number }>) {
+  const plan = await planEdit(root, options);
+  if ('missing' in plan) throw new Error('The cut did not assemble.');
+  const encoder = await exportEncoder();
+  const keys = [];
+  for (const window of windows) {
+    try { checkWindow(plan, window); } catch { keys.push(null); continue; }
+    keys.push({ ...window, encoder, ...await windowKeys(root, plan, options, encoder, window.first, window.last) });
+  }
+  return keys;
+}
+
+/** A window is a run of whole items, and no dissolve crosses either edge. */
+function checkWindow(plan: EditPlan, window: { first: number; last: number }) {
+  if (!(Number.isInteger(window.first) && Number.isInteger(window.last) && window.first >= 0 && window.last >= window.first && window.last < plan.planned.length)) {
+    throw new Error(`Items ${window.first + 1} to ${window.last + 1} are not a stretch of this cut.`);
+  }
+  if (plan.overlap[window.first] || plan.overlap[window.last + 1]) throw new Error('A dissolve crosses the edge of this stretch: render the scenes it joins together.');
+}
+
+async function assembleWith(root: string, options: EditOptions, encoder: ExportEncoder) {
+  const VIDEO_CODEC = videoCodec(encoder);
+  // Item and dissolve encodes at once: what the CPU allows, and no more NVENC sessions than encodesAtOnce leaves.
+  const encodes = encodesAtOnce(encoder, ITEM_ENCODES);
+  const plan = await planEdit(root, options);
+  if ('missing' in plan) return { assembled: false as const, missing_shots: plan.missing };
+  const { projectName, scene, frame, missingShots, items, planned, starts, bounds, frames, overlap, runsOn } = plan;
+  if ((options.window || options.scene_parts) && (options.upscale || options.stems || options.music || options.speech || options.subtitles)) {
+    throw new Error('A scene render, and a film joined from them, take a cut: no upscale, zip, music bed, speech or dialogue subtitles.');
+  }
+  const window = options.window;
+  if (window) checkWindow(plan, window);
+  // The items this render encodes, and where its own clock starts on the film's.
+  const [firstItem, lastItem] = window ? [window.first, window.last] : [0, planned.length - 1];
+  const offsetFrame = bounds[firstItem].first;
+  const offset = offsetFrame / FPS;
+  const totalFrames = bounds[lastItem].last - offsetFrame;
+  const total = totalFrames / FPS;
+  const keys = window ? await windowKeys(root, plan, options, encoder, window.first, window.last) : null;
+  if (window) options = { ...windowed(options, offset, offset + total), placed: options.placed?.slice(firstItem, lastItem + 1).map((entry) => ({ ...entry, start_s: Math.round((entry.start_s - offset) * 1e4) / 1e4 })) };
+  const indices = Array.from({ length: lastItem - firstItem + 1 }, (_, at) => firstItem + at);
 
   const work = await mkdtemp(path.join(os.tmpdir(), 'valryn-edit-'));
   try {
+    /*
+      Each item is its own short encode, staged in its own folder, so items
+      are encoded several at a time (ITEM_ENCODES): one short x264 run leaves
+      most of the processor idle while it starts and ends, and a long cut has
+      hundreds of them. An item encoded the same way before is read from the
+      piece cache (cachedPiece), so an export after a small change encodes
+      only what changed.
+    */
+    // Each item by its index in the edit; a scene render fills only its own, a joined film none.
     const segments: Segment[] = [];
-    for (const [index, entry] of planned.entries()) {
-      const file = path.join(work, `${index}.mp4`);
-      const audio = path.join(work, `${index}.wav`);
+    const picturePath = path.join(work, 'picture.mp4');
+    const takeSound = path.join(work, 'take-sound.wav');
+    if (options.scene_parts) {
+      // Each scene render's picture, copied as it was encoded, and its take sound as it was kept.
+      const manifest = path.join(work, 'parts.txt');
+      await writeFile(manifest, options.scene_parts.map((part) => `file '${part.video.replace(/\\/g, '/').replace(/'/g, "'\\''")}'`).join('\n'));
+      await run(ffmpegPath(), ['-v', 'error', '-y', '-f', 'concat', '-safe', '0', '-i', manifest, '-map', '0:v:0', '-an', '-c', 'copy', picturePath], { timeout: FFMPEG_TIMEOUT_MS });
+      await concatFiles(work, 'sound', options.scene_parts.map((part) => part.sound), takeSound);
+    } else {
+    const made: Segment[] = await inParallel(indices.map((index) => [index, planned[index]] as const), encodes, async ([index, entry]): Promise<Segment> => {
+      const dir = path.join(work, `item-${index}`);
+      await mkdir(dir);
       const count = frames[index];
-      const outputs = ['-map', '[v]', '-frames:v', String(count), '-an', ...VIDEO_CODEC, file, '-map', '[a]', '-vn', ...WAV_CODEC, audio];
+      const outputs = (file: string, audio: string) => ['-map', '[v]', '-frames:v', String(count), '-an', ...VIDEO_CODEC, file, '-map', '[a]', '-vn', ...WAV_CODEC, audio];
+      const encode = async (args: string[]) => {
+        const piece = await cachedPiece(dir, args, outputs, FFMPEG_TIMEOUT_MS);
+        return { file: piece.video, audio: piece.audio };
+      };
       const fit = `apad,atrim=end_sample=${count * FRAME_SAMPLES}`;
       if (!entry.take) {
         const item = entry.item as Exclude<EditItem, { shot?: string }>;
@@ -412,23 +694,22 @@ export async function assembleEdit(root: string, options: EditOptions) {
         if ('title' in item) {
           // Text goes through files so no character needs filter escaping; each line is centred on its own.
           const unit = Math.min(frame.width, frame.height);
-          await writeFile(path.join(work, `${index}-title.txt`), item.title, 'utf8');
-          const lines = [`drawtext=${drawFont}:textfile=${index}-title.txt:expansion=none:fontcolor=white:fontsize=${Math.round(unit / 12)}:x=(w-tw)/2:` +
+          await writeFile(path.join(dir, 'title.txt'), item.title, 'utf8');
+          const lines = [`drawtext=${drawFont}:textfile=title.txt:expansion=none:fontcolor=white:fontsize=${Math.round(unit / 12)}:x=(w-tw)/2:` +
             (item.subtitle ? `y=h/2-th-${Math.round(unit / 60)}` : 'y=(h-th)/2')];
           if (item.subtitle) {
-            await writeFile(path.join(work, `${index}-subtitle.txt`), item.subtitle, 'utf8');
-            lines.push(`drawtext=${drawFont}:textfile=${index}-subtitle.txt:expansion=none:fontcolor=0xCCCCCC:fontsize=${Math.round(unit / 20)}:x=(w-tw)/2:y=h/2+${Math.round(unit / 40)}`);
+            await writeFile(path.join(dir, 'subtitle.txt'), item.subtitle, 'utf8');
+            lines.push(`drawtext=${drawFont}:textfile=subtitle.txt:expansion=none:fontcolor=0xCCCCCC:fontsize=${Math.round(unit / 20)}:x=(w-tw)/2:y=h/2+${Math.round(unit / 40)}`);
           }
           inputs = ['-f', 'lavfi', '-i', `color=c=black:s=${frame.width}x${frame.height}:r=${FPS}`];
           visual = `${lines.join(',')},format=yuv420p`;
         } else {
           inputs = ['-loop', '1', '-i', await resolveProjectPath(root, item.image)];
-          visual = picture(frame, entry.duration, await stageLut(work, index, options.item_luts?.[index]));
+          visual = picture(frame, entry.duration, await stageLut(dir, options.item_luts?.[index]));
         }
-        await run(ffmpegPath(), ['-v', 'error', '-y', ...inputs, '-f', 'lavfi', '-i', `anullsrc=r=${JOIN_RATE}:cl=stereo`,
-          '-filter_complex', `[0:v:0]${visual}[v];[1:a:0]${fit}[a]`, ...outputs], { timeout: FFMPEG_TIMEOUT_MS, cwd: work });
-        segments.push({ file, audio, frames: count, duration: entry.duration, dissolve: entry.dissolve, cues: [] });
-        continue;
+        const { file, audio } = await encode(['-v', 'error', '-y', ...inputs, '-f', 'lavfi', '-i', `anullsrc=r=${JOIN_RATE}:cl=stereo`,
+          '-filter_complex', `[0:v:0]${visual}[v];[1:a:0]${fit}[a]`]);
+        return { file, audio, frames: count, duration: entry.duration, dissolve: entry.dissolve, cues: [] };
       }
 
       const { shot, source, start, length, hasAudio, span, speed } = entry.take;
@@ -457,7 +738,7 @@ export async function assembleEdit(root: string, options: EditOptions) {
         inputs.push('-i', await resolveProjectPath(root, speech.path));
         sound.push(`[${at}:a:0]atrim=start=${start}:duration=${span},asetpts=PTS-STARTPTS${tempo},aresample=${JOIN_RATE}${edges(start > 0)},apad[speech]`,`[take][speech]amix=inputs=2:normalize=0,${fit}[a]`);
       } else sound.push(`[take]${fit}[a]`);
-      const lut = await stageLut(work, index, options.item_luts?.[index]);
+      const lut = await stageLut(dir, options.item_luts?.[index]);
       // A backdrop stands in for the take's picture; its sound plays on.
       const backdrop = (entry.item as { backdrop?: { color: string } | { image: string } }).backdrop;
       let pictureInput = '0:v:0';
@@ -466,13 +747,13 @@ export async function assembleEdit(root: string, options: EditOptions) {
         if ('color' in backdrop) inputs.push('-f', 'lavfi', '-i', `color=c=0x${backdrop.color.slice(1)}:s=${frame.width}x${frame.height}:r=${FPS}`);
         else inputs.push('-loop', '1', '-i', await resolveProjectPath(root, backdrop.image));
       }
-      await run(ffmpegPath(), ['-v', 'error', '-y', ...inputs, '-filter_complex', [`[${pictureInput}]${speed !== 1 && !backdrop ? `setpts=(PTS-STARTPTS)/${speed},` : ''}${picture(frame, duration, lut)}[v]`, ...sound].join(';'), ...outputs],
-        { timeout: FFMPEG_TIMEOUT_MS, cwd: work });
+      const { file, audio } = await encode(['-v', 'error', '-y', ...inputs, '-filter_complex', [`[${pictureInput}]${speed !== 1 && !backdrop ? `setpts=(PTS-STARTPTS)/${speed},` : ''}${picture(frame, duration, lut)}[v]`, ...sound].join(';')]);
       const cues = (options.subtitles || options.stems) && !options.subtitle_file && !options.versions?.some((version) => version.subtitle_file) ? (await shotCues(root, shot, length, entry.take.take))
         .map((cue) => ({ ...cue, start: Math.max(0, (cue.start - start) / speed), end: Math.min(span / speed, (cue.end - start) / speed) }))
         .filter((cue) => cue.end > cue.start) : [];
-      segments.push({ file, audio, frames: count, duration, dissolve: entry.dissolve, cues });
-    }
+      return { file, audio, frames: count, duration, dissolve: entry.dissolve, cues };
+    });
+    for (const [at, index] of indices.entries()) segments[index] = made[at];
 
     /*
       The film is a list of pieces joined without re-encoding: each item's body,
@@ -492,9 +773,13 @@ export async function assembleEdit(root: string, options: EditOptions) {
         '-map', '[v]', '-frames:v', String(to - from), '-an', ...VIDEO_CODEC, video, '-map', '[a]', '-vn', ...WAV_CODEC, audio], { timeout: FFMPEG_TIMEOUT_MS });
       return { video, audio };
     };
-    for (const [index, segment] of segments.entries()) {
-      const into = overlap[index];
-      if (into) {
+    // The pieces in film order, each made by its own encode; they are made several at a time.
+    const makers: Array<() => Promise<{ video: string; audio: string }>> = [];
+    for (const index of indices) {
+      const segment = segments[index];
+      // checkWindow keeps dissolves off a window's edges.
+      const into = index === firstItem ? 0 : overlap[index];
+      if (into) makers.push(async () => {
         const before = segments[index - 1];
         const video = path.join(work, `${index}-dissolve.mp4`);
         const audio = path.join(work, `${index}-dissolve.wav`);
@@ -506,15 +791,15 @@ export async function assembleEdit(root: string, options: EditOptions) {
           `[3:a:0]atrim=end_sample=${into * FRAME_SAMPLES},asetpts=PTS-STARTPTS[rise]`,
           `[fade][rise]acrossfade=ns=${into * FRAME_SAMPLES},apad,atrim=end_sample=${into * FRAME_SAMPLES}[a]`,
         ].join(';'), '-map', '[v]', '-frames:v', String(into), '-an', ...VIDEO_CODEC, video, '-map', '[a]', '-vn', ...WAV_CODEC, audio], { timeout: FFMPEG_TIMEOUT_MS });
-        pieces.push({ video, audio });
-      }
-      const to = segment.frames - (overlap[index + 1] ?? 0);
-      if (to > into) pieces.push(await part(index, into, to));
+        return { video, audio };
+      });
+      const to = segment.frames - (index === lastItem ? 0 : overlap[index + 1] ?? 0);
+      if (to > into) makers.push(() => part(index, into, to));
     }
-    const picturePath = path.join(work, 'picture.mp4');
-    const takeSound = path.join(work, 'take-sound.wav');
+    pieces.push(...await inParallel(makers, encodes, (make) => make()));
     await concatFiles(work, 'picture', pieces.map((piece) => piece.video), picturePath);
     await concatFiles(work, 'sound', pieces.map((piece) => piece.audio), takeSound);
+    }
     let joined = path.join(work, 'joined.mp4');
     await run(ffmpegPath(), ['-v', 'error', '-y', '-i', picturePath, '-i', takeSound, '-map', '0:v:0', '-map', '1:a:0', '-c:v', 'copy',
       '-c:a', 'aac', '-ar', String(JOIN_RATE), '-ac', '2', '-movflags', '+faststart', joined], { timeout: FFMPEG_TIMEOUT_MS });
@@ -546,44 +831,43 @@ export async function assembleEdit(root: string, options: EditOptions) {
       stages.push('upscale');
     }
 
+    /*
+      The layers are laid over the picture only; the film's own sound passes
+      through them copied, so the mix reads it from the film before the layers
+      and runs beside the layer pass instead of after it.
+    */
+    const filmSound = joined;
     const overlays = (options.layers ?? []).filter((clip) => clip.play_s > 0 && clip.start_s < total);
-    if (overlays.length) {
-      joined = await overlayLayers(root, work, joined, overlays, delivered, total);
+    /*
+      With `burn` (an export of one file whose subtitles burn), the layer pass
+      also burns the subtitles, so the whole film is encoded once for both,
+      not once for the layers and again for the subtitles.
+    */
+    let burnedInLayers = false;
+    const layer = async (burn?: { lines: Cue[]; style?: SubtitleStyle }) => {
+      if (!overlays.length) return;
+      if (burn?.lines.length) await writeFile(path.join(work, 'subtitles.srt'), srtText(burn.lines), 'utf8');
+      joined = await overlayLayers(root, work, joined, overlays, delivered, total, VIDEO_CODEC, burn?.lines.length ? `subtitles=subtitles.srt:${subtitleStyle(burn.style)}` : undefined);
       await checkLength(joined);
       stages.push('layers');
-    }
+      burnedInLayers = !!burn?.lines.length;
+    };
 
     const versions: FilmVersion[] = options.versions ?? [{ language: null, cues: options.cues, subtitle_file: options.subtitle_file }];
     const linesOf = (version: FilmVersion): Cue[] => version.subtitle_file
       ? version.subtitle_file.cues.filter((cue) => cue.start < total).map((cue) => ({ ...cue, end: Math.min(cue.end, total) }))
-      : segments.flatMap((segment, index) => segment.cues.map((cue) => ({ ...cue, start: cue.start + starts[index], end: cue.end + starts[index] })));
+      : segments.flatMap((segment, index) => segment.cues.map((cue) => ({ ...cue, start: cue.start + starts[index] - offset, end: cue.end + starts[index] - offset })));
     // The one music bed of the older call is a cue like any other.
     const soundsOf = (version: FilmVersion): Array<SoundCue & { duck: boolean }> => [
       ...(options.music ? [{ kind: 'music' as const, path: options.music.path, start_s: Math.max(0, options.music.start_s ?? 0),
         play_s: total - Math.max(0, options.music.start_s ?? 0), gain_db: options.music.gain_db, duck: !!options.music.duck }] : []),
       ...(version.cues ?? []).map((cue) => ({ ...cue, duck: cue.kind === 'music' && options.duck !== false })),
     ].filter((sound) => sound.play_s > 0 && sound.start_s < total);
-    /** One sound trimmed, faded, levelled and placed at its film time, padded to the film's length. */
-    const placeSound = (sound: SoundCue, input: number, out: string) => {
-      const play = Math.min(sound.play_s, total - sound.start_s);
-      const fadeIn = Math.min(Math.max(EDGE_FADE_S, sound.fade_in_s ?? 0), play / 2);
-      const fadeOut = Math.min(Math.max(EDGE_FADE_S, sound.fade_out_s ?? 0), play / 2);
-      const chain = [`atrim=start=${Math.max(0, sound.trim_in_s ?? 0)}:duration=${play}`, 'asetpts=PTS-STARTPTS', `aresample=${JOIN_RATE}`,
-        ...(fadeIn ? [`afade=t=in:d=${fadeIn}`] : []), ...(fadeOut ? [`afade=t=out:st=${play - fadeOut}:d=${fadeOut}`] : []),
-        `volume=${sound.gain_db ?? 0}dB`, `adelay=${Math.round(sound.start_s * 1000)}:all=1`,
-        // adelay stamps a trimmed sound's lead-in wrongly, so the closing trim would drop the delay; count samples afresh.
-        'asetpts=N/SR/TB', 'apad', `atrim=end=${total}`,
-        /*
-          Even frames, the samples unchanged. Cues at the mix's own rate reach it
-          in apad's and atrim's uneven frames, and FFmpeg 7 then ended the ducked
-          music's tap up to a second early, at random.
-        */
-        'asetnsamples=n=1024:p=0'];
-      return `[${input}:a:0]${chain.join(',')}[${out}]`;
-    };
+    const placeSounds = (sounds: Array<SoundCue & { duck: boolean }>, firstInput: number) => laneSounds(sounds, firstInput, total);
     if (options.stems) {
-      return await writeStems({ root, work, joined, takeSound, total, sounds: soundsOf(versions[0]), placeSound, subtitles: linesOf(versions[0]), subtitleFile: versions[0].subtitle_file?.path, items, scene,
-        projectName: versions[0].language ? `${scan.project.name}-${versions[0].language}` : scan.project.name });
+      await layer();
+      return await writeStems({ root, work, joined, takeSound, total, sounds: soundsOf(versions[0]), placeSounds, subtitles: linesOf(versions[0]), subtitleFile: versions[0].subtitle_file?.path, items, scene,
+        projectName: versions[0].language ? `${projectName}-${versions[0].language}` : projectName });
     }
     /**
      * One version's finished sound, levelled: its file (null when the film's
@@ -598,7 +882,7 @@ export async function assembleEdit(root: string, options: EditOptions) {
       const loudness = options.loudness_lufs != null && (sounds.length || !(await isSilent(takeSound))) ? options.loudness_lufs : null;
       let busTaps: { voice: string; dry: string; wet: string } | null = null;
       let mixLufs: number | null = null;
-      const inputs = ['-i', joined];
+      const inputs = ['-i', filmSound];
       const filters: string[] = [];
       let audioMap = '0:a:0';
       if (sounds.length || loudness !== null) {
@@ -610,17 +894,16 @@ export async function assembleEdit(root: string, options: EditOptions) {
         const analyse = loudness !== null && sounds.some((sound) => sound.kind === 'music');
         const taps = { voice: [] as string[], dry: [] as string[], wet: [] as string[] };
         const placed: Array<{ label: string; kind: SoundCue['kind']; duck: boolean }> = [];
-        for (const [index, sound] of sounds.entries()) {
-          const file = await resolveProjectPath(root, sound.path);
-          await probeAudioAsync(file);
-          inputs.push('-i', fromRoot(root, file));
+        for (const sound of sounds) inputs.push('-i', fromRoot(root, await resolveProjectPath(root, sound.path)));
+        const lanes = placeSounds(sounds, 1);
+        filters.push(...lanes.filters);
+        for (const [index, lane] of lanes.lanes.entries()) {
           const split = !analyse ? []
-            : sound.kind === 'music' ? [`d${index}`, ...(sound.duck ? [] : [`w${index}`])]
-            : sound.kind === 'narration' || sound.kind === 'dialogue' ? [`v${index}`] : [];
-          filters.push(placeSound(sound, index + 1, split.length ? `r${index}` : `s${index}`));
-          if (split.length) filters.push(`[r${index}]asplit=${split.length + 1}[s${index}]${split.map((tap) => `[${tap}]`).join('')}`);
+            : lane.kind === 'music' ? [`d${index}`, ...(lane.duck ? [] : [`w${index}`])]
+            : lane.kind === 'narration' || lane.kind === 'dialogue' ? [`v${index}`] : [];
+          if (split.length) filters.push(`[${lane.label}]asplit=${split.length + 1}[m${index}]${split.map((tap) => `[${tap}]`).join('')}`);
           for (const tap of split) taps[tap[0] === 'v' ? 'voice' : tap[0] === 'd' ? 'dry' : 'wet'].push(tap);
-          placed.push({ label: `s${index}`, kind: sound.kind, duck: sound.duck });
+          placed.push({ label: split.length ? `m${index}` : lane.label, kind: lane.kind, duck: lane.duck });
         }
         const mixOf = (labels: string[], out: string) => filters.push(labels.length === 1
           ? `[${labels[0]}]anull[${out}]`
@@ -684,6 +967,30 @@ export async function assembleEdit(root: string, options: EditOptions) {
       return { sounds, loudness, file, busTaps: busTaps as { voice: string; dry: string; wet: string } | null, mixLufs };
     };
 
+    /*
+      Every version's mix, one after another, while the layers are laid. A
+      failure in either waits for the other to end before the work folder goes.
+    */
+    const mixing = new Map<FilmVersion, Promise<Awaited<ReturnType<typeof mixVersion>>>>();
+    let previous: Promise<unknown> = Promise.resolve();
+    for (const [at, version] of versions.entries()) {
+      const mixed = previous.then(() => mixVersion(version, at));
+      mixed.catch(() => {});
+      mixing.set(version, mixed);
+      previous = mixed;
+    }
+    const groups = options.tracks ? [versions] : versions.map((version) => [version]);
+    // One file with one version whose subtitles burn: they burn in the layer pass.
+    const only = groups.length === 1 && groups[0].length === 1 ? groups[0][0] : null;
+    try {
+      // Joined scene renders already carry their layers and burned subtitles.
+      if (options.scene_parts) { burnedInLayers = true; stages[0] = 'scenes'; }
+      else await layer(only && only.subtitle_file?.burn !== false ? { lines: linesOf(only), style: only.subtitle_file?.style } : undefined);
+    } catch (error) {
+      await Promise.allSettled(mixing.values());
+      throw error;
+    }
+
     /** One file in exports/: one version, or several as tracks of one film. */
     const deliver = async (group: FilmVersion[]) => {
       const tracks = group.length > 1;
@@ -694,10 +1001,12 @@ export async function assembleEdit(root: string, options: EditOptions) {
       const cues = tracks || first.subtitle_file?.burn === false ? [] : subtitleLines;
       const soft = group.map((version, index) => ({ language: version.language, lines: tracks || version.subtitle_file?.soft ? lines[index] : [] })).filter((entry) => entry.lines.length);
       const mixes: Array<Awaited<ReturnType<typeof mixVersion>>> = [];
-      for (const version of group) mixes.push(await mixVersion(version, versions.indexOf(version)));
+      for (const version of group) mixes.push(await mixing.get(version)!);
       const { sounds, loudness, busTaps, mixLufs } = mixes[0];
+      // Subtitles the layer pass already burned are not burned again.
+      const burn = burnedInLayers ? [] : cues;
       let finished = joined;
-      if (tracks || sounds.length || cues.length || soft.length || loudness !== null) {
+      if (tracks || sounds.length || burn.length || soft.length || loudness !== null) {
         finished = path.join(work, `finished-${versions.indexOf(first) + 1}.mp4`);
         const film = ['-i', joined];
         const sound: string[] = [];
@@ -719,10 +1028,11 @@ export async function assembleEdit(root: string, options: EditOptions) {
           softMaps.push('-map', `${film.length / 2 - 1}:s:0`, `-c:s:${index}`, 'mov_text', `-metadata:s:s:${index}`, `title=${entry.language ? languageName(entry.language) : 'Subtitles'}`,
             ...(entry.language ? [`-metadata:s:s:${index}`, `language=${mp4Language(entry.language)}`, `-metadata:s:s:${index}`, `handler_name=${languageName(entry.language)}`] : []));
         }
-        if (cues.length) await writeFile(path.join(work, 'subtitles.srt'), srtText(subtitleLines), 'utf8');
+        if (burn.length) await writeFile(path.join(work, 'subtitles.srt'), srtText(subtitleLines), 'utf8');
         await run(ffmpegPath(), ['-v', 'error', '-y', ...film,
-          ...(cues.length ? ['-filter_complex', `[0:v:0]subtitles=subtitles.srt:${subtitleStyle(first.subtitle_file?.style)}[sub]`, '-map', '[sub]',
-            '-c:v', 'libx264', '-preset', 'fast', '-crf', '18', '-pix_fmt', 'yuv420p'] : ['-map', '0:v:0', '-c:v', 'copy']),
+          // Encoded as every piece and the layer pass are, so scene renders join into one film without encoding again.
+          ...(burn.length ? ['-filter_complex', `[0:v:0]subtitles=subtitles.srt:${subtitleStyle(first.subtitle_file?.style)}[sub]`, '-map', '[sub]',
+            ...VIDEO_CODEC] : ['-map', '0:v:0', '-c:v', 'copy']),
           ...sound, ...softMaps, '-t', String(total), '-movflags', '+faststart', finished], { timeout: FFMPEG_TIMEOUT_MS, cwd: work });
         await checkLength(finished);
         for (const index of group.keys()) {
@@ -743,14 +1053,20 @@ export async function assembleEdit(root: string, options: EditOptions) {
 
       const exportsDir = await resolveNewProjectPath(root, 'exports');
       await mkdir(exportsDir, { recursive: true });
-      const outRel = await nextExportPath(root, [projectName, ...(tracks ? group.map((version) => version.language) : [first.language])].filter(Boolean).join('-'), 'mp4', scene?.path);
+      const filmName = [projectName, ...(tracks ? group.map((version) => version.language) : [first.language])].filter(Boolean).join('-');
+      const outRel = window ? await nextExportPath(root, filmName, 'mp4', window.name, undefined, 'exports/scenes')
+        : await nextExportPath(root, filmName, 'mp4', scene?.path);
       const sidecarRel = outRel.replace(/\.mp4$/i, '.json');
       await copyFile(finished, await resolveNewProjectPath(root, outRel), constants.COPYFILE_EXCL);
       const probe = await probeVideoAsync(await resolveNewProjectPath(root, outRel));
       const sidecar: SidecarFile = {
         id: randomUUID(), kind: 'video', role: 'export', origin: 'valryn', created_at: new Date().toISOString(),
-        prompt: `Assembled ${scene ? `scene "${scene.data.name}"` : 'film'} from ${items.length} edit item${items.length === 1 ? '' : 's'}`,
-        settings: { ...(scene ? { scene_id: scene.data.id } : {}), edit: items, speech: !!options.speech,
+        prompt: `Assembled ${window ? `scene render ${window.key}` : scene ? `scene "${scene.data.name}"` : 'film'} from ${firstItem === 0 && lastItem === items.length - 1 ? items.length : lastItem - firstItem + 1} edit item${items.length === 1 ? '' : 's'}`,
+        settings: { ...(scene ? { scene_id: scene.data.id } : {}), edit: window ? items.slice(firstItem, lastItem + 1) : items, speech: !!options.speech,
+          ...(window && keys ? { scene_render: { key: window.key, scenes: window.scenes,
+            first_item_id: options.placed?.[0]?.item_id ?? null, last_item_id: options.placed?.[options.placed.length - 1]?.item_id ?? null,
+            film_from_s: Math.round(keys.from_s * 1e4) / 1e4, film_to_s: Math.round(keys.to_s * 1e4) / 1e4, picture_key: keys.picture, whole_key: keys.whole } } : {}),
+          ...(options.scene_parts ? { joined_scene_renders: options.scene_parts.length } : {}),
           music: options.music ?? null, subtitles: first.subtitle_file?.path ?? !!options.subtitles,
           ...(first.subtitle_file ? { subtitles_burned: cues.length > 0, subtitles_soft: soft.length > 0 } : {}),
           ...(first.cues?.length ? { cues: first.cues, duck: options.duck !== false } : {}),
@@ -762,6 +1078,7 @@ export async function assembleEdit(root: string, options: EditOptions) {
           ...(options.placed ? { placed: options.placed } : {}),
           ...(options.upscale ? { upscale: options.upscale.settings ?? true } : {}),
           stages: [...stages, ...(cues.length ? ['subtitles'] : []), ...(loudness !== null || sounds.length ? ['mix'] : [])],
+          encoder,
           ...(loudness !== null ? { loudness_lufs: loudness, true_peak_ceiling_dbtp: options.true_peak_dbtp ?? TRUE_PEAK_CEILING_DBTP } : {}) },
         ...(measured ? { loudness: { ...measured, basis: 'measured', ...(buses ? { buses } : {}) } } : {}),
         duration_s: probe.duration_s || total,
@@ -785,11 +1102,19 @@ export async function assembleEdit(root: string, options: EditOptions) {
         audio_policy: `Take audio kept${options.speech ? ', current speech mixed from each shot\'s first frame' : ''}${options.music ? `, music bed mixed${options.music.duck ? ' and ducked under the film\'s sound' : ''}` : ''}${first.cues?.length ? `, ${first.cues.length} cue${first.cues.length === 1 ? '' : 's'} laid over${options.duck !== false && first.cues.some((cue) => cue.kind === 'music') ? ', music ducked under dialogue and speech' : ''}` : ''}${loudness !== null ? `, normalised to ${loudness} LUFS` : ''}.`,
       };
     };
-    const groups = options.tracks ? [versions] : versions.map((version) => [version]);
     const files: Array<Awaited<ReturnType<typeof deliver>>> = [];
-    for (const group of groups) files.push(await deliver(group));
+    try {
+      for (const group of groups) files.push(await deliver(group));
+    } catch (error) {
+      // A later version may still be mixing into the work folder that is about to be removed.
+      await Promise.allSettled(mixing.values());
+      throw error;
+    }
     const [main] = files;
+    // A scene render keeps its take sound, unmixed, for the film that joins it.
+    if (window && keys) await keepSound(takeSound, keys.picture);
     return {
+      scene_render: window && keys ? { key: window.key, scenes: window.scenes, picture_key: keys.picture, whole_key: keys.whole, film_from_s: keys.from_s, film_to_s: keys.to_s, encoder } : undefined,
       assembled: main.assembled, path: main.path, sidecar_path: main.sidecar_path, duration_s: main.duration_s, items: main.items, srt_path: main.srt_path, srt_paths: main.srt_paths,
       languages: main.languages, missing_shots: main.missing_shots, subtitle_cues: main.subtitle_cues, loudness: main.loudness, audio_policy: main.audio_policy,
       // A film per language: what each one is.
@@ -856,24 +1181,27 @@ export function spanGate(spans: Array<{ from_s: number; to_s: number }>): string
   as it is, a video cut to what plays as lossless FFV1 (a movie source cannot
   choose libvpx, and FFV1 keeps the alpha with FFmpeg's own decoder).
 */
-async function overlayLayers(root: string, work: string, film: string, clips: OverlayClip[], frame: { width: number; height: number }, total: number) {
+async function overlayLayers(root: string, work: string, film: string, clips: OverlayClip[], frame: { width: number; height: number }, total: number, VIDEO_CODEC: string[], after?: string) {
   const filters: string[] = [];
   let below = '0:v:0';
-  for (const [index, clip] of clips.entries()) {
+  // Each clip is staged into its own file, several at a time.
+  const sources = await inParallel([...clips.entries()], ITEM_ENCODES, async ([index, clip]) => {
     const name = `layer-${String(index).padStart(2, '0')}`;
     const file = await resolveProjectPath(root, clip.path);
     const play = Math.min(clip.play_s, total - clip.start_s);
-    let source: string;
     if (clip.kind === 'image') {
       const local = `${name}${path.extname(clip.path).toLowerCase()}`;
       await copyFile(file, path.join(work, local));
-      source = `movie=${local},loop=loop=-1:size=1,trim=duration=${play}`;
-    } else {
-      await run(ffmpegPath(), ['-v', 'error', '-y', ...(clip.has_alpha && /\.webm$/i.test(clip.path) ? ['-c:v', 'libvpx-vp9'] : []),
-        '-ss', String(clip.in_s ?? 0), '-t', String(play), '-i', file, '-map', '0:v:0', '-an', '-c:v', 'ffv1', `${name}.mkv`],
-      { timeout: FFMPEG_TIMEOUT_MS, cwd: work });
-      source = `movie=${name}.mkv`;
+      return `movie=${local},loop=loop=-1:size=1,trim=duration=${play}`;
     }
+    await run(ffmpegPath(), ['-v', 'error', '-y', ...(clip.has_alpha && /\.webm$/i.test(clip.path) ? ['-c:v', 'libvpx-vp9'] : []),
+      '-ss', String(clip.in_s ?? 0), '-t', String(play), '-i', file, '-map', '0:v:0', '-an', '-c:v', 'ffv1', `${name}.mkv`],
+    { timeout: FFMPEG_TIMEOUT_MS, cwd: work });
+    return `movie=${name}.mkv`;
+  });
+  for (const [index, clip] of clips.entries()) {
+    const play = Math.min(clip.play_s, total - clip.start_s);
+    const source = sources[index];
     const scale = clip.scale ?? 1;
     const box = { width: Math.round(frame.width * scale), height: Math.round(frame.height * scale) };
     const fadeIn = Math.min(clip.fade_in_s ?? 0, play / 2);
@@ -892,8 +1220,16 @@ async function overlayLayers(root: string, work: string, film: string, clips: Ov
     filters.push(`${chain.join(',')}[o${index}]`);
     const x = `${frame.width}*${clip.x ?? 0.5}-w/2`;
     const y = `${frame.height}*${clip.y ?? 0.5}-h/2`;
-    filters.push(`[${below}][o${index}]overlay=x='${x}':y='${y}':eof_action=pass:enable='between(t,${clip.start_s},${clip.start_s + play})'[l${index}]`);
+    // Shown on its film frames (filmFrame), each gate half a frame before a frame's time; its last frame is held to the
+    // end, as the overlay drops a clip's last frame when it lets the film through at the clip's end.
+    const [from, to] = [filmFrame(clip.start_s), filmFrame(clip.start_s + play)].map((frame) => ((frame - 0.5) / FPS).toFixed(6));
+    filters.push(`[${below}][o${index}]overlay=x='${x}':y='${y}':eof_action=repeat:enable='gte(t,${from})*lt(t,${to})'[l${index}]`);
     below = `l${index}`;
+  }
+  // A filter laid over the finished layers (the burned subtitles), in the same encode.
+  if (after) {
+    filters.push(`[${below}]${after}[after]`);
+    below = 'after';
   }
   const out = path.join(work, 'layered.mp4');
   await run(ffmpegPath(), ['-v', 'error', '-y', '-i', film, ...await graphFile(work, 'layers', filters), '-map', `[${below}]`, '-map', '0:a:0',
@@ -914,10 +1250,10 @@ const STEM_LABELS: Record<'film' | 'narration' | 'music', string> = {
  * laying them all at the start of a timeline lines them up. Stems are placed
  * and ducked exactly as the preview mixes them, before its loudness levelling.
  */
-async function writeStems({ root, work, joined, takeSound, total, sounds, placeSound, subtitles, subtitleFile, items, scene, projectName }: {
+async function writeStems({ root, work, joined, takeSound, total, sounds, placeSounds, subtitles, subtitleFile, items, scene, projectName }: {
   root: string; work: string; joined: string; takeSound: string; total: number;
   sounds: Array<SoundCue & { duck: boolean }>;
-  placeSound: (sound: SoundCue, input: number, out: string) => string;
+  placeSounds: (sounds: Array<SoundCue & { duck: boolean }>, firstInput: number) => ReturnType<typeof laneSounds>;
   subtitles: Cue[]; subtitleFile?: string; items: EditItem[]; scene?: { path: string; data: { name: string } }; projectName: string;
 }) {
   const out = path.join(work, 'stems');
@@ -933,14 +1269,10 @@ async function writeStems({ root, work, joined, takeSound, total, sounds, placeS
   const inputs = ['-i', takeSound];
   // Even frames like a placed cue's: the takes' sound is the ducked music's key, and uneven frames can end that tap early.
   const filters = [`[0:a:0]apad,atrim=end=${total},asetnsamples=n=1024:p=0[taken]`];
-  const placed: Array<{ label: string; kind: SoundCue['kind']; duck: boolean }> = [];
-  for (const [index, sound] of sounds.entries()) {
-    const file = await resolveProjectPath(root, sound.path);
-    await probeAudioAsync(file);
-    inputs.push('-i', fromRoot(root, file));
-    filters.push(placeSound(sound, 1 + index, `s${index}`));
-    placed.push({ label: `s${index}`, kind: sound.kind, duck: sound.duck });
-  }
+  for (const sound of sounds) inputs.push('-i', fromRoot(root, await resolveProjectPath(root, sound.path)));
+  const lanes = placeSounds(sounds, 1);
+  filters.push(...lanes.filters);
+  const placed = lanes.lanes;
   const mixOf = (labels: string[], name: string) => filters.push(labels.length === 1
     ? `[${labels[0]}]anull[${name}]`
     : `${labels.map((label) => `[${label}]`).join('')}amix=inputs=${labels.length}:normalize=0:duration=first[${name}]`);

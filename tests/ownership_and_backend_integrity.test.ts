@@ -38,3 +38,10 @@ it('refuses a connection address of an unknown kind, or one that is not plain HT
   expect((await post({ id: 'm', name: 'M', kind: 'modal', url: 'https://example.com' })).status).toBe(400);
   expect(db.prepare("SELECT count(*) AS n FROM backends WHERE id IN ('x', 'm')").get()).toEqual({ n: 0 });
 });
+
+it('stores a connection error without a key the provider echoed', () => {
+  upsertBackend({ id: 'echo', name: 'Echo', kind: 'local', url: 'http://127.0.0.1:9998', is_active: 0, last_status: 'error', last_error: 'denied: api_key=sk-or-v1-abcdef0123456789' } as any, db);
+  const row = db.prepare("SELECT last_error FROM backends WHERE id = 'echo'").get() as { last_error: string };
+  expect(row.last_error).not.toContain('abcdef0123456789');
+  expect(row.last_error).toContain('[redacted]');
+});

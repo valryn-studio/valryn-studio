@@ -113,6 +113,7 @@ export interface ShotWithMeta extends Shot {
     id: string;
     file_path: string;
     thumb_path: string | null;
+    modified_ms?: number;
     media_kind: string;
     fps: number;
     duration_s: number;
@@ -121,6 +122,7 @@ export interface ShotWithMeta extends Shot {
   opening_storyboard?: {
     id: string;
     file_path: string;
+    modified_ms?: number;
     width: number | null;
     height: number | null;
     is_favorite: boolean;
@@ -271,13 +273,14 @@ function shotView(model: ProjectModel, record: ShotRecord, extras: {
       id: current.id,
       file_path: current.file_path,
       thumb_path: current.thumb_path,
+      modified_ms: current.modified_ms,
       media_kind: current.media_kind,
       fps: current.fps ?? 24,
       duration_s: current.duration_s ?? record.duration_s,
     } : null,
     ...(extras.storyboard ? {
       opening_storyboard: opening ? {
-        id: opening.id, file_path: opening.file_path, width: opening.width, height: opening.height, is_favorite: opening.is_favorite,
+        id: opening.id, file_path: opening.file_path, modified_ms: opening.modified_ms, width: opening.width, height: opening.height, is_favorite: opening.is_favorite,
       } : null,
       storyboards: storyboards.map((image) => ({ id: image.id, file_path: image.file_path, is_favorite: image.is_favorite })),
       takes: takes.filter((item) => item.media_kind === "video")
@@ -634,6 +637,7 @@ export interface ProjectVideoGeneration {
   seed: number | null;
   job_id: string | null;
   created_at: string;
+  modified_ms?: number;
   shot_order_index?: number | null;
   scene_id?: string | null;
   scene_name?: string | null;
@@ -736,6 +740,7 @@ function videoRows(model: ProjectModel, filter: "all" | "assigned" | "unassigned
       seed: item.seed,
       job_id: item.job_id,
       created_at: item.created_at,
+      modified_ms: item.modified_ms,
       shot_order_index: shot?.order_index ?? null,
       scene_id: shot?.scene_id ?? null,
       scene_name: shot?.scene_name ?? null,
@@ -832,6 +837,7 @@ export interface ProjectAudioGeneration {
   seed: number | null;
   job_id: string | null;
   created_at: string;
+  modified_ms?: number;
   shot_order_index?: number | null;
   scene_id?: string | null;
   scene_name?: string | null;
@@ -993,9 +999,10 @@ export function unassignGeneration(
   const editor = editProject(projectId, targetDb);
   const generation = editor.model.generations.find((item) => item.id === generationId);
   if (!generation || !assigned(generation)) return false;
-  editor.repointMedia(generation.path, null);
+  // The file moves first: a move that is refused (a locked file, a cut.json that does not read) leaves its pin and favorite as they were.
+  const landed = editor.moveMedia(generationId, `unassigned/${generation.media_kind === "video" ? "videos" : "audio"}`);
+  editProject(projectId, targetDb).repointMedia(landed, null);
   editProject(projectId, targetDb).updateSidecar(generationId, { favorite: undefined });
-  editProject(projectId, targetDb).moveMedia(generationId, `unassigned/${generation.media_kind === "video" ? "videos" : "audio"}`);
   return true;
 }
 

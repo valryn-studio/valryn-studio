@@ -223,6 +223,24 @@ class DurableJobBoundaryTests(unittest.TestCase):
             self.assertEqual(persisted["20"]["images"], [])
             self.assertEqual(persisted["40"]["audio"][0]["filename"], "000-Valryn_SFX_00001_.flac")
 
+    def test_persist_outputs_refuses_a_file_outside_the_output_folder(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            comfy = Path(tmp) / "output"
+            comfy.mkdir()
+            secret = Path(tmp) / "secret.txt"
+            secret.write_bytes(b"keep me")
+            job = "123e4567-e89b-12d3-a456-426614174000"
+            for item in ({"filename": "secret.txt", "subfolder": "..", "type": "output"},
+                         {"filename": str(secret), "subfolder": "", "type": "output"}):
+                with self.assertRaisesRegex(ValueError, "leaves the output folder"):
+                    persist_outputs({"9": {"images": [item]}}, str(comfy), Path(tmp) / "jobs" / job, job)
+            self.assertEqual(secret.read_bytes(), b"keep me")
+
+    def test_refuses_core_loaders_that_read_files_it_did_not_stage(self):
+        for class_type in ("LoadImageMask", "LoadImageOutput"):
+            with self.assertRaisesRegex(ValueError, "did not stage"):
+                validate_graph({"1": {"class_type": class_type, "inputs": {"image": "../../secret.png"}}}, set())
+
     def test_persist_outputs_copies_subfolder_outputs_and_names_their_sources(self):
         with tempfile.TemporaryDirectory() as tmp:
             comfy = Path(tmp) / "output"

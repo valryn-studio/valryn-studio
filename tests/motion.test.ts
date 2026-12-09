@@ -195,6 +195,27 @@ test('a composition that would reach the network or leave the project is refused
   expect((db.prepare('SELECT COUNT(*) AS n FROM jobs').get() as { n: number }).n).toBe(0);
 }, 30_000);
 
+test('markup before the root is named as the cause, not reported as a root with no id or size', async () => {
+  const folder = join(root, 'cut', 'motion', 'before-root');
+  await mkdir(folder, { recursive: true });
+  const rootDiv = '<div id="root" data-composition-id="main" data-start="0" data-duration="2" data-width="1280" data-height="720"><div id="t">Hi</div></div>';
+  const page = (before: string) => [
+    '<!doctype html><html lang="en"><head><meta charset="UTF-8" /><script src="/_valryn/gsap.min.js"></script></head><body>',
+    before, rootDiv,
+    '<script>window.__timelines = window.__timelines || {}; window.__timelines["main"] = gsap.timeline({ paused: true });</script>',
+    '</body></html>',
+  ].join('\n');
+  await writeFile(join(folder, 'index.html'), page('<div class="filters"><svg><filter id="ink"/></svg></div>'));
+  const checked = (await op('check_motion', { composition: 'cut/motion/before-root' })).body;
+  expect(checked.ok).toBe(false);
+  expect(checked.lint.filter((finding: any) => finding.code.startsWith('root_missing_'))).toEqual([]);
+  expect(checked.lint).toContainEqual(expect.objectContaining({ code: 'markup_before_root', line: 2, severity: 'error' }));
+  expect(checked.lint.find((finding: any) => finding.code === 'markup_before_root').message).toContain('<div class="filters">');
+  // A plain <svg> of filters before the root is what the lint already allows.
+  await writeFile(join(folder, 'index.html'), page('<svg width="0" height="0"><filter id="ink"/></svg>'));
+  expect((await op('check_motion', { composition: 'cut/motion/before-root' })).body.lint.filter((finding: any) => finding.severity === 'error')).toEqual([]);
+}, 30_000);
+
 test('a card names a shot\'s current take, and every way of writing a path is staged', async () => {
   const shot = join(root, 'scenes', '01-intro', 'shots', '01-a');
   await mkdir(join(shot, 'takes'), { recursive: true });
@@ -241,7 +262,7 @@ test('a card names a shot\'s current take, and every way of writing a path is st
 async function settle(id: string) {
   for (let tries = 0; tries < 600; tries++) {
     await getQueueWorker().tick();
-    const row = db.prepare('SELECT status, error, output_path FROM jobs WHERE id = ?').get(id) as { status: string; error: string | null; output_path: string | null };
+    const row = db.prepare('SELECT status, error, output_path, result_json FROM jobs WHERE id = ?').get(id) as { status: string; error: string | null; output_path: string | null; result_json: string | null };
     if (['done', 'failed', 'canceled'].includes(row.status)) return row;
     await new Promise((resolve) => setTimeout(resolve, 100));
   }
@@ -281,7 +302,18 @@ test('a snapshot of an unchanged composition renders its contact sheet rather th
   const done = await settle(queued.body.job_id);
   expect(done).toMatchObject({ status: 'done', error: null });
   expect(done.output_path).toMatch(/^\.valryn\/previews\/motion-[0-9a-f]{12}-\d+\.jpg$/);
+  // 0.5 and 2.5 s fall on frames of a 2 fps render, so only those frames were rendered, and those times shown.
+  expect(JSON.parse(done.result_json!)).toMatchObject({ times_s: [0.5, 2.5], render_fps: 2 });
 }, 180_000);
+
+test("a snapshot renders at the fewest frames a second that land on its times, else the composition's own", async () => {
+  const { snapshotFps } = await import('../src/server/queue/media/motion');
+  expect(snapshotFps([0, 2, 4], 24)).toBe(1);
+  expect(snapshotFps([0.5, 2.5], 24)).toBe(2);
+  expect(snapshotFps([0.2, 1], 24)).toBe(5);
+  expect(snapshotFps([0.9], 24)).toBe(10);
+  expect(snapshotFps([4.958], 24)).toBe(24);
+});
 
 test('a snapshot time at the end is the last frame, and one past the end is refused with the length', async () => {
   const { snapshotTimes } = await import('../src/server/queue/media/motion');
@@ -376,6 +408,32 @@ test('a composition renders with Valryn\'s fonts and GSAP plugins from /_valryn/
   expect(differing).toBeGreaterThan(500);
   // The lint, which cannot read /_valryn/fonts/fonts.css, is not passed on for a family it declares.
   expect((await op('check_motion', { composition: 'cut/motion/vendored' })).body).toMatchObject({ ok: true, lint: [] });
+}, 180_000);
+
+test('a page mapped with /_valryn/surface.js lands on its four corners in the render', async () => {
+  // A white 400x300 page mapped onto a quad in a 640x360 black frame.
+  const quad = [[120, 60], [520, 40], [560, 320], [90, 300]];
+  const html = `<!doctype html><html><head><meta charset="UTF-8"><script src="/_valryn/gsap.min.js"></script><script src="/_valryn/surface.js"></script>
+<style>html,body{margin:0;width:640px;height:360px;background:#000}#root{position:relative;width:640px;height:360px}#page{background:#fff}</style></head>
+<body><div id="root" data-composition-id="main" data-start="0" data-duration="0.5" data-width="640" data-height="360"><div id="page"></div></div>
+<script>Surface.map(document.getElementById('page'), 400, 300, ${JSON.stringify(quad)});
+window.__timelines=window.__timelines||{};var tl=gsap.timeline({paused:true});tl.to('#root',{opacity:1,duration:0.5});window.__timelines.main=tl;</script></body></html>`;
+  await mkdir(join(root, 'cut', 'motion', 'surface'), { recursive: true });
+  await writeFile(join(root, 'cut', 'motion', 'surface', 'index.html'), html);
+  const queued = await op('snapshot_motion', { composition: 'cut/motion/surface', times_s: [0.2] });
+  const done = await settle(queued.body.job_id);
+  expect(done).toMatchObject({ status: 'done', error: null });
+  const { default: sharp } = await import('sharp');
+  const { data, info } = await sharp(join(root, ...done.output_path!.split('/'))).greyscale().raw().toBuffer({ resolveWithObject: true });
+  // The snapshot is a contact sheet: find the frame's scale from its width.
+  const scale = info.width / 640;
+  const at = (x: number, y: number) => data[Math.round(y * scale) * info.width + Math.round(x * scale)];
+  // Just inside each corner is white, just outside is black; the middle is white and the frame's own corners are black.
+  const inside = [[130, 70], [508, 52], [546, 308], [102, 290]], outside = [[110, 50], [532, 30], [572, 332], [80, 312]];
+  for (const [x, y] of inside) expect(at(x, y), `inside ${x},${y}`).toBeGreaterThan(200);
+  for (const [x, y] of outside) expect(at(x, y), `outside ${x},${y}`).toBeLessThan(40);
+  expect(at(320, 180)).toBeGreaterThan(200);
+  expect(at(10, 10)).toBeLessThan(40);
 }, 180_000);
 
 test('a map block renders offline from Valryn\'s own d3 and atlas, and check_motion passes it', async () => {

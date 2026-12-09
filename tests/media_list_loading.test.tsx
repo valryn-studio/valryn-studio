@@ -62,6 +62,42 @@ test('grid stills use the server preview for project files and the original othe
   expect(stillPreviewUrl('/data/assets/images/a.png')).toBe('/api/media/images/a.png');
 });
 
+test('versioned media URLs attach a cache-busting query so replaced files get a new /_next/image key', () => {
+  expect(mediaRequestUrl('/project-media/p/unassigned/images/view-01.png')).toBe('/api/project-media/p/unassigned/images/view-01.png');
+  expect(mediaRequestUrl('/project-media/p/unassigned/images/view-01.png', 1700000000000)).toBe('/api/project-media/p/unassigned/images/view-01.png?v=1700000000000');
+  expect(mediaRequestUrl('/project-media/p/scenes/take-01.mp4?thumbnail=1', 1700000000000)).toBe('/api/project-media/p/scenes/take-01.mp4?thumbnail=1&v=1700000000000');
+  expect(mediaRequestUrl('/project-media/p/unassigned/images/view-01.png', null)).toBe('/api/project-media/p/unassigned/images/view-01.png');
+});
+
+test('every card picture is a versioned URL, so a file recreated under a freed name is not served from the image cache', async () => {
+  // Source check, because the harm needs a production server: MediaCard draws through /_next/image,
+  // which caches by URL past the file's own no-cache. Deleting the newest take frees its number, the
+  // next take lands on the same path, and an unversioned card URL showed the deleted picture.
+  // Each card's imgSrc/thumbSrc must be a mediaRequestUrl(path, version) call or a const holding one.
+  const { readFileSync, readdirSync } = await import('node:fs');
+  const { join } = await import('node:path');
+  const files = (dir: string): string[] => readdirSync(dir, { withFileTypes: true })
+    .flatMap((entry) => entry.isDirectory() ? files(join(dir, entry.name)) : entry.name.endsWith('.tsx') ? [join(dir, entry.name)] : []);
+  const versioned = (expression: string) => /mediaRequestUrl\([^()]*(\([^()]*\)[^()]*)*,[^)]+\)/.test(expression);
+  let checked = 0;
+  for (const file of files('components')) {
+    const text = readFileSync(file, 'utf8');
+    for (const prop of text.matchAll(/(imgSrc|thumbSrc)=\{([^}]*)\}/g)) {
+      const opened = [...text.slice(0, prop.index).matchAll(/<([A-Z]\w*)/g)].at(-1)?.[1];
+      if (opened !== 'MediaCard') continue;
+      let expression = prop[2].trim();
+      if (/^\w+$/.test(expression)) {
+        const definition = [...text.slice(0, prop.index).matchAll(new RegExp(`const ${expression} = ([^;]*);`, 'g'))].at(-1);
+        expect(definition, `${file}: ${prop[1]}={${expression}} has no const`).toBeTruthy();
+        expression = definition![1];
+      }
+      expect(versioned(expression), `${file}: ${prop[1]}={${prop[2]}}`).toBe(true);
+      checked++;
+    }
+  }
+  expect(checked).toBeGreaterThanOrEqual(6);
+});
+
 test('cards draw stills from the original, never the small preview', async () => {
   // Source check, because the harm is visual: MediaCard sizes its own copy through next/image, and a
   // preview handed to it is upscaled and compressed twice, so cards turn soft. Small plain images keep it.

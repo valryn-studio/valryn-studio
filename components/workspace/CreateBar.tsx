@@ -775,6 +775,8 @@ export function CreateBar({
           onSubmit={handleSubmit}
           className="w-full bg-surface-1 border border-hairline rounded-2xl shadow-2xl p-3 flex flex-col gap-2 relative transition-all"
           onKeyDown={(e) => {
+            // The page's single-letter keys stay out of the prompt; the command palette (Ctrl/Cmd+K) still opens from it.
+            if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "k") return;
             e.stopPropagation();
           }}
         >

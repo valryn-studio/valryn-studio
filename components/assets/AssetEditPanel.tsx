@@ -88,7 +88,7 @@ export function AssetEditPanel({
           </div>
         </div>
       )}
-      {error && <p className="text-2xs text-warn">{error}</p>}
+      {error && <p role="alert" className="text-2xs text-warn">{error}</p>}
       <SaveChangesButton dirty={dirty} saving={saving} disabled={!name.trim()} />
     </form>
     </>

@@ -73,6 +73,19 @@ export function Player({ projectId, timeline, clock, aspectRatio, compare = fals
   /** Clips whose sound is another file than their picture (a clean voice). */
   const voiced = timeline.items.filter((item) => item.sound && item.path && item.sound.path !== item.path);
 
+  /*
+    The grade's WebGL program and loaded LUTs live as long as the cut is graded,
+    not one edit: rebuilding them on every timeline change refetched each LUT.
+  */
+  const gradeRef = useRef<GradeCanvas | null>(null);
+  useEffect(() => {
+    if (!graded || !canvas.current) return;
+    let made: GradeCanvas | null = null;
+    try { made = GradeCanvas.create(canvas.current); } catch { made = null; }
+    gradeRef.current = made;
+    return () => { made?.dispose(); if (gradeRef.current === made) gradeRef.current = null; };
+  }, [graded]);
+
   useEffect(() => {
     // The loudest clip plays at full volume and every other at its distance below it.
     const headroom = Math.max(0, ...timeline.items.map((item) => item.sound?.gain_db ?? 0), ...timeline.cues.map((cue) => cue.mix.gain_db));
@@ -90,8 +103,8 @@ export function Player({ projectId, timeline, clock, aspectRatio, compare = fals
     // The registries are Maps filled in place and never replaced, so holding them here still pauses whatever plays at cleanup.
     const cues = cueEls.current;
     const voices = voiceEls.current;
-    let grade: GradeCanvas | null = null;
-    if (graded && canvas.current) { try { grade = GradeCanvas.create(canvas.current); } catch { grade = null; } }
+    const grade = graded ? (gradeRef.current ?? null) : null;
+    const layers = layerEls.current;
     const frame = (t: number, playing: boolean) => {
       const drawn: Array<Layer & { z: number }> = [];
       const visible = itemsAt(timeline.items, t);
@@ -202,8 +215,9 @@ export function Player({ projectId, timeline, clock, aspectRatio, compare = fals
     return () => {
       stop();
       for (const el of sources) { el.removeEventListener("seeked", redraw); el.removeEventListener("loadeddata", redraw); el.removeEventListener("load", redraw); }
-      grade?.dispose();
+      if (grade) grade.onReady = () => {};
       for (const slot of slots) slot.el.pause();
+      for (const el of layers.values()) if (el instanceof HTMLVideoElement) el.pause();
       for (const el of cues.values()) el.pause();
       for (const el of voices.values()) el.pause();
     };

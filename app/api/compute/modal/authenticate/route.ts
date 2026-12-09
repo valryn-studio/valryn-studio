@@ -5,13 +5,14 @@ import { getSetting, setSetting } from "@/src/server/db/accessors/settings";
 import { upsertBackend } from "@/src/server/db/accessors/backends";
 import { logInfo, logWarn } from "@/src/server/logs";
 import { revokeProxyToken } from "@/src/server/compute/modal-tokens";
+import { redactProviderMessage } from "@/src/server/providers/redact";
 
 export async function POST() {
   const auth = await runModalCli(["token", "new", "--no-verify"], 5 * 60_000);
   if (!auth.ok) {
     logWarn("modal", "Browser authentication did not complete", auth.error);
     return NextResponse.json(
-      { error: auth.error || "Modal sign-in did not complete." },
+      { error: redactProviderMessage(auth.error) || "Modal sign-in did not complete." },
       { status: 502 }
     );
   }
@@ -34,7 +35,7 @@ export async function POST() {
   const minted = await runModalCli(["workspace", "proxy-tokens", "create", "--json"]);
   if (!minted.ok) {
     return NextResponse.json(
-      { error: minted.error || "Signed in, but could not create a proxy token." },
+      { error: redactProviderMessage(minted.error) || "Signed in, but could not create a proxy token." },
       { status: 502 }
     );
   }

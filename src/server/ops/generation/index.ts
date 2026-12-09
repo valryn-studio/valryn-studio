@@ -29,16 +29,17 @@ const range = (kind: 'music' | 'sfx') => AUDIO_GENERATION[kind].fixture.supporte
 
 export const estimate = defineOp({
   name: 'estimate',
-  description: 'Price planned work without queuing anything, on the selected provider or the one named. Local is $0; Modal and RunningHub are bounded from measured jobs of the same model; FAL uses published rates. Unknown prices are null.',
+  description: "Price planned work without queuing anything, on the selected provider or the one named (provider). For one shot's video, pass shot (its id or folder) with provider; videos prices several. A shot not in the project is refused. Local is $0; Modal and RunningHub are bounded from measured jobs of the same model; FAL uses published rates. Unknown prices are null.",
   kind: 'read',
   input: {
     quality,
     images: z.array(z.string()).optional().describe('Asset names, ids, or folders.'),
     storyboards: z.object({ shots: z.array(z.string()), slot: z.enum(['opening', 'closing']), resolution: z.enum(IMAGE_QUALITIES).optional() }).optional(),
     speech_shots: z.array(z.string()).optional(),
-    speech_engine: z.enum(['qwen', 'breeze', 'drama']).optional().describe('Price the speech as this engine speaks it: breeze is Breeze TTS 2 and drama is Fish Audio Drama 3, on Local, Modal or RunningHub.'),
+    speech_engine: z.enum(['qwen', 'breeze', 'drama']).optional().describe("Price the speech as this engine speaks it: breeze is Breeze TTS 2 and drama is Fish Audio Drama 3, on Local, Modal or RunningHub. Omitted: the project's speech_engine in valryn.json, else qwen."),
     music_duration_s: z.number().min(range('music')[0]).max(range('music')[1]).optional(),
     sfx_duration_s: z.number().min(range('sfx')[0]).max(range('sfx')[1]).optional(),
+    shot: z.string().min(1).optional().describe("One shot's id or folder (as describe_project lists it): price its video, as videos with that one shot does."),
     videos: z.array(z.string()).optional().describe('Shot ids or folders.'),
     video_quality: z.enum(VIDEO_QUALITIES).optional().describe("Price the videos at this tier; omitted uses quality's preset or valryn.json's."),
     workflow: z.string().optional().describe('A video workflow plugin id: price the videos as that plugin renders them.'),
@@ -47,7 +48,7 @@ export const estimate = defineOp({
     count,
     provider: z.enum(['local', 'modal', 'fal', 'runninghub']).optional().describe('Price on this provider to compare; the selected provider is not changed.'),
   },
-  run: async (input, { project, db }) => estimateWork(project.root, input, db),
+  run: async ({ shot, ...input }, { project, db }) => estimateWork(project.root, { ...input, videos: [...(input.videos ?? []), ...(shot ? [shot] : [])] }, db),
 });
 
 export const generateImagesOp = defineOp({
@@ -109,7 +110,7 @@ export const generateSpeechOp = defineOp({
     cut: z.boolean().optional().describe('With text: land the clip in cut/audio/ as narration for the cut, spoken by character or the narrator.'),
     shot: z.string().optional().describe("With text: land the clip in this shot's audio/ (an id or folder), spoken by character or the narrator."),
     language: z.string().optional().describe('Free text: English or Chinese; detected when omitted.'),
-    engine: z.enum(['qwen', 'breeze', 'drama']).optional().describe("qwen (default): Qwen3-TTS on every provider. breeze: Breeze TTS 2 on Local (free; the Breeze TTS 2 pack), Modal or RunningHub; refused on FAL. drama: Fish Audio Drama 3 on Local (free; W4A8, the drama-local pack), Modal (FP8, the drama pack) or RunningHub; refused on FAL. Its text takes Drama 3's directions and cues as written, e.g. [sighs], [pause], <whisper>...</whisper>. Every engine clones the same voice sample, so a character keeps one voice. Breeze TTS 2 is for research and non-commercial use only; Drama 3 is under the Fish Audio Community License."),
+    engine: z.enum(['qwen', 'breeze', 'drama']).optional().describe("Omitted: the project's speech_engine in valryn.json, else qwen; the result's engine says which spoke. qwen: Qwen3-TTS on every provider. breeze: Breeze TTS 2 on Local (free; the Breeze TTS 2 pack), Modal or RunningHub; refused on FAL. drama: Fish Audio Drama 3 on Local (free; W4A8, the drama-local pack), Modal (FP8, the drama pack) or RunningHub; refused on FAL. Its text takes Drama 3's directions and cues as written, e.g. [sighs], [pause], <whisper>...</whisper>. Every engine clones the same voice sample, so a character keeps one voice. Breeze TTS 2 is for research and non-commercial use only; Drama 3 is under the Fish Audio Community License."),
     ...spend,
   },
   run: async (input, { project, db }) => generateSpeech(project.root, input, db),

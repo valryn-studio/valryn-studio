@@ -37,10 +37,11 @@ export async function writeUnderFreeName(root: string, folder: string, base: str
  * `exports/<project>[-<scene folder>]-yyyymmdd-hhmmss.<ext>`, with `-02`, `-03`…
  * added if two exports land in the same second. Exports never overwrite.
  */
-export async function nextExportPath(root: string, projectName: string, ext: 'mp4' | 'zip', sceneFolder?: string, at = new Date()): Promise<string> {
+export async function nextExportPath(root: string, projectName: string, ext: 'mp4' | 'zip', sceneFolder?: string, at = new Date(), folder: 'exports' | 'exports/scenes' = 'exports'): Promise<string> {
   const base = [fileSafe(projectName), ...(sceneFolder ? [fileSafe(path.basename(sceneFolder))] : []), stamp(at)].join('-');
+  if (folder !== 'exports') await mkdir(await resolveNewProjectPath(root, folder), { recursive: true });
   for (let index = 1; ; index++) {
-    const relative = numbered('exports', base, ext, index);
+    const relative = numbered(folder, base, ext, index);
     if (!await stat(await resolveNewProjectPath(root, relative)).then(() => true, () => false)) return relative;
   }
 }

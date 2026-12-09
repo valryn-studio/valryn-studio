@@ -9,7 +9,8 @@ import { besideSource, inStaging, runTool, type MediaJobHandler, type MediaJobHo
 import { ffmpegPath, ffprobePath } from "../../media/ffmpeg";
 import { motionBrowserPath } from '../../motion/browser';
 import { stageRuntime } from '../../motion/runtime';
-import { getMotionWorkers, renderWorkers } from '../../motion/workers';
+import { getMotionWorkers, withRenderWorkers } from '../../motion/workers';
+import { laneSlots } from '../concurrency';
 
 /*
   A motion graphic's render (render_motion, snapshot_motion): HyperFrames in
@@ -119,9 +120,14 @@ export const motionRender: MediaJobHandler = {
       await stageRuntime(mirror);
       const duration = declaredDuration(await fs.promises.readFile(path.join(mirror, "index.html"), "utf8"));
       const output = path.join(work, `render.${settings.format}`);
+      // A snapshot renders only as many frames a second as land exactly on its times (snapshotFps), checked against the declared length first.
+      const times = settings.target === 'preview' ? snapshotTimes(params.times_s as number[], duration, settings.fps) : null;
+      const fps = times ? snapshotFps(times, settings.fps) : settings.fps;
       hooks.progress(0.05);
-      // Workers split the frames between Chrome instances (the motion workers setting); the output is the same however many.
-      await renderInChild(hooks, { root: mirror, entry: "index.html", output, fps: settings.fps, quality: settings.quality, format: settings.format, variables: settings.variables, workers: renderWorkers(getMotionWorkers(hooks.db).workers, Math.ceil(duration * settings.fps)) }, timeLimitMs(duration));
+      // Workers split the frames between Chrome instances (the motion workers setting, shared by the renders running at once); the output is the same however many.
+      await withRenderWorkers(getMotionWorkers(hooks.db).workers, Math.ceil(duration * fps), (workers) =>
+        renderInChild(hooks, { root: mirror, entry: "index.html", output, fps, quality: settings.quality, format: settings.format, variables: settings.variables, workers }, timeLimitMs(duration)),
+        motionSharers(hooks));
       hooks.assertLive();
       const probe = await probeVideoAsync(output);
       if (!probe.duration_s) throw new Error('The motion render wrote no video.');
@@ -131,7 +137,7 @@ export const motionRender: MediaJobHandler = {
         prompt: `Motion graphic rendered from ${composition}`, references, cost: { usd: 0, basis: 'measured' as const },
         settings: { source: composition, hash, ...settings, width: probe.width, height: probe.height, duration_s: probe.duration_s },
       };
-      if (settings.target === 'preview') return snapshot(hooks, output, snapshotTimes(params.times_s as number[], probe.duration_s, settings.fps), hash);
+      if (settings.target === 'preview') return snapshot(hooks, output, times!, fps, probe.duration_s, hash);
       if (settings.target === 'take') {
         const shot = compositionShot(composition);
         if (!shot) throw new Error('Only a composition in a shot\'s motion/ folder renders as its take.');
@@ -144,6 +150,12 @@ export const motionRender: MediaJobHandler = {
   },
   async recover() { throw new Error('A motion render runs on this machine and is not recovered after a restart; queue it again.'); },
 };
+
+/** The motion renders that share the Chrome budget now: those running or queued, this one included, up to the lane's slots. */
+function motionSharers(hooks: MediaJobHooks): number {
+  const { n } = hooks.db.prepare(`SELECT COUNT(*) AS n FROM jobs WHERE type = 'motion_render' AND status IN ('queued', 'running')`).get() as { n: number };
+  return Math.min(laneSlots('motion'), Math.max(1, n));
+}
 
 /**
  * The times a snapshot decodes: a time at the composition's end (or within its
@@ -158,25 +170,47 @@ export function snapshotTimes(times: number[], duration: number, fps: number): n
   });
 }
 
-/** Frames of a draft render at the asked times, as one contact sheet in .valryn/previews/. */
-async function snapshot(hooks: MediaJobHooks, video: string, times: number[], hash: string): Promise<MediaJobResult> {
+/**
+ * The fewest frames a second, up to the composition's own, whose frames fall
+ * exactly on every time: HyperFrames seeks the timeline to each frame's time,
+ * so a snapshot at 0.5, 2.5 and 4.5 s renders 2 frames a second, not 24 (a
+ * 10 s composition is 20 frames, not 240). Times that fit no lower rate
+ * render at the composition's own.
+ */
+export function snapshotFps(times: number[], fps: number): number {
+  for (let rate = 1; rate < fps; rate++) {
+    if (times.every((at) => Math.abs(at * rate - Math.round(at * rate)) < 1e-6)) return rate;
+  }
+  return fps;
+}
+
+/**
+ * Frames of a draft render at the asked times, as one contact sheet in
+ * .valryn/previews/. Each frame is read by its index at the render's `fps`,
+ * side by side; a time past the render's last frame is that frame, and
+ * `times_s` in the result says which times were shown.
+ */
+async function snapshot(hooks: MediaJobHooks, video: string, asked: number[], fps: number, duration: number, hash: string): Promise<MediaJobResult> {
+  const last = Math.max(0, Math.ceil(duration * fps - 1e-6) - 1);
+  const indices = asked.map((at) => Math.min(Math.round(at * fps), last));
+  const times = indices.map((index) => Math.round((index / fps) * 1000) / 1000);
   const relative = `.valryn/previews/motion-${hash.slice(0, 12)}-${Date.now()}.jpg`;
   const target = await resolveNewProjectPath(hooks.root, relative);
   await fs.promises.mkdir(path.dirname(target), { recursive: true });
-  const frames: string[] = [];
-  for (const [index, at] of times.entries()) {
+  const decoder = video.endsWith('.webm') ? ['-c:v', 'libvpx-vp9'] : [];
+  // The comma inside select's eq() is escaped for FFmpeg's filter parser, which would otherwise split the filter there.
+  const frames = await Promise.all(indices.map(async (frameIndex, index) => {
     const frame = path.join(path.dirname(video), `snap-${index}.png`);
-    const decoder = video.endsWith('.webm') ? ['-c:v', 'libvpx-vp9'] : [];
-    await runTool(hooks, ffmpegPath(), ['-v', 'error', '-y', '-ss', String(at), ...decoder, '-i', video, '-frames:v', '1', '-vf', 'scale=480:-2', frame], 60_000);
-    frames.push(frame);
-  }
+    await runTool(hooks, ffmpegPath(), ['-v', 'error', '-y', ...decoder, '-i', video, '-vf', `select=eq(n\\,${frameIndex}),scale=480:-2`, '-frames:v', '1', frame], 60_000);
+    return frame;
+  }));
   if (frames.length === 1) {
     await runTool(hooks, ffmpegPath(), ['-v', 'error', '-y', '-i', frames[0], '-q:v', '3', target], 60_000);
-    return { output_path: relative, result: { path: relative, times_s: times } };
+    return { output_path: relative, result: { path: relative, times_s: times, render_fps: fps } };
   }
   const columns = Math.min(frames.length, 4);
   await runTool(hooks, ffmpegPath(), ['-v', 'error', '-y', ...frames.flatMap((frame) => ['-i', frame]), '-filter_complex',
     `${frames.map((_, index) => `[${index}:v]`).join('')}xstack=inputs=${frames.length}:layout=${frames.map((_, index) => `${index % columns === 0 ? '0' : Array.from({ length: index % columns }, () => 'w0').join('+')}_${Math.floor(index / columns) === 0 ? '0' : Array.from({ length: Math.floor(index / columns) }, () => 'h0').join('+')}`).join('|')}:fill=black`,
     '-frames:v', '1', '-q:v', '3', target], 60_000);
-  return { output_path: relative, result: { path: relative, times_s: times } };
+  return { output_path: relative, result: { path: relative, times_s: times, render_fps: fps } };
 }

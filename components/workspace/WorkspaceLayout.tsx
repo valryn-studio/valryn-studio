@@ -261,7 +261,14 @@ export function WorkspaceLayout({ projectId }: { projectId: string }) {
     } catch {}
   }, [projectId]);
 
+  /*
+    Refreshes overlap (each folder change asks for one); only the newest may
+    apply, or an older answer that arrives last puts stale shots back, or
+    another project's after a switch.
+  */
+  const refreshSeq = useRef(0);
   const refreshData = useCallback(async () => {
+    const seq = ++refreshSeq.current;
     try {
       const [projRes, shotsRes, scenesRes, assetsRes, summaryRes, queueRes, settingsRes] = await Promise.all([
         fetch(`/api/projects/${projectId}`),
@@ -272,38 +279,38 @@ export function WorkspaceLayout({ projectId }: { projectId: string }) {
         fetch(`/api/queue?projectId=${projectId}`),
         fetch("/api/settings"),
       ]);
+      const [projData, shotsData, scenesData, assetsData, summaryData, queueData, sData] = await Promise.all([
+        projRes.json().catch(() => ({})),
+        shotsRes.json(),
+        scenesRes.json(),
+        assetsRes.json(),
+        summaryRes.json(),
+        queueRes.ok ? queueRes.json() : null,
+        settingsRes.ok ? settingsRes.json() : null,
+      ]);
+      if (seq !== refreshSeq.current) return;
 
-      const projData = await projRes.json().catch(() => ({}));
       const current = projData.project;
       if (current) setProject(current);
       else setLoadError(typeof projData.error === "string" ? projData.error : `HTTP ${projRes.status}`);
       setLoadState((state) => projectLoadState(state, projRes.status, !!current));
 
-      const shotsData = await shotsRes.json();
       if (shotsData.shots) setShots(shotsData.shots);
-
-      const scenesData = await scenesRes.json();
       if (scenesData.scenes) setScenes(scenesData.scenes);
-
-      const assetsData = await assetsRes.json();
       if (assetsData.assets) setAssets(assetsData.assets);
 
-      const summaryData = await summaryRes.json();
       if (typeof summaryData.images === "number") setImageCount(summaryData.images);
       if (typeof summaryData.videos === "number") setVideoCount(summaryData.videos);
       if (typeof summaryData.audio === "number") setAudioCount(summaryData.audio);
 
-      if (queueRes.ok) {
-        const queueData = await queueRes.json();
-        setPendingJobs(queueData.pending || 0);
-      }
+      if (queueData) setPendingJobs(queueData.pending || 0);
 
-      if (settingsRes.ok) {
-        const sData = await settingsRes.json();
+      if (sData) {
         if (sData.generationProvider) setGenerationProvider(sData.generationProvider);
         if (Array.isArray(sData.providers)) setProviders(sData.providers);
       }
     } catch (err) {
+      if (seq !== refreshSeq.current) return;
       console.error("Failed to load workspace data:", err);
       setLoadError(err instanceof Error ? err.message : String(err));
       setLoadState((state) => (state === "loading" ? "failed" : state));

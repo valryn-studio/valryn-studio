@@ -5,8 +5,8 @@ import { layerTracks, SPEED_RANGE, type CutCue, type CutFile, type CutItem, type
 import { resolveProjectPath } from './paths';
 import { editCut, requireCleanVersion, type CutEditContext } from './cut-edit';
 import { placeLayerClip, resolveCut, TRACK_NAMES, type Timeline, type TimelineItem } from './cut';
-import { FILM_FPS, findTake } from './edit-assembly';
-import { scanProject } from './scan';
+import { FILM_FPS, filmFrame, findTake } from './edit-assembly';
+import { currentTake, scanProject } from './scan';
 
 /*
   Picture edits of cut.json in film time, as an editor makes them: split at a
@@ -414,15 +414,8 @@ export async function updateItem(root: string, projectId: string, input: { item_
       if (input.backdrop !== undefined && !isShot) throw fail(400, `${named}Only a shot item can show a backdrop in place of its take.`);
       if ((input.title !== undefined || input.subtitle !== undefined) && !('title' in item)) throw fail(400, `${named}Only a title item has words.`);
       if (input.dissolve_s && index === 0) throw fail(400, `${named}The first item has nothing to dissolve from.`);
-      // Only a voice or a mute needs the take; a gain, dissolve or backdrop applies to an item whose take is missing too.
-      const needsTake = isShot && (input.voice === 'clean' || input.voice === 'effects' || input.mute === true);
-      let take: string | null = null;
-      if (needsTake) {
-        try { take = findTake(await scanProject(root), item as { shot?: string; take?: string }, 'The item').take.path; }
-        catch (error) { throw fail(400, `${named}${(error as Error).message}`); }
-      }
-      if (input.voice === 'clean' || input.voice === 'effects') await requireCleanVersion(root, take!, input.voice);
       // Another take of the item's own shot, in place: its in_s, out_s, speed, freeze, sound and grade stay as they are.
+      // The swap comes first, so a mute or voice given with it is set on the take the item now plays.
       if (input.take !== undefined) {
         const scan = await scanProject(root);
         let playing: ReturnType<typeof findTake>;
@@ -435,8 +428,16 @@ export async function updateItem(root: string, projectId: string, input: { item_
         if (input.take === null) delete item.take; else item.take = next.take.path;
         // The mute was set by hand on this item, so it carries to the take it now plays.
         if (item.mute) item.muted_on = next.take.path;
-        swaps.push({ item_id: itemId, take_was: playing.take.path, take: next.take.path });
+        swaps.push({ item_id: itemId, shot_id: playing.shot.data.id, take_was: playing.take.path, take: next.take.path, current_take: currentTake(playing.shot)?.path === next.take.path });
       }
+      // Only a voice or a mute needs the take; a gain, dissolve or backdrop applies to an item whose take is missing too.
+      const needsTake = isShot && (input.voice === 'clean' || input.voice === 'effects' || input.mute === true);
+      let take: string | null = null;
+      if (needsTake) {
+        try { take = findTake(await scanProject(root), item as { shot?: string; take?: string }, 'The item').take.path; }
+        catch (error) { throw fail(400, `${named}${(error as Error).message}`); }
+      }
+      if (input.voice === 'clean' || input.voice === 'effects') await requireCleanVersion(root, take!, input.voice);
       for (const key of ['gain_db', 'mute', 'dissolve_s', 'title', 'subtitle', 'voice', 'backdrop', 'speed', 'freeze_s'] as const) {
         const value = input[key];
         if (value === undefined) continue;
@@ -505,12 +506,14 @@ export async function checkTrackFree(root: string, cut: CutFile, track: LayerTra
     const placed = await placeLayerClip(root, entry, Infinity);
     return 'message' in placed ? null : [entry.start_s, entry.start_s + placed.play_s] as const;
   };
+  // Two clips overlap when they share a film frame, as the export shows them; meeting at a rounded time is not overlapping.
+  const frames = (times: readonly [number, number]) => times.map(filmFrame);
   const mine = await span(clip);
   if (!mine) return;
   for (const other of cut.layers[track]) {
     if (other.id === clip.id) continue;
     const theirs = await span(other);
-    if (theirs && mine[0] < theirs[1] - 1e-6 && theirs[0] < mine[1] - 1e-6) {
+    if (theirs && frames(mine)[0] < frames(theirs)[1] && frames(theirs)[0] < frames(mine)[1]) {
       throw fail(409, `The ${TRACK_NAMES[track]} track already has ${other.path} from ${theirs[0].toFixed(2)} s to ${theirs[1].toFixed(2)} s; one track shows one picture at a time. Move it, shorten it, or use the other track.`);
     }
   }
@@ -519,7 +522,7 @@ export async function checkTrackFree(root: string, cut: CutFile, track: LayerTra
 /** Lay a project video or image on a track (by default from what it is, defaultTrack). */
 export async function addLayerClip(root: string, projectId: string, input: ClipFields & { path: string; start_s: number; track?: LayerTrack }, base?: string) {
   await checkClipFile(root, input.path);
-  return editCut(root, projectId, { base }, async (cut) => {
+  return editCut(root, projectId, { base, layersOnly: true }, async (cut) => {
     const track = input.track ?? defaultTrack(input.path);
     const clip: CutLayerClip = { id: randomUUID(), path: input.path, start_s: snap(input.start_s) };
     for (const key of CLIP_FIELDS) if (input[key] !== undefined && key !== 'path' && key !== 'start_s') (clip as Record<string, unknown>)[key] = input[key];
@@ -532,7 +535,7 @@ export async function addLayerClip(root: string, projectId: string, input: ClipF
 /** Change a layer clip's file, times, place, size, opacity or fades, or move it to the other track. null clears an optional field. */
 export async function updateLayerClip(root: string, projectId: string, input: { clip_id: string; track?: LayerTrack } & { [K in keyof ClipFields]?: ClipFields[K] | null }, base?: string) {
   if (input.path) await checkClipFile(root, input.path);
-  return editCut(root, projectId, { base }, async (cut) => {
+  return editCut(root, projectId, { base, layersOnly: true }, async (cut) => {
     const { track, index } = findClip(cut, input.clip_id);
     const clip = cut.layers[track][index] as Record<string, unknown>;
     for (const key of CLIP_FIELDS) {
@@ -555,7 +558,7 @@ export async function updateLayerClip(root: string, projectId: string, input: { 
 
 /** Take a clip off its layer. Its file stays where it is. */
 export async function removeLayerClip(root: string, projectId: string, input: { clip_id: string }, base?: string) {
-  return editCut(root, projectId, { base }, (cut) => {
+  return editCut(root, projectId, { base, layersOnly: true }, (cut) => {
     const { track, index } = findClip(cut, input.clip_id);
     cut.layers[track].splice(index, 1);
     return { removed: input.clip_id };

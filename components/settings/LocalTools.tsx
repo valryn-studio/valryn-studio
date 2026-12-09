@@ -6,6 +6,7 @@ import { Icon, ICON_STROKE } from "../ui/icons";
 import { callStudioOp } from "../ui/ops";
 import type { UpscalerStatus } from "../ui/upscalers";
 import { BUTTON_CLASS, ErrorDetails, formatAge, NUMBER_INPUT_CLASS, PANEL_CLASS } from "./shared";
+import { IntegerInput } from "../ui/IntegerInput";
 
 /*
   What runs on this computer whichever provider renders: Topaz Video with its
@@ -89,12 +90,9 @@ export function LocalTools() {
         <div className={PANEL_CLASS}>
           <label className="flex items-center justify-between gap-3 text-xs text-ink">
             {t("settings.motionWorkers")}
-            <input
-              type="number" min={1} max={motionWorkers.max} value={motionWorkers.workers}
-              onChange={(event) => {
-                const count = Math.trunc(Number(event.target.value));
-                if (count >= 1 && count <= motionWorkers.max) void saveMotionWorkers(count);
-              }}
+            <IntegerInput
+              min={1} max={motionWorkers.max} value={motionWorkers.workers}
+              onChange={(count) => { if (count !== null) void saveMotionWorkers(count); }}
               className={NUMBER_INPUT_CLASS}
             />
           </label>

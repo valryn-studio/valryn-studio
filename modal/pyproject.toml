@@ -1,6 +1,6 @@
 [project]
 name = "valryn-h3"
-version = "0.2.0"
+version = "0.3.0"
 description = "MiniMax H3 serverless generation service on Modal with CUDA 13.0 and comfy-kitchen attention"
 readme = "README.md"
 requires-python = ">=3.10"

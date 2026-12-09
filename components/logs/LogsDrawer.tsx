@@ -300,10 +300,14 @@ export function LogsDrawer({ projectId, projectNames, onClose, placeName, onOpen
     setConfirmCancelAll(false);
     setCanceling("all");
     try {
-      const response = await fetch(`/api/queue?all=1${projectId ? `&projectId=${encodeURIComponent(projectId)}` : ""}`, { method: "DELETE" });
-      if (!response.ok) {
-        const data = await response.json().catch(() => ({}));
-        throw new Error(data.error || t("jobs.cancelAllFailed"));
+      // A project's jobs are canceled by its cancel_jobs op; the queue route cancels across every project.
+      if (projectId) await callOp(projectId, "cancel_jobs", { all: true });
+      else {
+        const response = await fetch("/api/queue?all=1", { method: "DELETE" });
+        if (!response.ok) {
+          const data = await response.json().catch(() => ({}));
+          throw new Error(data.error || t("jobs.cancelAllFailed"));
+        }
       }
       await fetchLogs();
     } catch (error) {
@@ -490,10 +494,10 @@ export function LogsDrawer({ projectId, projectNames, onClose, placeName, onOpen
             {projectId ? t("jobs.clearConfirmBodyProject") : t("jobs.clearConfirmBody")}
           </p>
           <div className="flex items-center justify-end gap-3 pt-3 border-t border-hairline text-xs">
-            <button type="button" onClick={() => setConfirmClear(false)}
-              className="px-3.5 py-1.5 rounded-full border border-hairline text-ink-dim hover:text-ink">{t("jobs.keepHistory")}</button>
             <button type="button" onClick={clearHistory}
               className="px-3.5 py-1.5 rounded-full bg-fail text-bg font-medium hover:bg-fail/90">{t("jobs.clearHistory")}</button>
+            <button type="button" autoFocus onClick={() => setConfirmClear(false)}
+              className="px-3.5 py-1.5 rounded-full border border-hairline text-ink-dim hover:text-ink">{t("jobs.keepHistory")}</button>
           </div>
         </Dialog>
       )}
@@ -515,13 +519,13 @@ export function LogsDrawer({ projectId, projectNames, onClose, placeName, onOpen
             )}
           </p>
           <div className="flex items-center justify-end gap-3 pt-3 border-t border-hairline text-xs">
-            <button type="button" onClick={() => setConfirmCancelAll(false)}
-              className="px-3.5 py-1.5 rounded-full border border-hairline text-ink-dim hover:text-ink">
-              {t("jobs.keepJobs")}
-            </button>
             <button type="button" onClick={cancelAll}
               className="px-3.5 py-1.5 rounded-full bg-fail text-bg font-medium hover:bg-fail/90">
               {t("jobs.cancelAll")}
+            </button>
+            <button type="button" autoFocus onClick={() => setConfirmCancelAll(false)}
+              className="px-3.5 py-1.5 rounded-full border border-hairline text-ink-dim hover:text-ink">
+              {t("jobs.keepJobs")}
             </button>
           </div>
         </Dialog>

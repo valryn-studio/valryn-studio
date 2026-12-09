@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { resolveNewProjectPathSync } from './paths';
+import { pathWithin, resolveNewProjectPathSync } from './paths';
 import { sidecarSchema, type SidecarFile } from './format';
 import { parseProjectJson } from './json';
 
@@ -32,10 +32,7 @@ const ENTITY_FILES: Record<Exclude<FolderTargetKind, 'shot' | 'scene'>, [string,
   object: ['objects', 'object.json'],
 };
 
-function inside(root: string, candidate: string): boolean {
-  const relative = path.relative(root, candidate);
-  return relative !== '' && !relative.startsWith('..') && !path.isAbsolute(relative);
-}
+const inside = (root: string, candidate: string) => pathWithin(root, candidate);
 
 function readId(file: string): string | null {
   try { return parseProjectJson(fs.readFileSync(file, 'utf8'))?.id ?? null; }

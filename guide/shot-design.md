@@ -119,13 +119,15 @@ Look at a take as a frame strip: `contact_sheet({videos})` for early, middle and
 
 `list_reviews({owner?, kind?, passed?})` reports the reviews back: each asset's stills and videos and each shot's takes and storyboards, best score first, with what is `selected`, the `best` file that passed, how many are `unreviewed`, and a `flag` when what is selected has no review or did not pass.
 
-{{REVIEW_PASS}} is the pass mark. Score in three stages, in this order, and finish each before starting the next:
+{{REVIEW_PASS}} is the pass mark. Score in three stages, in this order:
 
 1. Asset stills: every character, location and object still, and each location's views.
 2. Storyboards: every storyboard of the scene's shots, drawn from stills that passed.
 3. Takes: every shot's take, rendered from storyboards that passed.
 
-Render everything in a stage once, then score it all. Each still or take gets at most {{REVIEW_MAX_ATTEMPTS}} attempts in all, the first render included, each within the brief and budget:
+The stages run per shot, not per project: a shot's storyboards start once the stills they draw from have passed or used their attempts, and its take once its storyboards have, while other shots and scenes are still at an earlier stage. Never hold ready work back for the slowest shot.
+
+Queue everything that is ready at once, then score each file as it lands: `wait_for_jobs({batch_ids, mode: 'any'})` returns when one finishes; review it, queue its next attempt or the work it unblocks, and wait again with the same ids for the rest. Render nothing from an input that has not passed or used its attempts. Each still or take gets at most {{REVIEW_MAX_ATTEMPTS}} attempts in all, the first render included, each within the brief and budget:
 
 - Stop at the first attempt that scores {{REVIEW_PASS}} or more; never render another to beat it.
 - Render again whatever scored under {{REVIEW_PASS}} or does not make sense beside the rest of the stage (a face that differs from its sheet, a room that does not match its other views, a storyboard that breaks the scene's order), with a corrected prompt or references where the note names a cause, or a new `seed` when the prompt is right but the draw is not, and score each new render. Each attempt runs on the model the task's defaults give it; name a model only when the user asks for one.

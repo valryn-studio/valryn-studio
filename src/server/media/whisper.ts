@@ -8,6 +8,7 @@ import { hostEntries } from '../comfy/manifest';
 import { installRoot } from '../install-root';
 import { ffmpegPath } from './ffmpeg';
 import type { TranscriptSegment, TranscriptWord } from './transcript';
+import { MACHINE_LANE_SLOTS } from '../queue/concurrency-limits';
 
 const run = promisify(execFile);
 
@@ -79,6 +80,11 @@ export function whisperMissing(): string[] {
  * words), and transcribed with times on the file's own clock. `language` is a
  * Whisper code; without it the language is detected. The source is only read.
  */
+/** whisper.cpp's threads for one transcript: the processors less two, shared by the transcripts that run at once, 2 to 8. */
+export function whisperThreads(cores = os.availableParallelism()): number {
+  return Math.max(2, Math.min(8, Math.floor((cores - 2) / MACHINE_LANE_SLOTS.transcribe)));
+}
+
 export async function transcribeLocally(source: string, options: { language?: string; signal?: AbortSignal } = {}): Promise<{ segments: TranscriptSegment[]; language: string | null }> {
   const binary = whisperBinary();
   const models = whisperModels();
@@ -88,9 +94,12 @@ export async function transcribeLocally(source: string, options: { language?: st
     const input = path.join(work, 'sound.wav');
     await run(ffmpegPath(), ['-v', 'error', '-y', '-i', source, '-vn', '-ac', '1', '-ar', '16000', '-c:a', 'pcm_s16le', input], { timeout: 600_000, signal: options.signal });
     const output = path.join(work, 'heard');
-    await run(binary, ['-m', models.model, '-f', input, '-l', options.language ?? 'auto', '--vad', '-vm', models.vad,
-      '-t', String(Math.max(2, Math.min(8, os.availableParallelism() - 2))), '-np', '-ojf', '-of', output],
-      { timeout: 3_600_000, signal: options.signal, maxBuffer: 16 * 1024 * 1024 });
+    // Without -np whisper-cli logs where each stretch of voice sits on the file's clock and on the clock it
+    // transcribed (the stretches joined, silence cut out); its token times are on the second, so they are mapped back.
+    const { stderr } = await run(binary, ['-m', models.model, '-f', input, '-l', options.language ?? 'auto', '--vad', '-vm', models.vad,
+      '-t', String(whisperThreads()), '-ojf', '-of', output],
+      { timeout: 3_600_000, signal: options.signal, maxBuffer: 64 * 1024 * 1024 });
+    const onFile = vadClock(stderr);
     const written = JSON.parse(await readFile(`${output}.json`, 'utf8')) as {
       result?: { language?: string };
       transcription?: Array<{ offsets?: { from?: number; to?: number }; text?: string; tokens?: WhisperToken[] }>;
@@ -100,8 +109,13 @@ export async function transcribeLocally(source: string, options: { language?: st
       segments: (written.transcription ?? []).map((entry) => {
         // The full JSON gives each token's probability; control tokens ([_BEG_], [_TT_299]) are not words.
         const tokens = (entry.tokens ?? []).filter((token) => typeof token.p === 'number' && !/^\[_.*\]$/.test(token.text ?? ''));
-        const start_s = (entry.offsets?.from ?? 0) / 1000, end_s = (entry.offsets?.to ?? 0) / 1000;
-        const words = tokenWords(tokens, start_s, end_s);
+        const timed = onFile ? tokens.flatMap((token) => token.offsets?.from === undefined || token.offsets.to === undefined ? []
+          : [{ ...token, offsets: { from: onFile(token.offsets.from / 1000) * 1000, to: onFile(token.offsets.to / 1000) * 1000 } }]) : tokens;
+        // whisper.cpp maps a segment's own bounds coarsely (seconds off where silence was cut); its mapped tokens bound it instead.
+        const spoken = timed.filter((token) => /[\p{L}\p{N}]/u.test(token.text ?? ''));
+        const start_s = onFile && spoken.length ? spoken[0].offsets!.from! / 1000 : (entry.offsets?.from ?? 0) / 1000;
+        const end_s = onFile && spoken.length ? Math.max(start_s, spoken.at(-1)!.offsets!.to! / 1000) : (entry.offsets?.to ?? 0) / 1000;
+        const words = tokenWords(timed, start_s, end_s);
         return {
           start_s, end_s, text: entry.text ?? '',
           ...(tokens.length ? { confidence: tokens.reduce((sum, token) => sum + token.p!, 0) / tokens.length } : {}),
@@ -112,6 +126,27 @@ export async function transcribeLocally(source: string, options: { language?: st
   } finally {
     await rm(work, { recursive: true, force: true });
   }
+}
+
+/** whisper-cli's gap between stretches of voice (`--vad-samples-overlap`, 0.1 s by default): kept as silence after each one. */
+const VAD_OVERLAP_S = 0.1;
+
+/**
+ * A time on the clock whisper.cpp transcribed with voice-activity detection
+ * (the stretches of voice joined) as a time on the file's own clock, from
+ * the stretches whisper-cli logs (`vad_segment_info`). whisper.cpp maps its
+ * segments' bounds itself, coarsely, and leaves its tokens' times on the
+ * joined clock, seconds early by the silence cut before them. Null when the
+ * log names no stretch: the times are then the file's own.
+ */
+export function vadClock(log: string): ((seconds: number) => number) | null {
+  const stretches = [...log.matchAll(/vad_segment_info: orig_start: ([\d.]+), orig_end: ([\d.]+), vad_start: ([\d.]+), vad_end: ([\d.]+)/g)]
+    .map((match) => ({ start: Number(match[1]), end: Number(match[2]), joined: Number(match[3]) }));
+  if (!stretches.length) return null;
+  return (seconds) => {
+    const stretch = stretches.findLast((entry) => entry.joined <= seconds + 1e-6) ?? stretches[0];
+    return Math.max(stretch.start, Math.min(stretch.start + (seconds - stretch.joined), stretch.end + VAD_OVERLAP_S));
+  };
 }
 
 interface WhisperToken { text?: string; p?: number; offsets?: { from?: number; to?: number } }

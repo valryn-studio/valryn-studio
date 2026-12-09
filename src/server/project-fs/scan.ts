@@ -2,6 +2,7 @@ import { lstatSync, readFileSync, readdirSync, realpathSync, statSync, type Dire
 import path from 'node:path';
 import type { z } from 'zod';
 import { parseProjectJson } from './json';
+import { pathWithin } from './paths';
 import {
   characterSchema, locationSchema, objectSchema, projectSchema,
   sceneSchema, shotSchema, sidecarSchema,
@@ -74,10 +75,7 @@ function sortFolders(names: string[]): string[] {
   stays inside.
 */
 
-function inside(root: string, candidate: string): boolean {
-  const relative = path.relative(root, candidate);
-  return relative === '' || (relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative));
-}
+const inside = (root: string, candidate: string) => pathWithin(root, candidate, { allowRoot: true });
 
 interface Listing {
   absolute: string;
@@ -354,7 +352,10 @@ export function scanProjectSync(root: string): ScannedProject {
   result.cut = cut ? mediaTree(walker, walker.child(cut, 'cut/audio', 'audio'), 'cut/audio').filter((media) => media.kind === 'audio') : [];
   result.overlays = cut ? mediaIn(walker, walker.child(cut, 'cut/overlays', 'overlays'), 'cut/overlays') : [];
   result.voices = mediaIn(walker, walker.child(rootListing, 'voices', 'voices'), 'voices');
-  result.exports = mediaIn(walker, walker.child(rootListing, 'exports', 'exports'), 'exports');
+  const exportsListing = walker.child(rootListing, 'exports', 'exports');
+  // Scene renders live a folder down, so exports/ keeps the finished films.
+  result.exports = [...mediaIn(walker, exportsListing, 'exports'),
+    ...(exportsListing ? mediaIn(walker, walker.child(exportsListing, 'exports/scenes', 'scenes'), 'exports/scenes') : [])];
   return result;
 }
 

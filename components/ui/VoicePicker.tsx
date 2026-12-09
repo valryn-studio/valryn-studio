@@ -4,6 +4,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { callStudioOp } from "./ops";
 import { Chips } from "./Chips";
 import { Dialog } from "./Dialog";
+import { SearchField } from "./SearchField";
 import { createPortal } from "react-dom";
 import { Icon, ICON_STROKE } from "./icons";
 import { t, useT, type MessageKey } from "@/src/i18n";
@@ -191,7 +192,8 @@ export function VoiceDialog({ voices, value, onChange, onClose }: {
           <Chips label={t("voice.sex")} options={[{ value: "", label: t("voice.any") }, { value: "female", label: t("voice.female") }, { value: "male", label: t("voice.male") }]} value={sex} onChange={setSex} />
           <Chips label={t("voice.age")} options={[{ value: "", label: t("voice.anyAge") }, ...AGE_BANDS.map((band) => ({ ...band, label: t(band.label) }))]} value={age} onChange={setAge} />
         </div>
-        <input aria-label={t("voice.search")} value={query} onChange={(event) => setQuery(event.target.value)} placeholder={t("voice.searchPlaceholder")} className="w-full bg-surface-2 border border-hairline rounded-full px-3 py-1.5 text-sm text-ink focus:outline-none focus:border-accent" />
+        <SearchField label={t("voice.search")} value={query} onChange={setQuery} placeholder={t("voice.searchPlaceholder")} className="relative w-full"
+          inputClassName="w-full pl-8 pr-8 py-1.5 rounded-full bg-surface-2 border border-hairline text-sm text-ink placeholder:text-ink-faint focus:outline-none focus:border-accent" />
       </div>
       <div className="p-3 overflow-y-auto min-h-0 flex-1 space-y-4">
         {sections.map((section) => (

@@ -320,7 +320,7 @@ export function AssetsView({
           const isCharacter = asset.kind === "character";
 
           const mediaUrl = asset.primary_thumb_path
-            ? mediaRequestUrl(asset.primary_thumb_path)
+            ? mediaRequestUrl(asset.primary_thumb_path, asset.primary_thumb_modified_ms)
             : null;
 
           const countParts = [];

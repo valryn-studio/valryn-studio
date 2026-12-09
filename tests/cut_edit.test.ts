@@ -16,6 +16,12 @@ import { getSchemaSql } from '../src/server/db/migrate';
 */
 let db: Database.Database;
 vi.mock('../src/server/db/connection', () => ({ getDb: () => db }));
+// Passed through, so a test can count how often a layer file is probed.
+vi.mock('../src/server/media/probe', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../src/server/media/probe')>();
+  return { ...real, probeVideoAsync: vi.fn(real.probeVideoAsync) };
+});
+const { probeVideoAsync } = await import('../src/server/media/probe');
 const { registerProjectRoot } = await import('../src/server/project-fs/registry');
 const { resolveCut, assembleCut, readCut, planCut, NARRATION_CLEARANCE_S } = await import('../src/server/project-fs/cut');
 const { cutBase, stepCut, addCue, cutHistory, placeNarration } = await import('../src/server/project-fs/cut-edit');
@@ -181,6 +187,27 @@ test('ripple delete removes a stretch of film, closes the gap, and moves what ca
   expect((await frameList(film)).length).toBe(5.5 * 24);
 }, 120_000);
 
+test('items sit on the frames the export cuts them to, so a layer clip over one stays on it through retimes', async () => {
+  // At 1.3x the 4 s take lasts 73.85 frames, so the next item starts off the 24 fps grid; at 1.308x, 73.39 frames.
+  const [first, next] = (await resolveCut(root)).items.map((item) => item.item_id);
+  await picture.updateItem(root, projectId, { item_ids: [first], speed: 1.3 });
+  let timeline = await resolveCut(root);
+  for (const item of timeline.items) for (const time of [item.start_s, item.duration_s]) expect(Math.abs(time * 24 - Math.round(time * 24))).toBeLessThan(1e-6);
+  expect(Math.abs(timeline.total_s * 24 - Math.round(timeline.total_s * 24))).toBeLessThan(1e-6);
+  // The render's own frame for it: round(73.85).
+  const over = timeline.items.find((item) => item.item_id === next)!;
+  expect(over.start_s * 24).toBeCloseTo(74, 6);
+  const { result } = await picture.addLayerClip(root, projectId, { path: 'scenes/01-intro/shots/02-b/takes/take-01.mp4', start_s: over.start_s, duration_s: 2 });
+  // The ripple moves the clip by the item's whole frames (74 to 73), never by the raw 0.0188 s, which leaves it on frame 74,
+  // a frame after its item starts.
+  await picture.updateItem(root, projectId, { item_ids: [first], speed: 1.308 });
+  timeline = await resolveCut(root);
+  const moved = timeline.items.find((item) => item.item_id === next)!;
+  expect(moved.start_s * 24).toBeCloseTo(73, 6);
+  const clip = timeline.layers.flatMap((layer) => layer.clips).find((entry) => entry.id === result.clip.id)!;
+  expect(clip.start_s * 24).toBeCloseTo(73, 6);
+}, 60_000);
+
 test('a trim moves the film after it, and refuses a trim past the end of the take', async () => {
   const cue = await addCue(root, projectId, { kind: 'music', path: 'unassigned/audio/music-01.wav', start_s: 5 });
   await picture.splitItem(root, projectId, 2);
@@ -212,6 +239,15 @@ test('a retake under subtitles timed on another take is reported', async () => {
   await writeFile(join(root, 'subtitles', 'cut.srt'), ['1', '00:00:01,000 --> 00:00:02,000', 'A line', ''].join('\n'));
   await writeFile(join(root, 'cut.json'), JSON.stringify({ subtitles: { path: 'subtitles/cut.srt', timed_on: { [first.item_id!]: 'scenes/01-intro/shots/01-a/takes/take-00.mp4' } } }));
   expect((await resolveCut(root)).issues.some((issue) => issue.message.includes('timed on scenes/01-intro/shots/01-a/takes/take-00.mp4'))).toBe(true);
+  // A muted item's take is not heard, so no line can be timed on it: its retake is not reported.
+  const cut = JSON.parse(await readFile(join(root, 'cut.json'), 'utf8'));
+  const placed = (await resolveCut(root)).items;
+  const withMute = async (mute: boolean) => {
+    await writeFile(join(root, 'cut.json'), JSON.stringify({ ...cut, edit: placed.map((item, index) => ({ ...(item.edit as object), id: item.item_id, ...(index === 0 && mute ? { mute } : {}) })) }));
+    return (await resolveCut(root)).issues.some((issue) => issue.message.includes('timed on'));
+  };
+  expect(await withMute(false)).toBe(true);
+  expect(await withMute(true)).toBe(false);
 });
 
 test('speed and freeze_s retime a shot item: half the length at 2x, then its last frame held, and the film after it moves', async () => {
@@ -345,6 +381,49 @@ test('a layer clip lays a transparent picture over the film for its time only, a
   expect(half[0]).toBeGreaterThan(90);
   expect(half[2]).toBeGreaterThan(90);
 }, 180_000);
+
+test('a video layer covers every frame of its time in the export, its last frame included, and none after', async () => {
+  // A white clip of exactly 48 frames over the blue and green takes.
+  await run('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'color=c=white:s=320x180:r=24', '-t', '2', '-c:v', 'libx264', '-pix_fmt', 'yuv420p',
+    join(root, 'unassigned', 'images', 'card.mp4')]);
+  await run('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'color=c=gray:s=320x180:r=24', '-t', '2', '-c:v', 'libx264', '-pix_fmt', 'yuv420p',
+    join(root, 'unassigned', 'images', 'grey.mp4')]);
+  // One from frame 24 for its whole file; one from frame 108 cut short to end a hair past frame 139 (5.79167 s), as a
+  // rounded time does; and a grey one meeting it there, which shares no frame with it and leaves none between.
+  await picture.addLayerClip(root, projectId, { path: 'unassigned/images/card.mp4', start_s: 1, fit: 'cover' });
+  await picture.addLayerClip(root, projectId, { path: 'unassigned/images/card.mp4', start_s: 4.5, duration_s: 1.29167, fit: 'cover' });
+  await picture.addLayerClip(root, projectId, { path: 'unassigned/images/grey.mp4', start_s: 5.79167, duration_s: 0.5, fit: 'cover' });
+  // As agents lay abutting clips: the first ending 1e-4 s before the frame the next starts on (7.5 s, frame 180), so the
+  // two never overlap. It lost two frames in Ep 1's exports; it covers every frame up to the next clip.
+  await picture.addLayerClip(root, projectId, { path: 'unassigned/images/card.mp4', start_s: 6.5, duration_s: 0.9999, fit: 'cover' });
+  await picture.addLayerClip(root, projectId, { path: 'unassigned/images/grey.mp4', start_s: 7.5, duration_s: 0.25, fit: 'cover' });
+  const frames = await frameList(join(root, (await assembleCut(root)).path));
+  // A corner the frame counter never reaches.
+  const shown = (low: number, high: number) => frames.map((frame, index) => [index, frame[80 * 160 + 140]] as const)
+    .filter(([, luma]) => luma >= low && luma <= high).map(([index]) => index);
+  // Covered: frames whose time is in [start, end), on the 24 fps grid.
+  const span = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, index) => from + index);
+  expect(shown(200, 255)).toEqual([...span(24, 71), ...span(108, 138), ...span(156, 179)]);
+  expect(shown(110, 150)).toEqual([...span(139, 150), ...span(180, 185)]);
+}, 180_000);
+
+test('layer edits probe a layer file once per version, however many clips the track holds', async () => {
+  const card = join(root, 'unassigned', 'images', 'card.mp4');
+  const make = (seconds: number) => run('ffmpeg', ['-v', 'error', '-y', '-f', 'lavfi', '-i', 'color=c=white:s=64x64:r=24', '-t', String(seconds), '-c:v', 'libx264', '-pix_fmt', 'yuv420p', card]);
+  await make(1);
+  const clips = [];
+  for (const start_s of [0, 1, 2, 3]) clips.push((await picture.addLayerClip(root, projectId, { path: 'unassigned/images/card.mp4', start_s })).result.clip);
+  const probed = () => vi.mocked(probeVideoAsync).mock.calls.filter(([file]) => file.endsWith('card.mp4')).length;
+  vi.mocked(probeVideoAsync).mockClear();
+  // Each edit checks the whole track for overlaps; none probes the file again.
+  for (const clip of clips) await picture.updateLayerClip(root, projectId, { clip_id: clip.id, opacity: 0.8 });
+  await resolveCut(root);
+  expect(probed()).toBe(0);
+  // A new version of the file is probed again, and its new length is what the cut plays.
+  await make(0.5);
+  expect((await resolveCut(root)).layers[0].clips[0]).toMatchObject({ play_s: 0.5 });
+  expect(probed()).toBe(1);
+}, 60_000);
 
 test('a layer clip of another shape fills the frame with fit cover, where contain leaves the film showing at its edges', async () => {
   // A 2:1 red picture over a 16:9 film: fitted inside, it leaves strips above and below.

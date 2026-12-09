@@ -4,12 +4,23 @@
   setting can only lower it. Kept apart from concurrency.ts so the Settings
   panel can read the bounds without the database.
 
-  RunningHub sells plans with 5, 10 or 20 concurrent tasks; 5 is the default
-  and 20 the most. FAL and Modal stay at 8.
+  RunningHub sells plans with 5, 10 or 20 concurrent tasks; it runs 3 by
+  default and allows 20. FAL and Modal run 2 by default and allow 8.
 */
 
 export const CONCURRENT_LANES = ['fal', 'modal', 'runninghub'] as const;
 export type ConcurrentLane = typeof CONCURRENT_LANES[number];
 
-export const CONCURRENCY_DEFAULTS: Record<ConcurrentLane, number> = { fal: 2, modal: 2, runninghub: 5 };
+/*
+  This machine's own tools that run several at once, a fixed number each.
+  Motion renders are mostly Chrome starting and ending, so three side by side
+  rendered nine of a film's overlays in 81 s against 201 s one at a time (five
+  took 68 s for 4 GB more memory). Transcripts are whisper.cpp on the CPU it
+  shares: two at once, the threads split between them, cleared six lines in
+  37 s against 46 s. Exports and Local stay one at a time.
+*/
+export const MACHINE_LANE_SLOTS = { transcribe: 2, motion: 3 } as const;
+export type MachineLane = keyof typeof MACHINE_LANE_SLOTS;
+
+export const CONCURRENCY_DEFAULTS: Record<ConcurrentLane, number> = { fal: 2, modal: 2, runninghub: 3 };
 export const CONCURRENCY_MAX: Record<ConcurrentLane, number> = { fal: 8, modal: 8, runninghub: 20 };

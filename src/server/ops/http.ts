@@ -7,6 +7,8 @@ import type Database from 'better-sqlite3';
 import type { ScannedProject } from '../project-fs/scan';
 import { callSubject, countSubject, isDryRun } from './call-subject';
 import { resolveProject, type Op, type OpProject } from './define';
+import { findOp, OPS } from './registry';
+import { recordOpTiming } from './timing';
 
 const MAX_BODY_BYTES = 4 * 1024 * 1024;
 
@@ -15,7 +17,6 @@ function redactData(data: Record<string, unknown> | undefined): Record<string, u
   if (!data) return data;
   return JSON.parse(JSON.stringify(data), (_key, value) => typeof value === 'string' ? redactSecrets(value) : value);
 }
-import { findOp, OPS } from './registry';
 
 /*
   The one binding of the op layer: Valryn's HTTP API, which the app and the
@@ -128,7 +129,8 @@ export async function runOpRequest(request: Request, name: string, projectKey: s
   const declared = Number(request.headers.get('content-length'));
   if (declared > MAX_BODY_BYTES) return fail({ status: 413, code: 'invalid_input', message: `The body is over ${MAX_BODY_BYTES} bytes.` });
   const text = await request.text().catch(() => '');
-  if (text.length > MAX_BODY_BYTES) return fail({ status: 413, code: 'invalid_input', message: `The body is over ${MAX_BODY_BYTES} bytes.` });
+  // A character can be up to four bytes: the cap is on bytes, as Content-Length is.
+  if (Buffer.byteLength(text, 'utf8') > MAX_BODY_BYTES) return fail({ status: 413, code: 'invalid_input', message: `The body is over ${MAX_BODY_BYTES} bytes.` });
   let body: unknown = {};
   if (text.trim()) {
     try { body = JSON.parse(text); }
@@ -151,7 +153,9 @@ export async function runOpRequest(request: Request, name: string, projectKey: s
     const missing = Object.keys(op.input).filter((key) => given[key] === undefined && issues.some((issue) => issue.path.length === 1 && issue.path[0] === key));
     if (unknown) {
       const instead = missing.length ? ` ${missing.join(', ')} ${missing.length === 1 ? 'is' : 'are'} required.` : '';
-      return fail({ status: 400, code: 'invalid_input', message: `${name} takes no ${unknown.keys.join(', ')}. It takes: ${Object.keys(op.input).join(', ')}.${instead}` });
+      const owners = [...new Set(unknown.keys.flatMap((key) => op.elsewhere?.[key] ? [op.elsewhere[key]] : []))];
+      const elsewhere = owners.map((owner) => ` ${unknown.keys.filter((key) => op.elsewhere?.[key] === owner).join(', ')}: use ${owner}.`).join('');
+      return fail({ status: 400, code: 'invalid_input', message: `${name} takes no ${unknown.keys.join(', ')}.${elsewhere} It takes: ${Object.keys(op.input).join(', ')}.${instead}` });
     }
     if (missing.length) return fail({ status: 400, code: 'invalid_input', message: `${name} needs ${missing.join(', ')}. It takes: ${Object.keys(op.input).join(', ')}.` });
     const issue = issues[0];
@@ -159,6 +163,10 @@ export async function runOpRequest(request: Request, name: string, projectKey: s
   }
   let projectId: string | undefined;
   let call: RecordedCall | null = null;
+  const started = performance.now();
+  // The app's own page sends sec-fetch-mode; the film agent's shell does not.
+  const timed = (ok: boolean, code?: string) => void recordOpTiming({ op: op.name, ...(projectId ? { project: projectId } : {}),
+    ms: Math.round(performance.now() - started), ok, ...(code ? { code } : {}), caller: request.headers.get('sec-fetch-mode') ? 'app' : 'agent' });
   try {
     const db = getDb();
     let result: unknown;
@@ -171,6 +179,7 @@ export async function runOpRequest(request: Request, name: string, projectKey: s
       result = await op.run(parsed.data as never, { db, signal: request.signal, project });
     }
     if (call && projectId) logAgentCall(projectId, { op: op.name, ok: true, ...call });
+    timed(true);
     return apiJson({ ok: true, result: result ?? null });
   } catch (error) {
     // A refusal carries its status (src/server/errors.ts); anything else is an unexpected failure.
@@ -178,6 +187,7 @@ export async function runOpRequest(request: Request, name: string, projectKey: s
     const status = raw >= 400 && raw < 600 ? raw : 500;
     const code = CODES[status] ?? (status >= 500 ? 'failed' : 'refused');
     if (call && projectId) logAgentCall(projectId, { op: op.name, ok: false, code, ...call });
+    timed(false, code);
     return fail({
       status,
       code,

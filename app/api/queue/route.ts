@@ -3,6 +3,7 @@ import { getDb } from "@/src/server/db/connection";
 import { countPendingJobs } from "@/src/server/db/accessors/jobs";
 import { getQueueWorker } from "@/src/server/queue/worker";
 import { logError } from "@/src/server/logs";
+import { redactProviderMessage } from "@/src/server/providers/redact";
 import { keepBudgetSpend } from "@/src/server/queue/budget";
 import {
   deriveJobOperationalState,
@@ -77,7 +78,7 @@ export async function GET(request: Request) {
     logError("queue", error?.message || "Queue request failed", error?.stack?.split("\n")[0]);
     const status = Number(error?.statusCode || error?.status);
     return NextResponse.json(
-      { error: error?.message || "Queue request failed" },
+      { error: redactProviderMessage(error?.message) || "Queue request failed" },
       { status: status >= 400 && status < 500 ? status : 500 }
     );
   }
@@ -114,7 +115,11 @@ export async function DELETE(request: Request) {
       return NextResponse.json({ success: true, cleared });
     }
     if (searchParams.get("all") === "1") {
-      const canceled = await getQueueWorker().cancelAll(searchParams.get("projectId"));
+      // One project's jobs are the cancel_jobs op's (all: true); this cancels across every project.
+      if (searchParams.get("projectId")) {
+        return NextResponse.json({ error: "Cancel one project's jobs with its cancel_jobs op (all: true)." }, { status: 400 });
+      }
+      const canceled = await getQueueWorker().cancelAll();
       return NextResponse.json({ success: true, canceled });
     }
     // One job is canceled with the cancel_jobs op; this route clears history and cancels the whole queue.
@@ -123,6 +128,6 @@ export async function DELETE(request: Request) {
     // A 500 here used to surface as a bare "500" in the terminal with the cause
     // only visible by reproducing the call. Route failures belong in the log.
     logError("queue", error?.message || "Queue request failed", error?.stack?.split("\n")[0]);
-    return NextResponse.json({ error: error?.message || "Queue request failed" }, { status: 500 });
+    return NextResponse.json({ error: redactProviderMessage(error?.message) || "Queue request failed" }, { status: 500 });
   }
 }

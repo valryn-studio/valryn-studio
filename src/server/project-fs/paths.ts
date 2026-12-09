@@ -24,7 +24,8 @@ function assertRootUnchanged(root: string, realRoot: string): void {
 }
 
 export function assertProjectRelativePath(relativePath: string): void {
-  if (!relativePath || path.isAbsolute(relativePath) || /^[a-zA-Z]:/.test(relativePath) || relativePath.includes('\\')) {
+  // A colon anywhere names a drive or an NTFS alternate data stream, never a project file.
+  if (!relativePath || path.isAbsolute(relativePath) || relativePath.includes(':') || relativePath.includes('\\')) {
     throw new Error('Path must be relative to the project folder.');
   }
   if (relativePath.split('/').some((part) => part === '..' || part === '.' || part === '')) {

@@ -56,3 +56,28 @@ describe("Reuse Prompt on an audio card", () => {
     }
   });
 });
+
+describe("Create bar keys", () => {
+  it("keeps the page's letter keys out of the prompt but lets Ctrl+K reach the command palette", async () => {
+    const originalFetch = global.fetch;
+    global.fetch = vi.fn().mockResolvedValue({ ok: true, json: async () => ({}) }) as any;
+    const seen: string[] = [];
+    const listen = (event: KeyboardEvent) => seen.push(`${event.ctrlKey ? "ctrl+" : ""}${event.key}`);
+    window.addEventListener("keydown", listen);
+    try {
+      render(React.createElement(CreateBar, {
+        projectId: "create-bar-keys", activeTab: "audio", selectedShot: null, selectedAsset: null, allAssets: [],
+        generationProvider: { provider: "local", connection_id: "local-default" },
+        providers: [{ provider: "local", id: "local-default", name: "ComfyUI", status: "available" }],
+        onCreated: () => {}, open: true, docked: true, onOpenChange: () => {},
+      }));
+      const prompt = await waitFor(() => document.querySelector("form textarea") as HTMLTextAreaElement);
+      prompt.dispatchEvent(new KeyboardEvent("keydown", { key: "c", bubbles: true }));
+      prompt.dispatchEvent(new KeyboardEvent("keydown", { key: "k", ctrlKey: true, bubbles: true }));
+      expect(seen).toEqual(["ctrl+k"]);
+    } finally {
+      window.removeEventListener("keydown", listen);
+      global.fetch = originalFetch;
+    }
+  });
+});

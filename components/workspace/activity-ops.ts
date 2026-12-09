@@ -33,7 +33,7 @@ export const ACTIVITY_OPS = {
   assign_cut_audio: edit("audio"), detach_image: edit("image"),
   delete_media: edit("delete"), delete_shot: edit("delete"), delete_scene: edit("delete"), delete_asset: edit("delete"),
   preview_scene: check("play"), preview_speech_on_take: check("play"), extract_frame: check("image"), extract_audio: edit("audio"),
-  contact_sheet: check("cardsSmall"), qa_bundle: check("check"),
+  contact_sheet: check("cardsSmall"), qa_bundle: check("check"), snap_corners: check("crop"),
   snap_cuts: cut("snap"), split: cut("scissors"), trim: cut("scissors"), ripple_delete: cut("delete"), insert_items: cut("add"), move_items: cut("swap"),
   update_item: cut("edit"), separate_audio: cut("volume"),
   add_layer_clip: cut("layers"), update_layer_clip: cut("layers"), remove_layer_clip: cut("layers"),

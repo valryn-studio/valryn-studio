@@ -26,7 +26,7 @@ const { syncReport, cueBeats } = await import('../src/server/project-fs/sync');
 const { snapCutsOp, getBeatSheet } = await import('../src/server/ops/beats');
 const { breakCue, danglingWord, sentences, splitAtUnit } = await import('../src/server/project-fs/subtitle-lines');
 const { spokenUnits } = await import('../src/server/project-fs/subtitle-follow');
-const { tokenWords } = await import('../src/server/media/whisper');
+const { tokenWords, vadClock } = await import('../src/server/media/whisper');
 const { buildTranscript, lineUnits } = await import('../src/server/media/transcript');
 
 const run = promisify(execFile);
@@ -75,6 +75,22 @@ describe('text', () => {
     // A note's words are not speech; the rest keep their times in the transcript.
     const kept = buildTranscript({ language: 'en', segments: [{ start_s: 0, end_s: 2, text: '[Music] Hello there', words: [{ word: '[Music]', start_s: 0, end_s: 0.5 }, { word: 'Hello', start_s: 1, end_s: 1.4 }, { word: 'there', start_s: 1.4, end_s: 2 }] }] }, { provider: 'local', model: 'whisper' });
     expect(kept.segments[0].words?.map((word) => word.word)).toEqual(['Hello', 'there']);
+  });
+
+  test("times on whisper.cpp's voice-only clock map back to the file's clock through the stretches it logs", () => {
+    // As whisper-cli logged a real export: speech from 0.16 s, then from 3.27 s after a cut-out pause.
+    const clock = vadClock([
+      'whisper_vad: vad_segment_info: orig_start: 0.16, orig_end: 2.91, vad_start: 0.00, vad_end: 2.75',
+      'whisper_vad: vad_segment_info: orig_start: 3.27, orig_end: 5.69, vad_start: 2.95, vad_end: 5.37',
+      'whisper_vad: vad_segment_info: orig_start: 42.72, orig_end: 44.09, vad_start: 39.07, vad_end: 40.44',
+    ].join('\n'))!;
+    expect(clock(1)).toBeCloseTo(1.16, 5);
+    expect(clock(3.05)).toBeCloseTo(3.37, 5);
+    // "In 1993" was at 39.17 on the joined clock, said at 42.82 in the file.
+    expect(clock(39.17)).toBeCloseTo(42.82, 5);
+    // In the silence whisper-cli leaves between stretches, a time holds at its stretch's end.
+    expect(clock(2.92)).toBeCloseTo(2.91 + 0.1, 5);
+    expect(vadClock('whisper_vad: detected 0 speech segments')).toBeNull();
   });
 
   test('the script aligns to the words heard, its own spellings timed between the heard words around them', () => {
@@ -150,9 +166,10 @@ describe('the cut', () => {
     await rm(root, { recursive: true, force: true });
   });
 
-  async function film(segments: unknown[], options: { cutAt?: number; music?: number } = {}) {
+  async function film(segments: unknown[], options: { cutAt?: number; music?: number; driftedWords?: boolean } = {}) {
     await writeFile(join(root, 'cut', 'audio', 'speech-81.json'), JSON.stringify({ id: crypto.randomUUID(), kind: 'audio', role: 'speech', origin: 'valryn', created_at: new Date().toISOString(), prompt: PROMPT,
-      transcript: { text: SEGMENTS.map((segment) => segment.text).join(' '), language: 'en', has_speech: true, segments, non_speech_notes: [], provider: 'local', model: 'whisper-large-v3-turbo', created_at: new Date().toISOString() } }));
+      transcript: { text: SEGMENTS.map((segment) => segment.text).join(' '), language: 'en', has_speech: true, segments, non_speech_notes: [],
+        ...(options.driftedWords ? {} : { words_on_file_clock: true }), provider: 'local', model: 'whisper-large-v3-turbo', created_at: new Date().toISOString() } }));
     // Like 01-boy-at-sink, the first shot runs past the end of "At thirty ... this time," before the cut to the booth.
     await writeFile(join(root, 'cut.json'), JSON.stringify({
       edit: [{ id: ids.itemA, shot: ids.a, out_s: options.cutAt ?? 5.5 }, { id: ids.itemB, shot: ids.b }],
@@ -230,6 +247,54 @@ describe('the cut', () => {
     expect(syncReport(await resolveCut(root), await scanProject(root)).cuts).toEqual([]);
   }, 60_000);
 
+  test("a cut on a comma the script writes and Whisper dropped is on a clause; a cue without word times says how to time it", async () => {
+    // Whisper's words carry no commas here and no pause follows "Denny's": only the script ("in a Denny's, in a booth") marks the clause.
+    const bareWords = withWords.map((segment) => ({ ...segment, words: segment.words.map((word) => ({ ...word, word: word.word.replace(/,$/, ''), end_s: +(word.end_s + (/,$/.test(word.word) ? 0.22 : 0)).toFixed(2) })) }));
+    const dennys = bareWords[1].words[7];
+    expect(dennys.word).toBe("Denny's");
+    await film(bareWords, { cutAt: dennys.end_s });
+    expect(syncReport(await resolveCut(root), await scanProject(root)).cuts).toEqual([]);
+    // After "back", where the script has no mark, the cut is still inside the clause.
+    await film(bareWords, { cutAt: bareWords[1].words[4].end_s });
+    const [inside] = syncReport(await resolveCut(root), await scanProject(root)).cuts;
+    expect(inside.kinds).toContain('mid_sentence');
+    expect(inside.word_times).toBe(true);
+    expect(inside.message).not.toContain('word_times: true');
+
+    // Timed by segment only, the sentence is one clause: the flag says how to time it word by word.
+    await film(SEGMENTS, { cutAt: 4.5 });
+    const [whole] = syncReport(await resolveCut(root), await scanProject(root)).cuts;
+    expect(whole.word_times).toBe(false);
+    expect(whole.message).toContain(`transcribe({media: "${speech}", word_times: true})`);
+  }, 60_000);
+
+  test('with cuts_at punctuation, a cut on a pause after a word with no mark is flagged, and its fix lands after punctuation', async () => {
+    // The narrator pauses after "back" (0.21 s before "in"), where the sentence has no mark: "At 30, he was back | in a Denny's,".
+    const paused = withWords.map((segment, index) => index !== 1 ? segment : { ...segment, words: segment.words.map((word, at) => at === 4 ? { ...word, end_s: 3.95 } : word) });
+    await film(paused, { cutAt: 4.05 });
+    // On a pause, the default rule has nothing to say.
+    expect(syncReport(await resolveCut(root), await scanProject(root))).toMatchObject({ cuts_at: 'pause', cuts: [] });
+
+    const file = join(root, 'valryn.json');
+    await writeFile(file, JSON.stringify({ ...JSON.parse(await readFile(file, 'utf8')), cuts_at: 'punctuation' }));
+    const report = syncReport(await resolveCut(root), await scanProject(root));
+    expect(report.cuts_at).toBe('punctuation');
+    expect(report.cuts).toHaveLength(1);
+    const [flag] = report.cuts;
+    expect(flag.kinds).toContain('not_at_punctuation');
+    expect(flag.kinds).not.toContain('mid_sentence');
+    expect(flag.said).toBe("he was back in a Denny's,");
+    // The nearest edge after a mark: the end of "Denny's,".
+    expect(flag.fix).toEqual({ item_id: ids.itemA, cue_id: ids.voice, segment: 1, word: 7, edge: 'end' });
+    expect(flag.message).toContain('cuts_at');
+    await call(snapCutsOp, { cuts: [flag.fix] });
+    expect(syncReport(await resolveCut(root), await scanProject(root)).cuts).toEqual([]);
+
+    // A cut inside a clause is both: mid_sentence, and not at punctuation.
+    await call(snapCutsOp, { cuts: [{ item_id: ids.itemA, at_s: 5.5 }], ripple: false });
+    expect(syncReport(await resolveCut(root), await scanProject(root)).cuts[0].kinds).toEqual(['mid_sentence', 'not_at_punctuation']);
+  }, 60_000);
+
   test('snap_cuts fits by speed, holds its target cues, and refuses what the take cannot do', async () => {
     await film(SEGMENTS, { cutAt: 4 });
     // Without word times a segment is one clause: 4 s is 1.02 s into "At 30, ... this time,", off the beat.
@@ -270,6 +335,11 @@ describe('the cut', () => {
     // "he paid" ends 0.4 s before the comma pause after "decades,"... and after "paid" the next pause is "CUDA,": within reach.
     expect(kinds).toContainEqual([2, 'mid_clause']);
     expect(kinds).not.toContainEqual([3, 'mid_clause']);
+    // The flag names the words heard on either side of the pause, to break the line between them.
+    const midClause = report.subtitles.find((flag) => flag.kind === 'mid_clause')!;
+    expect(midClause.before).toBeTruthy();
+    expect(midClause.after).toBeTruthy();
+    expect(midClause.message).toContain(`between "${midClause.before}" and "${midClause.after}"`);
     expect(report.subtitles.find((flag) => flag.kind === 'crosses_cut')).toMatchObject({ at_s: 5.5 });
 
     // A narration file never transcribed is listed, not checked; one without word times is named for transcribe({word_times}).
@@ -282,5 +352,9 @@ describe('the cut', () => {
     await film(SEGMENTS);
     expect(syncReport(await resolveCut(root), await scanProject(root)).without_word_times).toEqual([{ cue_id: ids.voice, path: speech }]);
     expect(cueBeats(await resolveCut(root), await scanProject(root))[0]).toMatchObject({ transcribed: true, word_times: false, text: PROMPT });
+    // Words from before they were mapped onto the file's clock ran early: they are not used, and the cue is named for transcribe again.
+    await film(withWords, { driftedWords: true });
+    expect(syncReport(await resolveCut(root), await scanProject(root)).without_word_times).toEqual([{ cue_id: ids.voice, path: speech }]);
+    expect(cueBeats(await resolveCut(root), await scanProject(root))[0].segments.every((segment) => !segment.words)).toBe(true);
   }, 60_000);
 });

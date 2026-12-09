@@ -24,3 +24,13 @@ it("renders the same component in Chinese from the locale file when the language
   expect(screen.getByRole("button", { name: zh["nav.script"] })).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Script" })).toBeNull();
 });
+
+it("writes a card's date in the interface language, not the browser's", async () => {
+  const { formatMediaTimestamp } = await import("../components/ui/timestamps");
+  const when = "2020-03-04T05:06:00Z";
+  setLanguage("zh");
+  expect(formatMediaTimestamp(when)).toBe(`${new Date(when).toLocaleDateString("zh-Hans", { month: "short", day: "numeric", year: "numeric" })} ${new Date(when).toLocaleTimeString("zh-Hans", { hour: "2-digit", minute: "2-digit" })}`);
+  expect(formatMediaTimestamp(when)).toMatch(/月/);
+  setLanguage("en");
+  expect(formatMediaTimestamp(when)).not.toMatch(/月/);
+});

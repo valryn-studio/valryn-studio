@@ -29,6 +29,8 @@ class RunningHubOutputPending extends Error {
 export async function runRunningHubJob(worker: WorkerContext, job: QueueJob, db: Database.Database, client: RunningHubClient) {
   const params = JSON.parse(job.params_json);
   let taskId: string;
+  // Not started until RunningHub accepts the task: a refused submit records no time.
+  worker.currentJobStartedMs = null;
   try {
     validateWorkerDispatch(job.type, params, "runninghub");
     validateImageFingerprints(job, params);
@@ -36,10 +38,9 @@ export async function runRunningHubJob(worker: WorkerContext, job: QueueJob, db:
     if (!params.promptGraph || typeof params.promptGraph !== "object") {
       throw new Error("Job has no ComfyUI graph. This is a bug in the dispatcher, not a backend problem.");
     }
-    const uploaded = new Map<string, string>();
-    for (const [value, localPath] of collectGraphInputs(params.promptGraph, job)) {
-      uploaded.set(value, await uploadOnce(client, localPath));
-    }
+    // A take's references go up side by side, not one after another.
+    const uploaded = new Map<string, string>(await Promise.all(
+      [...collectGraphInputs(params.promptGraph, job)].map(async ([value, localPath]) => [value, await uploadOnce(client, localPath)] as [string, string])));
     const graph = prepareRunningHubGraph(params.promptGraph, uploaded);
     if (!worker.isLive(db, job)) return;
     try {

@@ -94,7 +94,7 @@ export function upsertBackend(backend: Omit<Backend, "last_seen_at"> & { last_se
       backend.is_active,
       backend.last_status || null,
       backend.last_seen_at || new Date().toISOString(),
-      backend.last_error || null,
+      backend.last_error ? redactSecrets(backend.last_error) : null,
       backend.last_test_level || null
     );
   })();

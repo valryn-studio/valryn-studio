@@ -220,6 +220,21 @@ test('generateSpeech engine drama on Local: clones the same voice sample with Dr
   expect(JSON.parse(jobRow(qwen.items[0].job_ids![0]).params_json).voice_id).toBe(params.voice_id);
 });
 
+test("a call without engine speaks with the project's speech_engine, and names it; an explicit engine still wins", async () => {
+  const file = join(root, 'valryn.json');
+  await writeFile(file, JSON.stringify({ ...JSON.parse(await readFile(file, 'utf8')), speech_engine: 'drama' }));
+  const narration = await generation.generateSpeech(projectId, { text: 'Long ago.', character: 'Narrator', cut: true }, db);
+  expect(narration.engine).toBe('drama');
+  expect(JSON.parse(jobRow(narration.items[0].job_ids![0]).params_json).routing).toMatchObject({ provider: 'local', model_id: DRAMA3_TTS_MODEL });
+  const qwen = await generation.generateSpeech(projectId, { shots: [ids.talk], engine: 'qwen' }, db);
+  expect(qwen.engine).toBe('qwen');
+  expect(JSON.parse(jobRow(qwen.items[0].job_ids![0]).params_json).routing).toMatchObject({ model_id: QWEN_TTS_MODEL });
+  // On FAL, which has no Drama 3, the project's engine is refused by name, never swapped for Qwen3-TTS.
+  db.prepare(`INSERT OR REPLACE INTO settings (key, value) VALUES ('generation_provider', ?)`).run(JSON.stringify({ connection_id: 'fal-default' }));
+  await expect(generation.generateSpeech(projectId, { shots: [ids.talk], queue_behind: true }, db)).rejects.toThrow(/speech_engine in valryn\.json/);
+  await expect(generation.estimateWork(projectId, { speech_shots: [ids.talk] }, db)).rejects.toThrow(/speech_engine in valryn\.json/);
+});
+
 test('engine drama designs no voice: Drama 3 is refused for voice design before anything is queued', async () => {
   await expect(generation.generateVoice(projectId, { description: 'A calm host', language: 'English', engine: 'drama' as any }, db)).rejects.toThrow(/designs none/);
   expect(db.prepare(`SELECT COUNT(*) AS n FROM jobs`).get()).toEqual({ n: 0 });

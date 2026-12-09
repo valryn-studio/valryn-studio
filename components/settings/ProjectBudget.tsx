@@ -2,7 +2,7 @@
 
 import React, { useCallback, useEffect, useState } from "react";
 import { callOp } from "../ui/ops";
-import { useT } from "@/src/i18n";
+import { useT, uiLocale } from "@/src/i18n";
 
 /** What get_budget answers for one project. */
 interface Budget {
@@ -53,7 +53,7 @@ export function ProjectBudget({ projectId, onError }: { projectId: string; onErr
         <span className="text-xs font-medium text-ink">{t("budget.title")}</span>
         {budget && (
           <span className="text-2xs text-ink-faint">
-            {budget.budget_usd === null ? t("budget.none") : t("budget.since", { date: new Date(budget.started_at!).toLocaleDateString() })}
+            {budget.budget_usd === null ? t("budget.none") : t("budget.since", { date: new Date(budget.started_at!).toLocaleDateString(uiLocale()) })}
           </span>
         )}
       </div>
@@ -74,11 +74,16 @@ export function ProjectBudget({ projectId, onError }: { projectId: string; onErr
       <div className="flex items-center gap-2">
         <label className="flex-1 flex items-center gap-2 text-2xs text-ink-dim">
           {t("budget.cap")}
-          <input
-            type="number" min={0} step={1} inputMode="decimal" value={draft} placeholder={t("budget.noCap")}
-            onChange={(event) => setDraft(event.target.value)}
-            className="flex-1 min-w-0 px-3 py-1.5 rounded-full bg-surface-2 border border-hairline text-xs text-ink font-mono text-right focus:outline-none focus:border-ink-faint"
-          />
+          {/* Plain text, not type="number": no spinner arrows, and the wheel cannot change a money value. */}
+          <span className="flex-1 min-w-0 flex items-center gap-1 px-3 py-1.5 rounded-full bg-surface-2 border border-hairline focus-within:border-ink-faint">
+            {draft !== "" && <span aria-hidden className="text-xs text-ink-faint font-mono">$</span>}
+            <input
+              type="text" inputMode="decimal" autoComplete="off" value={draft} placeholder={t("budget.noCap")}
+              onChange={(event) => setDraft(event.target.value.replace(/[^0-9.]/g, ""))}
+              onKeyDown={(event) => { if (event.key === "Enter" && changed && !busy) void apply({ max_usd: cap }); }}
+              className="flex-1 min-w-0 bg-transparent text-xs text-ink font-mono focus:outline-none"
+            />
+          </span>
         </label>
         <button type="button" disabled={busy || !changed} onClick={() => void apply({ max_usd: cap })}
           className="px-3 py-1.5 rounded-full bg-accent text-bg text-2xs font-medium disabled:opacity-40 transition-opacity">

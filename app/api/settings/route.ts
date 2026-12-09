@@ -96,6 +96,6 @@ export async function PATCH(request: Request) {
     return NextResponse.json(publicSettings(db));
   } catch (error: any) {
     const status = Number(error?.status);
-    return NextResponse.json({ error: error.message }, { status: status >= 400 && status < 500 ? status : 500 });
+    return NextResponse.json({ error: redactProviderMessage(error.message) }, { status: status >= 400 && status < 500 ? status : 500 });
   }
 }

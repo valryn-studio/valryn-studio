@@ -91,7 +91,7 @@ export function MediaBin({ projectId, onAdd, onMotion, captions }: {
       <div className="flex-none p-2"><SearchField value={query} onChange={setQuery} placeholder={t("bin.search")} /></div>
       {total !== null && total > BIN_PAGE && <MediaPager page={page} pageSize={BIN_PAGE} total={total} onPage={setPage} compact />}
       <div className="min-h-0 flex-1 overflow-y-auto px-1 pb-2">
-        {error && <p className="p-2 text-2xs text-fail">{error}</p>}
+        {error && <p role="alert" className="p-2 text-2xs text-fail">{error}</p>}
         {!entries && !error && <p className="p-2 text-2xs text-ink-faint">{t("common.loading")}</p>}
         {entries?.length === 0 && <p className="p-2 text-2xs text-ink-faint">{t("bin.empty")}</p>}
         <ul>

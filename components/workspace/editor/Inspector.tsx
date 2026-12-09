@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { Icon } from "../../ui/icons";
 import { callOp } from "../../ui/ops";
 import { mediaRequestUrl } from "@/src/media/media-url";
@@ -49,6 +49,27 @@ export function NumberField({ label, value, onCommit, unit, time = false, allowE
         aria-invalid={error} className={`${INPUT} ${error ? "border-fail" : ""}`} />
     </label>
   );
+}
+
+/*
+  A colour well. React's onChange fires on every step of the picker's drag,
+  which would send an op per step; this follows the drag locally and sends
+  one edit when the picker settles (the native change event).
+*/
+function ColorInput({ value, onCommit, label, className }: { value: string; onCommit: (color: string) => void; label: string; className: string }) {
+  const [draft, setDraft] = useState(value);
+  const input = useRef<HTMLInputElement>(null);
+  const commit = useRef(onCommit);
+  useEffect(() => { commit.current = onCommit; }, [onCommit]);
+  useEffect(() => setDraft(value), [value]);
+  useEffect(() => {
+    const el = input.current;
+    if (!el) return;
+    const settle = () => { const color = el.value.toUpperCase(); if (color !== value.toUpperCase()) commit.current(color); };
+    el.addEventListener("change", settle);
+    return () => el.removeEventListener("change", settle);
+  }, [value]);
+  return <input ref={input} type="color" aria-label={label} value={draft} onChange={(event) => setDraft(event.target.value)} className={className} />;
 }
 
 function TextField({ label, value, onCommit }: { label: string; value: string | undefined; onCommit: (value: string | null) => void }) {
@@ -368,8 +389,8 @@ export function Inspector({ projectId, timeline, selection, runOp, fps, tab, onT
         {item.kind === "shot" && item.path && (item.edit.backdrop ? (
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-xs text-ink-dim">{t("inspector.backgroundRemoved")}</span>
-            {"color" in item.edit.backdrop && <input type="color" aria-label={t("inspector.backdropColour")} value={item.edit.backdrop.color}
-              onChange={(event) => void runOp("update_item", { item_id: id, backdrop: { color: event.target.value.toUpperCase() } })}
+            {"color" in item.edit.backdrop && <ColorInput label={t("inspector.backdropColour")} value={item.edit.backdrop.color}
+              onCommit={(color) => void runOp("update_item", { item_id: id, backdrop: { color } })}
               className="h-7 w-10 cursor-pointer rounded-full border border-hairline bg-surface-2" />}
             <button type="button" onClick={() => void runOp("update_item", { item_id: id, backdrop: null })} className={BUTTON}>{t("inspector.showTake")}</button>
           </div>
@@ -551,7 +572,7 @@ function SubtitleStyleControl({ timeline, runOp }: { timeline: Timeline; runOp: 
         <NumberField label={t("inspector.longestLine")} unit={t("inspector.unitCharacters")} value={style.max_chars} onCommit={(value) => set({ max_chars: value === null ? undefined : Math.round(value) })} />
         <label className="block space-y-1">
           <span className={LABEL}>{t("inspector.colour")}</span>
-          <input type="color" value={style.color} onChange={(event) => set({ color: event.target.value.toUpperCase() })} aria-label={t("inspector.subtitleColour")}
+          <ColorInput value={style.color} onCommit={(color) => set({ color })} label={t("inspector.subtitleColour")}
             className="h-7 w-full cursor-pointer rounded-full border border-hairline bg-surface-2" />
         </label>
         <label className="block space-y-1">

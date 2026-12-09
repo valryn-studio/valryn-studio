@@ -362,6 +362,7 @@ export function UnifiedMediaPickerModal({
             </div>
 
             <select
+              aria-label={t("picker.sortBy")}
               value={sortBy}
               onChange={(e) => setSortBy(e.target.value as any)}
               className="px-3 py-1.5 rounded-full bg-surface-2 text-xs text-ink-dim border border-hairline focus:outline-none focus:text-ink cursor-pointer focus:border-ink-faint"

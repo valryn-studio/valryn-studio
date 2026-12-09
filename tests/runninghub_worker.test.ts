@@ -94,6 +94,37 @@ it('fails a submit whose answer never came, saying to check RunningHub, and neve
   expect(client.create).toHaveBeenCalledTimes(1);
 });
 
+it("a submit refused before the task starts records no time, not the time since the slot's last job began", async () => {
+  // The slot's last job started an hour ago; this one is refused (no paid points) before RunningHub accepts it.
+  worker.currentJobStartedMs = Date.now() - 3_600_000;
+  const client = fakeClient([], { create: vi.fn(async () => { throw new Error('Insufficient paid points.'); }) });
+  await worker.processRunningHubJob(queue(), db, client);
+  expect(db.prepare('SELECT status, exec_ms FROM jobs WHERE id = ?').get(JOB)).toEqual({ status: 'failed', exec_ms: null });
+});
+
+it("uploads a take's references side by side", async () => {
+  const dir = path.join(MEDIA_ROOT, projectId);
+  await fs.mkdir(dir, { recursive: true });
+  await Promise.all(['a.png', 'b.png'].map((name) => fs.writeFile(path.join(dir, name), PNG)));
+  const graph = { ...GRAPH,
+    '100': { class_type: 'LoadImage', inputs: { image: `/data/assets/${projectId}/a.png` } },
+    '101': { class_type: 'LoadImage', inputs: { image: `/data/assets/${projectId}/b.png` } } };
+  // Each upload answers only once both have started: one after another, the first would never finish.
+  let started = 0; let release!: () => void;
+  const both = new Promise<void>((resolve) => { release = resolve; });
+  const client = fakeClient([{ status: 'completed', credits: 16, seconds: 70, files: [{ url: 'https://cdn.example/a.png', nodeId: '60', fileType: 'png' }] }], {
+    upload: vi.fn(async (file: string) => {
+      if (++started === 2) release();
+      await Promise.race([both, new Promise((_, reject) => setTimeout(() => reject(new Error('uploads ran one at a time')), 500))]);
+      return `api/${path.basename(file)}`;
+    }),
+  });
+  await worker.processRunningHubJob(queue({ promptGraph: graph }), db, client);
+  expect(row().error).toBeNull();
+  const sent = (client.create.mock.calls[0] as any[])[0];
+  expect([sent['100'].inputs.image, sent['101'].inputs.image]).toEqual(['api/a.png', 'api/b.png']);
+});
+
 it('records a failed task as unbilled and fails the job with its reason', async () => {
   const client = fakeClient([{ status: 'failed', error: 'UNETLoader #10: No such file' }]);
   await worker.processRunningHubJob(queue(), db, client);

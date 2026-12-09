@@ -29,6 +29,13 @@ export interface Transcript {
   segments: TranscriptSegment[];
   /** What the recognizer noted that is not speech, such as "music". A hint only: it is not a music detector, and silence here does not mean the file has no music. */
   non_speech_notes: string[];
+  /**
+   * Its word times are on the file's own clock. Transcripts made before
+   * they were mapped back from whisper.cpp's voice-only clock lack it: their
+   * word and segment times run early, up to seconds, so their words are not
+   * used (transcribe with word_times: true makes it again).
+   */
+  words_on_file_clock?: boolean;
   provider: string;
   model: string;
   created_at: string;
@@ -59,7 +66,7 @@ export function buildTranscript(heard: { segments: TranscriptSegment[]; language
   const text = joinSegments(segments.map((segment) => segment.text));
   return {
     text, language: segments.length ? heard.language : null, has_speech: segments.length > 0, segments,
-    non_speech_notes: [...notes], provider: made.provider, model: made.model, created_at: new Date().toISOString(),
+    non_speech_notes: [...notes], words_on_file_clock: true, provider: made.provider, model: made.model, created_at: new Date().toISOString(),
   };
 }
 
@@ -100,9 +107,11 @@ export function isStockPhrase(text: string): boolean {
   return STOCK_PHRASES.some((phrase) => units.includes(` ${phrase} `));
 }
 
-/** A transcript's segments less Whisper's stock phrases: what was spoken, as far as text can tell. */
-export function heardSegments(transcript: Pick<Transcript, 'segments' | 'has_speech'> | null | undefined): TranscriptSegment[] {
-  return transcript?.has_speech ? transcript.segments.filter((segment) => !isStockPhrase(segment.text)) : [];
+/** A transcript's segments less Whisper's stock phrases: what was spoken, as far as text can tell. Words whose times are not on the file's clock are left out. */
+export function heardSegments(transcript: Pick<Transcript, 'segments' | 'has_speech' | 'words_on_file_clock'> | null | undefined): TranscriptSegment[] {
+  if (!transcript?.has_speech) return [];
+  const spoken = transcript.segments.filter((segment) => !isStockPhrase(segment.text));
+  return transcript.words_on_file_clock ? spoken : spoken.map(({ words: _words, ...segment }) => segment);
 }
 
 /** Units as they sound: each Chinese character as its pinyin without tones (read in the context of its run), anything else as it is. */

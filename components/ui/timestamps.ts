@@ -1,3 +1,5 @@
+import { uiLocale } from "@/src/i18n";
+
 /**
  * When a piece of media was made, in one line, from one place.
  *
@@ -16,12 +18,12 @@ export function formatMediaTimestamp(createdAt: string | null | undefined): stri
 
   const now = new Date();
   const sameDay = when.toDateString() === now.toDateString();
-  const time = when.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
+  const time = when.toLocaleTimeString(uiLocale(), { hour: "2-digit", minute: "2-digit" });
 
   // Today needs no date, and this year needs no year — the card is short and
   // the reader already knows both.
   if (sameDay) return time;
-  const date = when.toLocaleDateString(undefined, {
+  const date = when.toLocaleDateString(uiLocale(), {
     month: "short",
     day: "numeric",
     ...(when.getFullYear() === now.getFullYear() ? {} : { year: "numeric" }),

@@ -393,7 +393,8 @@ export async function runFalJob(
       const targetResolution: "1080p" | "2K" = resolveFalImageResolution(
         params.resolution ?? params.image_quality
       );
-      const targetQuality = params.fal_quality || "high";
+      // The same default the estimate prices (budget.ts), for a job queued without one.
+      const targetQuality = params.fal_quality || "low";
 
       const imageUrl = await generateImageWithFal({
         modelId,
@@ -461,15 +462,34 @@ export async function runFalJob(
   makes a new one and every later line reuses it; it is uploaded per line
   because FAL's own file URLs are not promised to last.
 */
+/** Clones under way, by embedding path: two lines in the same new voice pay for one clone. */
+const cloning = new Map<string, Promise<string>>();
+
 async function voiceEmbedding(worker: WorkerContext, voice: ResolvedVoice, falKey: string, db: Database.Database, job: QueueJob): Promise<string> {
   const cached = falEmbeddingPath(voice);
   if (fs.existsSync(cached)) return cached;
-  const url = await cloneVoiceWithFal({ samplePath: voice.absolute, transcript: voice.transcript, falKey });
-  worker.assertLive(db, job);
-  fs.mkdirSync(path.dirname(cached), { recursive: true });
-  await worker.download(job, db, (signal) => downloadMediaFile(url, `${cached}.part`, signal));
-  fs.renameSync(`${cached}.part`, cached);
-  return cached;
+  const pending = cloning.get(cached);
+  if (pending) {
+    // The other job's cancel or failure is not this one's: without its embedding, this job clones it.
+    await pending.catch(() => null);
+    worker.assertLive(db, job);
+    return voiceEmbedding(worker, voice, falKey, db, job);
+  }
+  const clone = (async () => {
+    const url = await cloneVoiceWithFal({ samplePath: voice.absolute, transcript: voice.transcript, falKey });
+    worker.assertLive(db, job);
+    fs.mkdirSync(path.dirname(cached), { recursive: true });
+    const part = `${cached}.${crypto.randomUUID()}.part`;
+    try {
+      await worker.download(job, db, (signal) => downloadMediaFile(url, part, signal));
+      fs.renameSync(part, cached);
+    } finally {
+      fs.rmSync(part, { force: true });
+    }
+    return cached;
+  })();
+  cloning.set(cached, clone);
+  try { return await clone; } finally { cloning.delete(cached); }
 }
 
 /** Ask FAL after an interrupted job: send its owed cancel, land what finished, or keep waiting. */

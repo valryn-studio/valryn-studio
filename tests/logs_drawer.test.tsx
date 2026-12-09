@@ -203,3 +203,36 @@ it("reads the table once for a burst of job events, over the one shared event st
   expect(queueReads()).toBe(2);
   stop();
 });
+
+it("its confirmations put the action first and open with the safe choice focused", async () => {
+  const at = new Date().toISOString();
+  serve([], [
+    { id: "queued-1", project_id: "project-1", type: "image_generate", status: "queued", progress: 0, params_json: '{"routing":{"provider":"local"}}', created_at: at, started_at: null, finished_at: null },
+    { id: "done-1", project_id: "project-1", type: "image_generate", status: "done", progress: 1, params_json: '{"routing":{"provider":"local"}}', created_at: at, started_at: at, finished_at: at },
+  ]);
+  render(<LogsDrawer projectId="project-1" onClose={() => {}} />);
+  fireEvent.click(await screen.findByRole("button", { name: "Cancel all (1)" }));
+  let dialog = await screen.findByRole("dialog", { name: /Cancel/ });
+  expect(within(dialog).getAllByRole("button").map((button) => button.textContent?.trim())).toEqual(["Cancel all", "Keep jobs"]);
+  expect(document.activeElement?.textContent?.trim()).toBe("Keep jobs");
+  fireEvent.click(within(dialog).getByRole("button", { name: "Keep jobs" }));
+
+  fireEvent.click(screen.getByRole("button", { name: "Clear history" }));
+  dialog = await screen.findByRole("dialog", { name: /Clear/ });
+  expect(within(dialog).getAllByRole("button").map((button) => button.textContent?.trim())).toEqual(["Clear history", "Keep history"]);
+  expect(document.activeElement?.textContent?.trim()).toBe("Keep history");
+});
+
+it("Cancel all in a project cancels through its cancel_jobs op", async () => {
+  const at = new Date().toISOString();
+  const fetchMock = serve([], [
+    { id: "queued-1", project_id: "project-1", type: "image_generate", status: "queued", progress: 0, params_json: '{"routing":{"provider":"local"}}', created_at: at, started_at: null, finished_at: null },
+  ]);
+  render(<LogsDrawer projectId="project-1" onClose={() => {}} />);
+  fireEvent.click(await screen.findByRole("button", { name: "Cancel all (1)" }));
+  fireEvent.click(within(await screen.findByRole("dialog", { name: /Cancel/ })).getByRole("button", { name: "Cancel all" }));
+  await waitFor(() => expect(fetchMock).toHaveBeenCalledWith("/api/projects/project-1/ops/cancel_jobs", expect.objectContaining({ method: "POST" })));
+  const call = fetchMock.mock.calls.find(([url]) => String(url).includes("cancel_jobs"))!;
+  expect(JSON.parse(String(call[1]!.body))).toMatchObject({ all: true });
+  expect(fetchMock.mock.calls.some(([url, init]) => String(url).startsWith("/api/queue") && init?.method === "DELETE")).toBe(false);
+});

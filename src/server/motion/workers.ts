@@ -3,8 +3,8 @@ import type Database from 'better-sqlite3';
 import { getSetting, setSetting } from '../db/accessors/settings';
 
 /*
-  How many headless Chrome workers capture a motion graphic's frames at once
-  (HyperFrames' `workers`). Each takes a share of the frames and about 300 MB
+  How many headless Chrome workers capture motion graphics' frames at once
+  (HyperFrames' `workers`), shared by the renders that run side by side. Each takes a share of the frames and about 300 MB
   of memory, so more renders faster on a machine with cores to spare. The
   default is half this computer's logical processors, which leaves the rest to
   the app, ComfyUI and the desktop; the user can set any number from one to
@@ -50,4 +50,28 @@ const MIN_FRAMES_PER_WORKER = 48;
  */
 export function renderWorkers(setting: number, frames: number): number {
   return Math.max(1, Math.min(setting, Math.floor(frames / MIN_FRAMES_PER_WORKER)));
+}
+
+/** Chrome workers the renders running now hold. */
+let workersInUse = 0;
+
+/**
+ * Run `render` with its workers taken from the setting's budget, which the
+ * motion renders running at once share. A render's count is fixed when it
+ * starts, so it takes what renderWorkers asks for, but no more than its fair
+ * share of the budget among `sharers` (the motion renders running or queued
+ * now, itself included, up to the lane's slots) and no more than the others
+ * leave; always at least one, so a render never waits. Without the fair
+ * share the first of three renders took all eight and the other two ran on
+ * one each to the end.
+ */
+export async function withRenderWorkers<T>(setting: number, frames: number, render: (workers: number) => Promise<T>, sharers = 1): Promise<T> {
+  const share = Math.floor(setting / Math.max(1, sharers));
+  const workers = Math.max(1, Math.min(renderWorkers(setting, frames), share, setting - workersInUse));
+  workersInUse += workers;
+  try {
+    return await render(workers);
+  } finally {
+    workersInUse -= workers;
+  }
 }

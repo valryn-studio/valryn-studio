@@ -29,6 +29,10 @@ export default defineConfig({
       VALRYN_CACHE_DIR: path.resolve(__dirname, ".test-cache"),
       // The film agent's feedback from tests stays out of the developers' data/feedback/.
       VALRYN_FEEDBACK_DIR: path.resolve(__dirname, ".test-feedback"),
+      // Op timings from tests stay out of data/logs/.
+      VALRYN_OP_TIMINGS: path.resolve(__dirname, ".test-logs", "ops.jsonl"),
+      // Exports encode with libx264, the same on every machine; the NVENC choice and its fallback have their own tests.
+      VALRYN_EXPORT_ENCODER: process.env.VALRYN_EXPORT_ENCODER ?? "libx264",
     },
   },
   // tsconfig keeps JSX for Next ("preserve"); the tests compile it themselves, with React's automatic runtime.

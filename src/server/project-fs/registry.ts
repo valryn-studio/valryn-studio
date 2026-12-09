@@ -8,7 +8,7 @@ import { getDb } from '../db/connection';
 import { AUDIO_POLICY_DEFAULTS, projectSchema } from './format';
 import { scaffoldProjectFolder } from './scaffold';
 import { invalidateProjectModel, projectModel } from './model';
-import { resolveProjectPath } from './paths';
+import { pathWithin, resolveProjectPath } from './paths';
 import { closeProjectWatcher } from './watch';
 import { parseProjectJson } from './json';
 import { DEFAULT_PROJECT_BUDGET_USD, dropBudget, setBudget } from '../queue/budget';
@@ -20,10 +20,7 @@ export interface ProjectRoot {
   last_opened_at: string;
 }
 
-function contains(parent: string, child: string): boolean {
-  const relative = path.relative(parent, child);
-  return relative === '' || (relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative));
-}
+const contains = (parent: string, child: string) => pathWithin(parent, child, { allowRoot: true });
 
 export function assertProjectLocation(root: string, options: {
   installRoot?: string;

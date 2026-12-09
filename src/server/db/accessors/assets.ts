@@ -63,6 +63,7 @@ export interface AssetWithMeta extends Asset {
   video_count: number;
   used_in_shots_count: number;
   primary_thumb_path: string | null;
+  primary_thumb_modified_ms?: number | null;
   primary_reference_images?: string[];
 }
 
@@ -81,6 +82,7 @@ export interface AssetImage {
   prompt?: string | null;
   seed: number | null;
   created_at: string;
+  modified_ms?: number;
   /** The film agent's review score (review_media), or null before one. */
   review_score?: number | null;
 }
@@ -119,8 +121,8 @@ function withMeta(model: ProjectModel, record: AssetRecord): AssetWithMeta {
     A video stands in as its poster.
   */
   const candidates = [
-    ...images.map((image) => ({ path: image.path, stored: image.file_path, created: image.created_at, order: 0, sidecar: image.sidecar })),
-    ...videos.map((video) => ({ path: video.path, stored: `${video.file_path}?thumbnail=1`, created: video.created_at, order: 1, sidecar: video.sidecar })),
+    ...images.map((image) => ({ path: image.path, stored: image.file_path, created: image.created_at, modified_ms: image.modified_ms, order: 0, sidecar: image.sidecar })),
+    ...videos.map((video) => ({ path: video.path, stored: `${video.file_path}?thumbnail=1`, created: video.created_at, modified_ms: video.modified_ms, order: 1, sidecar: video.sidecar })),
   ];
   const primary = candidates.find((item) => item.path === record.favorite_path)
     ?? [...candidates].sort((a, b) => b.created.localeCompare(a.created) || a.order - b.order || b.path.localeCompare(a.path))[0];
@@ -135,6 +137,7 @@ function withMeta(model: ProjectModel, record: AssetRecord): AssetWithMeta {
     video_count: videos.length,
     used_in_shots_count: shots.size,
     primary_thumb_path: primary?.stored ?? null,
+    primary_thumb_modified_ms: primary?.modified_ms ?? null,
     primary_reference_images: primary ? sidecarReferences(model, primary.sidecar) : [],
   };
 }
@@ -527,8 +530,9 @@ export function unassignImageFromAsset(
   const image = editor.model.images.find((item) => item.id === imageId);
   const asset = image?.asset_id ? editor.model.assets.find((item) => item.id === image.asset_id) : undefined;
   if (!image || !asset || asset.kind === "storyboard") return false;
-  editor.repointMedia(image.path, null);
-  editProject(projectId, targetDb).moveMedia(imageId, "unassigned/images", "view");
+  // The file moves first: a refused move leaves the shots that attached it as they were.
+  const landed = editor.moveMedia(imageId, "unassigned/images", "view");
+  editProject(projectId, targetDb).repointMedia(landed, null);
   return true;
 }
 
@@ -578,7 +582,10 @@ export function deleteAsset(assetId: string, projectId: string, db?: Database.Da
     editor.trashMedia(editor.model.images.filter((image) => image.asset_id === assetId).map((image) => image.id));
     return true;
   }
+  // The folder goes first: one the Trash refuses stays listed, and so do the shots and scenes that name it.
+  editor.trash([asset.folder]);
   const same = (value: unknown) => typeof value === "string" && value.toLocaleLowerCase() === asset.name.toLocaleLowerCase();
+  const gone = (value: unknown) => typeof value === "string" && value.startsWith(`${asset.folder}/`);
   for (const shot of editor.model.shots) {
     const file = editor.readJson(`${shot.folder}/shot.json`);
     if (!file) continue;
@@ -589,11 +596,17 @@ export function deleteAsset(assetId: string, projectId: string, db?: Database.Da
     }
     const conditioning = file.conditioning;
     if (conditioning?.mode === "references") {
-      const refs = conditioning.references.filter((value: string) => !same(value) && !value.startsWith(`${asset.folder}/`));
+      const refs = conditioning.references.filter((value: string) => !same(value) && !gone(value));
       if (refs.length !== conditioning.references.length) {
         fields.conditioning = refs.length ? { mode: "references", references: refs } : null;
         if (!refs.length) fields.generator = "references";
       }
+    } else if ((conditioning?.mode === "start" || conditioning?.mode === "start_end") && (gone(conditioning.start) || gone(conditioning.end))) {
+      // A frame that left with the folder leaves the shot without it, as a trashed still does (repointMedia).
+      const start = gone(conditioning.start) ? null : conditioning.start;
+      const end = conditioning.mode === "start_end" && !gone(conditioning.end) ? conditioning.end : null;
+      fields.conditioning = !start ? null : end ? { mode: "start_end", start, end } : { mode: "start", start };
+      if (!start) fields.generator = "frames";
     }
     if (Object.keys(fields).length) editor.patch(`${shot.folder}/shot.json`, fields);
   }
@@ -603,6 +616,5 @@ export function deleteAsset(assetId: string, projectId: string, db?: Database.Da
       if (file && same(file.location)) editor.patch(`${scene.folder}/scene.json`, { location: undefined });
     }
   }
-  editor.trash([asset.folder]);
   return true;
 }

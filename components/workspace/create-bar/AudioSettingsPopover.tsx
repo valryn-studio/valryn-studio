@@ -1,6 +1,7 @@
 import React from "react";
 import { AUDIO_GENERATION } from "@/src/server/providers/fixtures";
 import { Segmented } from "./Segmented";
+import { IntegerInput } from "../../ui/IntegerInput";
 import type { MessageKey } from "@/src/i18n";
 import { t } from "@/src/i18n";
 
@@ -102,15 +103,14 @@ export function AudioSettingsPopover({
       {config && !promptOnly && (
         <label className="flex items-center justify-between gap-2 px-0.5 text-2xs text-ink-dim">
           {t("createBar.seed")}
-          <input
-            type="number"
-            inputMode="numeric"
+          <IntegerInput
             aria-label={t("audio.seed")}
             min={0}
             max={config.maxSeed}
+            allowEmpty
             placeholder={t("createBar.seedRandom")}
-            value={seed}
-            onChange={(e) => onSeedChange(e.target.value)}
+            value={seed === "" ? null : Number(seed)}
+            onChange={(next) => onSeedChange(next === null ? "" : String(next))}
             className="w-28 px-2 py-1 rounded-lg bg-surface-1 border border-hairline text-xs text-ink placeholder:text-ink-faint focus:outline-none focus:border-ink-dim"
           />
         </label>

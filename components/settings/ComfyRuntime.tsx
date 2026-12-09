@@ -1,7 +1,7 @@
 "use client";
 
 import React from "react";
-import { useT } from "@/src/i18n";
+import { useT, uiLocale } from "@/src/i18n";
 
 /** `list_model_packs`' `runtime`: the ComfyUI a connection runs and its custom nodes (`src/server/comfy/runtime.ts`). */
 export interface ComfyRuntimeReport {
@@ -29,7 +29,7 @@ const short = (commit: string) => (/^[0-9a-f]{12,}$/i.test(commit) ? commit.slic
 export function ComfyRuntimeRows({ connection, runtime }: { connection: string; runtime: ComfyRuntimeReport }) {
   const t = useT();
   const { version } = runtime;
-  const when = runtime.measured_at ? new Date(runtime.measured_at).toLocaleString() : "";
+  const when = runtime.measured_at ? new Date(runtime.measured_at).toLocaleString(uiLocale()) : "";
   const pinned = version.pinned
     ? t("models.comfyPinned", { version: version.pinned })
     : version.pinned_commit

@@ -73,6 +73,9 @@ export class GradeCanvas {
   private gl: WebGL2RenderingContext;
   private program: WebGLProgram;
   private picture: WebGLTexture;
+  private shaders: WebGLShader[] = [];
+  private buffer: WebGLBuffer | null = null;
+  private disposed = false;
   private luts = new Map<string, { texture: WebGLTexture; size: number } | "loading">();
   private uniforms: Record<string, WebGLUniformLocation | null> = {};
   /** Called when a LUT finishes loading, so the frame is drawn again graded. */
@@ -89,6 +92,7 @@ export class GradeCanvas {
       const made = gl.createShader(type)!;
       gl.shaderSource(made, source);
       gl.compileShader(made);
+      this.shaders.push(made);
       if (!gl.getShaderParameter(made, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(made) || t("editor.shaderFailed"));
       return made;
     };
@@ -98,8 +102,8 @@ export class GradeCanvas {
     gl.linkProgram(this.program);
     gl.useProgram(this.program);
     for (const name of ["rect", "picture", "lut", "size", "graded", "alpha", "split"]) this.uniforms[name] = gl.getUniformLocation(this.program, name);
-    const buffer = gl.createBuffer();
-    gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+    this.buffer = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.buffer);
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([0, 0, 1, 0, 0, 1, 1, 1]), gl.STATIC_DRAW);
     const corner = gl.getAttribLocation(this.program, "corner");
     gl.enableVertexAttribArray(corner);
@@ -119,6 +123,8 @@ export class GradeCanvas {
     if (known) return known === "loading" ? null : known;
     this.luts.set(hash, "loading");
     void fetch(`/api/luts/${hash}`).then((res) => (res.ok ? res.text() : Promise.reject(new Error("LUT missing")))).then((text) => {
+      // A LUT that arrives after the player closed has no context to go into.
+      if (this.disposed) return;
       const { size, data } = parseCubeText(text);
       const gl = this.gl;
       const texture = gl.createTexture()!;
@@ -131,7 +137,7 @@ export class GradeCanvas {
       gl.activeTexture(gl.TEXTURE0);
       this.luts.set(hash, { texture, size });
       this.onReady();
-    }).catch(() => this.luts.delete(hash));
+    }).catch(() => { if (!this.disposed) this.luts.delete(hash); });
     return null;
   }
 
@@ -172,9 +178,14 @@ export class GradeCanvas {
   }
 
   dispose() {
+    if (this.disposed) return;
+    this.disposed = true;
     const gl = this.gl;
     for (const entry of this.luts.values()) if (entry !== "loading") gl.deleteTexture(entry.texture);
+    this.luts.clear();
     gl.deleteTexture(this.picture);
+    for (const shader of this.shaders) gl.deleteShader(shader);
+    gl.deleteBuffer(this.buffer);
     gl.deleteProgram(this.program);
   }
 }

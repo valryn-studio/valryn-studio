@@ -21,7 +21,7 @@ const spoken = (text: string) => ({ text, has_speech: true, segments: [{ start_s
 */
 let db: Database.Database;
 vi.mock('../src/server/db/connection', () => ({ getDb: () => db }));
-type Heard = { language: string | null; segments: Array<{ start_s: number; end_s: number; text: string }> };
+type Heard = { language: string | null; segments: Array<{ start_s: number; end_s: number; text: string; words?: Array<{ word: string; start_s: number; end_s: number }> }> };
 /** What the recognizer hears, by the end of the file's path. */
 let heard: Record<string, Heard> = {};
 const recognized: Array<{ source: string; language?: string }> = [];
@@ -97,6 +97,8 @@ beforeEach(async () => {
 
 afterEach(async () => {
   getQueueWorker().stopPolling();
+  // A transcript a finished job set off still writes; the database closes after it.
+  await getQueueWorker().whenIdle();
   db.close();
   await rm(root, { recursive: true, force: true });
 });
@@ -149,7 +151,7 @@ test('a take is transcribed once, on this machine and free: the transcript is ke
   expect((await ui('transcribe', { media: take('01-talk') })).body.files[0]).toMatchObject({ status: 'already_queued', job_id: jobId });
   const job = db.prepare(`SELECT type, json_extract(params_json, '$.routing.provider') AS provider FROM jobs WHERE id = ?`).get(jobId) as { type: string; provider: string };
   expect(job).toEqual({ type: 'audio_transcribe', provider: 'local' });
-  expect(laneOf(job.type, job.provider)).toBe('files');
+  expect(laneOf(job.type, job.provider)).toBe('transcribe');
   release();
   expect(await settle(jobId)).toMatchObject({ status: 'done', error: null });
   expect(db.prepare('SELECT cost_usd, cost_basis, output_path FROM jobs WHERE id = ?').get(jobId)).toEqual({ cost_usd: 0, cost_basis: 'measured', output_path: take('01-talk') });
@@ -199,6 +201,32 @@ test('an export is heard like any file: the finished mix is transcribed into its
   expect((await ui('transcribe', { media: 'exports/heard-film.mp3' })).body.files[0]).toMatchObject({ status: 'exists' });
 }, 60_000);
 
+test('word_times returns each word with its time, and hears again a transcript whose words ran early', async () => {
+  useLocal();
+  await mkdir(join(root, 'exports'), { recursive: true });
+  await run('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'sine=frequency=400', '-t', '1', join(root, 'exports', 'timed.mp3')]);
+  const words = [{ word: 'Come', start_s: 0.2, end_s: 0.4 }, { word: 'in.', start_s: 0.45, end_s: 0.9 }];
+  heard['exports/timed.mp3'] = { language: 'en', segments: [{ start_s: 0.2, end_s: 0.9, text: ' Come in.', words }] };
+  // A plain call keeps the words in the sidecar only.
+  const [plain] = await transcribed('exports/timed.mp3');
+  expect(plain.word_times).toBe(true);
+  expect(plain.segments[0].words).toBeUndefined();
+  const asked = (await ui('transcribe', { media: 'exports/timed.mp3', word_times: true })).body.files[0];
+  expect(asked).toMatchObject({ status: 'exists', transcript: { word_times: true } });
+  expect(asked.transcript.segments[0].words).toEqual(words);
+  // A transcript made before word times were on the file's clock has no usable words: word_times hears it again.
+  const sidecarPath = join(root, 'exports', 'timed.json');
+  const sidecar = JSON.parse(await readFile(sidecarPath, 'utf8'));
+  delete sidecar.transcript.words_on_file_clock;
+  await writeFile(sidecarPath, JSON.stringify(sidecar));
+  expect((await ui('transcribe', { media: 'exports/timed.mp3' })).body.files[0]).toMatchObject({ status: 'exists', transcript: { word_times: false } });
+  const again = await ui('transcribe', { media: 'exports/timed.mp3', word_times: true });
+  expect(again.body.files[0].status).toBe('queued');
+  expect(await settle(again.body.job_ids[0])).toMatchObject({ status: 'done' });
+  const waited = await ui('wait_for_jobs', { job_ids: again.body.job_ids, timeout_seconds: 1 });
+  expect(waited.body.jobs[0].result.transcript.segments[0].words).toEqual(words);
+}, 60_000);
+
 test('the check names a line said twice, speech in a shot with no dialogue, and a line that was not heard', async () => {
   useLocal();
   heard[take('01-talk')] = { language: 'en', segments: [{ start_s: 0.1, end_s: 0.8, text: ' Come in!' }, { start_s: 1.0, end_s: 1.7, text: ' come in' }] };
@@ -235,7 +263,7 @@ test('a video with no audio stream is answered without a job, and a still or an 
   expect((db.prepare('SELECT COUNT(*) AS n FROM jobs').get() as { n: number }).n).toBe(0);
 }, 60_000);
 
-test('with Modal selected, a transcript still runs on this machine in the files lane, and a forced language reaches the recognizer', async () => {
+test('with Modal selected, a transcript still runs on this machine in the transcribe lane, and a forced language reaches the recognizer', async () => {
   db.prepare(`INSERT INTO backends (id, name, kind, url, is_active, last_status, last_seen_at) VALUES ('modal-1', 'Modal', 'modal', 'https://example--valryn.modal.run', 1, 'connected', ?)`).run(new Date().toISOString());
   db.prepare(`INSERT OR REPLACE INTO settings (key, value) VALUES ('generation_provider', ?)`).run(JSON.stringify({ connection_id: 'modal-1' }));
   heard[take('01-talk')] = { language: 'zh', segments: [{ start_s: 0, end_s: 1, text: '进来。' }] };
@@ -243,7 +271,7 @@ test('with Modal selected, a transcript still runs on this machine in the files 
   expect(queued.body).toMatchObject({ provider: 'local', estimate_usd: 0 });
   const row = db.prepare(`SELECT backend_id, json_extract(params_json, '$.routing.provider') AS provider FROM jobs`).get() as { backend_id: string | null; provider: string };
   expect(row).toEqual({ backend_id: null, provider: 'local' });
-  expect(laneOf('audio_transcribe', row.provider)).toBe('files');
+  expect(laneOf('audio_transcribe', row.provider)).toBe('transcribe');
   expect(await settle(queued.body.job_ids[0])).toMatchObject({ status: 'done' });
   expect(recognized).toEqual([expect.objectContaining({ language: 'zh' })]);
 }, 60_000);
@@ -256,7 +284,9 @@ test('with FAL selected a transcript is still made on this computer, free, and n
   expect(queued.body).toMatchObject({ provider: 'local', estimate_usd: 0, files: [{ status: 'queued' }] });
   const row = db.prepare(`SELECT backend_id, json_extract(params_json, '$.routing.provider') AS provider, json_extract(params_json, '$.routing.model_id') AS model FROM jobs`).get();
   expect(row).toEqual({ backend_id: null, provider: 'local', model: 'whisper-large-v3-turbo' });
-  expect(laneOf('audio_transcribe', 'fal')).toBe('files');
+  expect(laneOf('audio_transcribe', 'fal')).toBe('transcribe');
+  // A transcript never waits behind an export: they are separate lanes.
+  expect(laneOf('assemble', 'local')).toBe('files');
   expect(await settle(queued.body.job_ids[0])).toMatchObject({ status: 'done', error: null });
   expect(recognized).toHaveLength(1);
   expect(falCalls).toEqual([]);
@@ -343,4 +373,109 @@ test('a transcript joins its segments, without spaces in Chinese, and keeps anno
     .toMatchObject({ text: '属虎的我是龙', language: 'zh', has_speech: true, segments: [{ start_s: 0.16, end_s: 0.8 }, { start_s: 0.8, end_s: 1.91 }] });
   expect(buildTranscript({ language: 'en', segments: [{ start_s: 0, end_s: 2, text: ' [Music] Hello there. ' }, { start_s: 2, end_s: 3, text: ' (applause)' }, { start_s: 3, end_s: 4, text: ' Bye.' }] }, made))
     .toMatchObject({ text: 'Hello there. Bye.', has_speech: true, non_speech_notes: ['music', 'applause'], segments: [{ text: 'Hello there.' }, { text: 'Bye.' }] });
+});
+
+/** A finished generation job of this project that landed `output`. */
+function landed(type: string, output: string, params: Record<string, unknown> = {}) {
+  const id = crypto.randomUUID();
+  const now = new Date().toISOString();
+  db.prepare(`INSERT INTO jobs (id, project_id, type, status, params_json, output_path, created_at, started_at, finished_at) VALUES (?, ?, ?, 'done', ?, ?, ?, ?, ?)`)
+    .run(id, projectId, type, JSON.stringify({ routing: { provider: 'local' }, ...params }), output, now, now, now);
+  return db.prepare('SELECT * FROM jobs WHERE id = ?').get(id) as any;
+}
+const transcriptJobs = () => db.prepare(`SELECT id, json_extract(params_json, '$.source') AS source FROM jobs WHERE type = 'audio_transcribe'`).all() as Array<{ id: string; source: string }>;
+
+test('a take or line is transcribed as it lands, so the agent\'s transcribe joins that job instead of queuing after the batch', async () => {
+  useLocal();
+  // Queueing ticks the worker at once: the recognizer is held so the transcript is still open when the op asks.
+  let release!: () => void;
+  hold = new Promise((resolve) => { release = resolve; });
+  const { transcribeLanded } = await import('../src/server/queue/auto-transcribe');
+  const jobId = await transcribeLanded(db, landed('video_generate', take('01-talk')));
+  expect(transcriptJobs()).toEqual([{ id: jobId, source: take('01-talk') }]);
+  // Asked for the same file, the op joins it rather than queuing a second.
+  expect((await ui('transcribe', { media: take('01-talk') })).body.files[0]).toMatchObject({ status: 'already_queued', job_id: jobId });
+  // Speech is heard too; music and sound effects are not.
+  expect(await transcribeLanded(db, landed('audio_tts', 'cut/audio/narration-01.wav'))).not.toBeNull();
+  expect(await transcribeLanded(db, landed('audio_generate', 'cut/audio/narration-01.wav'))).toBeNull();
+  expect(transcriptJobs()).toHaveLength(2);
+  release();
+  expect(await settle(jobId!)).toMatchObject({ status: 'done' });
+});
+
+test('a silent take, or a computer without Whisper, queues no transcript on landing, and the job that landed is untouched', async () => {
+  useLocal();
+  const { transcribeLanded } = await import('../src/server/queue/auto-transcribe');
+  await run('ffmpeg', ['-v', 'error', '-y', '-f', 'lavfi', '-i', 'color=c=gray:s=160x90:r=24', '-t', '1', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', join(shotDir('02-view'), 'takes', 'take-01.mp4')]);
+  const silent = landed('video_generate', take('02-view'));
+  expect(await transcribeLanded(db, silent)).toBeNull();
+  lacking = ['whisper-cli'];
+  expect(await transcribeLanded(db, landed('video_generate', take('01-talk')))).toBeNull();
+  expect(transcriptJobs()).toEqual([]);
+  expect(db.prepare('SELECT status FROM jobs WHERE id = ?').get(silent.id)).toEqual({ status: 'done' });
+});
+
+test('the worker queues the transcript when a take finishes', async () => {
+  useLocal();
+  const job = landed('video_generate', take('01-talk'));
+  db.prepare("UPDATE jobs SET status = 'running', finished_at = NULL WHERE id = ?").run(job.id);
+  const worker = getQueueWorker();
+  worker.finishJob(db, { ...job, status: 'running' }, 'done');
+  for (let tries = 0; tries < 100 && !transcriptJobs().length; tries++) await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(transcriptJobs()).toEqual([{ id: expect.any(String), source: take('01-talk') }]);
+});
+
+test('a line is heard in the language it was spoken in, and a forced language is never answered by a transcript heard in another', async () => {
+  useLocal();
+  const { transcribeLanded } = await import('../src/server/queue/auto-transcribe');
+  // Speech in Chinese is recognized as Chinese, not detected from a short clip.
+  heard['narration-01.wav'] = { language: 'zh', segments: [{ start_s: 0.1, end_s: 0.8, text: '请进' }] };
+  const spoken = await transcribeLanded(db, landed('audio_tts', 'cut/audio/narration-01.wav', { language_code: 'Chinese' }));
+  expect(await settle(spoken!)).toMatchObject({ status: 'done' });
+  expect(recognized.at(-1)).toMatchObject({ source: expect.stringContaining('narration-01.wav'), language: 'zh' });
+
+  // A take is detected; detection heard English.
+  heard[take('01-talk')] = line(' Come in.');
+  const detected = await transcribeLanded(db, landed('video_generate', take('01-talk')));
+  expect(await settle(detected!)).toMatchObject({ status: 'done' });
+  expect(recognized.at(-1)!.language).toBeUndefined();
+  expect((await ui('transcribe', { media: take('01-talk'), language: 'en' })).body.files[0]).toMatchObject({ status: 'exists' });
+  // Asked for Chinese, the English transcript is not the answer: it is heard again with the language forced.
+  const forced = (await ui('transcribe', { media: take('01-talk'), language: 'zh' })).body.files[0];
+  expect(forced.status).toBe('queued');
+  expect(await settle(forced.job_id)).toMatchObject({ status: 'done' });
+  expect(recognized.at(-1)).toMatchObject({ source: expect.stringContaining(take('01-talk')), language: 'zh' });
+});
+
+test('a forced language does not join an open transcript that was not asked for it', async () => {
+  useLocal();
+  let release!: () => void;
+  hold = new Promise((resolve) => { release = resolve; });
+  const { transcribeLanded } = await import('../src/server/queue/auto-transcribe');
+  const detected = await transcribeLanded(db, landed('video_generate', take('01-talk')));
+  const forced = (await ui('transcribe', { media: take('01-talk'), language: 'zh' })).body.files[0];
+  expect(forced).toMatchObject({ status: 'queued' });
+  expect(forced.job_id).not.toBe(detected);
+  // Without a language, the op joins the one already running.
+  expect((await ui('transcribe', { media: take('01-talk') })).body.files[0]).toMatchObject({ status: 'already_queued' });
+  release();
+  for (const id of [detected!, forced.job_id]) expect(await settle(id)).toMatchObject({ status: 'done' });
+});
+
+test('two transcripts run at once on this machine, and a third waits for a free slot', async () => {
+  useLocal();
+  let release!: () => void;
+  hold = new Promise((resolve) => { release = resolve; });
+  const queued = await ui('transcribe', { media: [take('01-talk'), take('02-view'), 'cut/audio/narration-01.wav'] });
+  expect(queued.body.job_ids).toHaveLength(3);
+  // A tick waits for the jobs it starts, which the held recognizer keeps running, so it is not awaited here.
+  for (let tries = 0; tries < 100 && recognized.length < 2; tries++) {
+    void getQueueWorker().tick();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  expect(recognized).toHaveLength(2);
+  release();
+  for (const id of queued.body.job_ids) expect(await settle(id)).toMatchObject({ status: 'done' });
+  expect(recognized).toHaveLength(3);
 });

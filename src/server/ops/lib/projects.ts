@@ -115,7 +115,7 @@ export interface DescribePage { total: number; offset: number; limit: number; ne
   id on every row, a JSON-string copy of `intent`, and thumbnail URLs that are
   the media URL plus a query. Removing them changes no value an agent can read.
 */
-const TRANSPORT_OMIT = new Set(['project_id', 'intent_json', 'thumb_path', 'primary_thumb_path']);
+const TRANSPORT_OMIT = new Set(['project_id', 'intent_json', 'thumb_path', 'primary_thumb_path', 'modified_ms', 'primary_thumb_modified_ms']);
 
 function compact(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(compact);

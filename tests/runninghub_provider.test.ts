@@ -32,8 +32,8 @@ it('is a provider of its own, not set up until a key is saved, with its own lane
   expect(listProviders(db).find((p) => p.provider === 'runninghub')).toMatchObject({ status: 'available' });
   expect(laneOf('video_generate', 'runninghub')).toBe('runninghub');
   expect(laneOf('image_generate', 'runninghub')).toBe('runninghub');
-  expect(getConcurrency(db).runninghub).toBe(5);
-  expect(laneConcurrency(db, 'runninghub')).toBe(5);
+  expect(getConcurrency(db).runninghub).toBe(3);
+  expect(laneConcurrency(db, 'runninghub')).toBe(3);
   expect(laneSlots('runninghub')).toBe(20);
   expect(setConcurrency(db, { runninghub: 20 }).runninghub).toBe(20);
   expect(laneConcurrency(db, 'runninghub')).toBe(20);

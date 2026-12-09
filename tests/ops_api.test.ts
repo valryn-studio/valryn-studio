@@ -232,6 +232,8 @@ test('the app deletes, unassigns stills, favorites and cancels only through the 
   // One job is canceled with cancel_jobs; the queue route only cancels everything or clears history.
   const { DELETE: queueDelete } = await import('../app/api/queue/route');
   expect((await queueDelete(new Request('http://127.0.0.1:3000/api/queue?jobId=x', { method: 'DELETE' }))).status).toBe(400);
+  // One project's Cancel all is cancel_jobs with all: true; the route only cancels across every project.
+  expect((await queueDelete(new Request(`http://127.0.0.1:3000/api/queue?all=1&projectId=${projectId}`, { method: 'DELETE' }))).status).toBe(400);
 });
 
 test('a script saved from an editor opened on an older script.md is refused, not written over the newer one', async () => {
@@ -257,4 +259,14 @@ test('every JSON answer names UTF-8, so text such as … reaches any client inta
   const described = await (await answers[1]).text();
   expect(described).toContain('…');
   expect(described).not.toContain('â€');
+});
+
+test('a body over the cap in bytes is refused, though it has fewer characters than the cap', async () => {
+  const { POST } = await import('../app/api/ops/[op]/route');
+  // 1.5 million three-byte characters: 4.5 MB, under the 4 MB cap only if counted as characters.
+  const body = JSON.stringify({ note: '字'.repeat(1_500_000) });
+  const response = await POST(new Request('http://127.0.0.1:3000/api/ops/get_studio_status', {
+    method: 'POST', headers: { host: '127.0.0.1:3000', 'content-type': 'application/json' }, body,
+  }), { params: Promise.resolve({ op: 'get_studio_status' }) });
+  expect(response.status).toBe(413);
 });

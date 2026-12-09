@@ -7,6 +7,7 @@ import { effectiveFavorite, findScannedShot, scanProject, SHOT_NOT_FOUND, type P
 import { allMedia, mediaId } from '../../project-fs/model';
 import { deferTrash, editProject, TrashRefusedError } from '../../project-fs/edit';
 import { readCut, subtitlePaths } from '../../project-fs/cut';
+import { findTake } from '../../project-fs/edit-assembly';
 import { exportCompanions } from '../../project-fs/export-series';
 import { resolveProjectPath } from '../../project-fs/paths';
 import { assignCutAudio, deleteShot, setPinnedTake, unassignGenerations } from '../../db/accessors/shots';
@@ -196,9 +197,13 @@ export async function pinTake(project: string, shotId: string, takeId: string | 
   const shot = findScannedShot(scan, shotId)?.shot;
   if (!shot) throw notFound(SHOT_NOT_FOUND);
   shotId = shot.data.id;
-  const take = takeId === null ? null : shot.media.find((media) => media.kind === 'video' &&
-    media.path.startsWith(`${shot.path}/takes/`) && (mediaId(scan.project!.id, media) === takeId || media.path === takeId));
-  if (takeId !== null && !take) throw notFound('Take does not belong to this shot.');
+  // A take is named as a cut item names one: media id, project path, path in the shot, or file name.
+  let take: ProjectMedia | null = null;
+  if (takeId !== null) {
+    try { take = findTake(scan, { shot: shotId, take: takeId }, 'The shot').take; } catch { take = null; }
+    if (take && !take.path.startsWith(`${shot.path}/takes/`)) take = null;
+  }
+  if (takeId !== null && !take) throw notFound(`${takeId} is not a take of this shot: give its media id, its project path, its path in the shot (takes/take-02.mp4) or its file name (take-02).`);
   setPinnedTake(shotId, take ? mediaId(scan.project.id, take) : null, db, scan.project.id);
   return { shot_id: shotId, take_id: take ? mediaId(scan.project.id, take) : null };
 }

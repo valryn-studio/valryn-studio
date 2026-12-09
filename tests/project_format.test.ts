@@ -63,3 +63,11 @@ test('path resolver refuses a root path replaced by a junction', async () => {
   await expect(resolveProjectPath(root, 'secret.json')).rejects.toThrow('moved or changed');
   await expect(resolveNewProjectPath(root, 'new.json')).rejects.toThrow('moved or changed');
 });
+
+test('path resolver refuses a colon, which names a drive or an alternate data stream', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'valryn-project-colon-'));
+  roots.push(root);
+  await writeFile(join(root, 'project.json'), '{}');
+  await expect(resolveNewProjectPath(root, 'project.json:hidden')).rejects.toThrow('relative to the project');
+  await expect(resolveProjectPath(root, 'media/a:b.png')).rejects.toThrow('relative to the project');
+});

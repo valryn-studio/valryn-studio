@@ -44,17 +44,27 @@ export function shotLineCheck(scan: ScannedProject, media: ProjectMedia, transcr
   return checkLine(shot.data.dialogue ?? [], transcript);
 }
 
-/** Whether a transcript times its words (made since word times were kept), or only its segments. */
-export const hasWordTimes = (transcript: Pick<Transcript, 'has_speech' | 'segments'>) =>
-  !transcript.has_speech || transcript.segments.some((segment) => segment.words?.length);
+/** Whether a transcript times its words on the file's own clock (made since they were), or only its segments. */
+export const hasWordTimes = (transcript: Pick<Transcript, 'has_speech' | 'segments' | 'words_on_file_clock'>) =>
+  !transcript.has_speech || (!!transcript.words_on_file_clock && transcript.segments.some((segment) => segment.words?.length));
+
+/**
+ * Whether a transcript was heard in the language asked for: any, when none is
+ * asked or none was heard. One recognized in another language (detected
+ * wrongly on a short line, say) is recognized again with the language forced.
+ */
+export const heardInLanguage = (transcript: Pick<Transcript, 'language'>, language: string | null | undefined) =>
+  !language || !transcript.language || transcript.language === language;
 
 /**
  * A transcript as an op or a job reports it: the file, what was heard, and the
  * shot's line check where there is one. Word times stay in the sidecar (the
- * beat sheet reads them); `word_times` says whether it has them.
+ * beat sheet reads them) unless `words` asks for them; `word_times` says
+ * whether it has them.
  */
-export function transcriptReport(scan: ScannedProject, media: ProjectMedia, transcript: Transcript) {
+export function transcriptReport(scan: ScannedProject, media: ProjectMedia, transcript: Transcript, options: { words?: boolean } = {}) {
   const check = shotLineCheck(scan, media, transcript);
-  const segments = transcript.segments.map(({ words: _words, ...segment }) => segment);
-  return { path: media.path, ...transcript, segments, word_times: hasWordTimes(transcript), ...(check ? { check } : {}) };
+  const timed = hasWordTimes(transcript);
+  const segments = transcript.segments.map(({ words, ...segment }) => (options.words && timed && words?.length ? { ...segment, words } : segment));
+  return { path: media.path, ...transcript, segments, word_times: timed, ...(check ? { check } : {}) };
 }

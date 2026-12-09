@@ -39,6 +39,7 @@ Thumbs.db
 .test-media/
 .test-cache/
 .test-feedback/
+.test-logs/
 
 # Python virtualenv for the Modal app — 76 MB of vendored packages
 modal/.venv/

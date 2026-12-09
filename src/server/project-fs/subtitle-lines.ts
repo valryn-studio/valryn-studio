@@ -42,6 +42,9 @@ export const LATIN_LINE_WIDTH = 21;
 // East Asian wide and full-width characters, which take a whole Chinese character's width.
 const WIDE = /[ᄀ-ᅟ⺀-〾ぁ-㏿㐀-䶿一-鿿ꀀ-꓏가-힣豈-﫿︰-﹏＀-｠￠-￦]|[\u{20000}-\u{3FFFD}]/u;
 
+/** Whether a text holds any wide (Chinese, Japanese, Korean) character; without one it is measured in Latin letters. */
+export const hasWideText = (text: string) => WIDE.test(text);
+
 /** A line's width in Chinese characters: a Latin letter, digit or space measures about half of one (0.47 in YaHei). */
 export function lineWidth(text: string): number {
   let width = 0;

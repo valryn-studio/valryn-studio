@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { findLook } from '../media/looks';
-import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { cutSchema, type CutCue, type CutFile, type CutSubtitles } from './format';
 import { parseProjectJson } from './json';
@@ -122,7 +122,8 @@ async function history(root: string, stack: 'undo' | 'redo') {
 async function push(root: string, stack: 'undo' | 'redo', state: CutState) {
   const { dir, names } = await history(root, stack);
   await mkdir(dir, { recursive: true });
-  await writeFile(path.join(dir, snapshotName()), JSON.stringify(state), 'utf8');
+  // Whole or not at all: a snapshot cut short by a crash would leave undo unreadable.
+  writeTextAtomicSync(path.join(dir, snapshotName()), JSON.stringify(state));
   for (const old of names.slice(0, Math.max(0, names.length + 1 - CUT_HISTORY_LIMIT))) await rm(path.join(dir, old), { force: true });
 }
 
@@ -141,13 +142,18 @@ async function clear(root: string, stack: 'undo' | 'redo') {
   for (const name of names) await rm(path.join(dir, name), { force: true });
 }
 
-function write(projectId: string, cut: CutFile) {
+/** The cut as it will be written, or a 400 naming what does not read. */
+function validCut(cut: CutFile): CutFile {
   const parsed = cutSchema.safeParse(cut);
   if (!parsed.success) {
     const issue = parsed.error.issues[0];
     throw Object.assign(new Error(`${issue.path.join('.') || 'cut'} ${issue.message}`), { status: 400 });
   }
-  editProject(projectId).writeJson(CUT_FILE, parsed.data as Record<string, unknown>);
+  return parsed.data as CutFile;
+}
+
+function write(projectId: string, cut: CutFile) {
+  editProject(projectId).writeJson(CUT_FILE, validCut(cut) as Record<string, unknown>);
 }
 
 /*
@@ -182,12 +188,12 @@ export interface CutEditContext {
  * lines follow what the edit moved; those of removed picture go with it and
  * are named in the result.
  */
-export async function editCut<T>(root: string, projectId: string, options: { base?: string; needsEdit?: boolean },
+export async function editCut<T>(root: string, projectId: string, options: { base?: string; needsEdit?: boolean; layersOnly?: boolean },
   change: (cut: CutFile, ctx: CutEditContext) => Promise<T> | T): Promise<{ result: T; base: string }> {
   return serially(root, () => editCutNow(root, projectId, options, change));
 }
 
-async function editCutNow<T>(root: string, projectId: string, options: { base?: string; needsEdit?: boolean },
+async function editCutNow<T>(root: string, projectId: string, options: { base?: string; needsEdit?: boolean; layersOnly?: boolean },
   change: (cut: CutFile, ctx: CutEditContext) => Promise<T> | T): Promise<{ result: T; base: string }> {
   const state = await readState(root);
   const before = state.text;
@@ -208,14 +214,19 @@ async function editCutNow<T>(root: string, projectId: string, options: { base?: 
     return found.lines;
   } };
   const placedBy = () => JSON.stringify([cut.edit, cut.cues]);
-  const was = read.length ? { key: placedBy(), languages: srtLanguages(cut), timeline: await resolved().catch(() => null) } : null;
+  // An edit of the layers moves no picture item or cue, so no subtitle line follows it and the cut need not be resolved first.
+  const was = read.length && !options.layersOnly ? { key: placedBy(), languages: srtLanguages(cut), timeline: await resolved().catch(() => null) } : null;
+  const placed = options.layersOnly ? placedBy() : null;
   let result = await change(cut, ctx);
+  if (placed !== null && placedBy() !== placed) throw new Error('A layer edit changed the picture or the cues.');
   const named = subtitlePaths(cut);
   // Skipping a scene moves no cue and no line, so bringing it back finds them where they were.
   if (was?.timeline && placedBy() !== was.key) {
     const removed = await followInto(root, read.filter((entry) => named.includes(entry.srt.path)), was.timeline, await resolved().catch(() => null), was.languages);
     if (removed.length && result && typeof result === 'object' && !Array.isArray(result)) result = { ...result, removed_subtitle_lines: removed };
   }
+  // Refused before any subtitles change: an edit that leaves the cut unreadable writes nothing.
+  validCut(cut);
   for (const { srt, lines } of read) {
     if (!named.includes(srt.path)) continue;
     const text = srtText([...lines].sort((a, b) => a.start - b.start || a.end - b.end));
@@ -447,21 +458,49 @@ export async function setMix(root: string, projectId: string, input: { lufs?: nu
 
 /** Change a cue's start, where it starts in its file, its level or fades, or its note. null returns a field to its kind's rule. */
 export async function updateCue(root: string, projectId: string, cueId: string, fields: CueFields, base?: string) {
-  if (fields.start_s !== undefined && !(Number.isFinite(fields.start_s) && fields.start_s >= 0)) throw Object.assign(new Error('Start must be 0 s or later.'), { status: 400 });
+  checkCueStart(fields);
+  return editCut(root, projectId, { base }, (cut) => applyCueFields(root, cut, cueId, fields));
+}
+
+/**
+ * Change several cues in one edit and one undo step. Every entry is checked
+ * as update_cue checks it; one that is refused refuses the whole edit, naming
+ * its cue, and nothing is written.
+ */
+export async function updateCues(root: string, projectId: string, entries: Array<{ cue_id: string; fields: CueFields }>, base?: string) {
+  const seen = new Set<string>();
+  for (const entry of entries) {
+    if (seen.has(entry.cue_id)) throw Object.assign(new Error(`Cue ${entry.cue_id} is named twice; give each cue once, with all its fields.`), { status: 400 });
+    seen.add(entry.cue_id);
+    checkCueStart(entry.fields, entry.cue_id);
+  }
   return editCut(root, projectId, { base }, async (cut) => {
-    const cue = cut.cues.find((entry) => entry.id === cueId) as Record<string, unknown> | undefined;
-    if (!cue) throw Object.assign(new Error('Cue not found in cut.json.'), { status: 404 });
-    if (fields.voice === 'clean' || fields.voice === 'effects') await requireCleanVersion(root, String(cue.path), fields.voice);
-    if (fields.language) cutLanguage(cut, fields.language);
-    if (fields.text && cue.kind !== 'narration') throw Object.assign(new Error('Only a narration cue carries text.'), { status: 400 });
-    for (const key of ['start_s', 'in_s', 'duration_s', 'gain_db', 'fade_in_s', 'fade_out_s', 'note', 'voice', 'text', 'language'] as const) {
-      const value = fields[key];
-      if (value === undefined) continue;
-      if (value === null || ((key === 'note' || key === 'text') && !String(value).trim()) || (key === 'voice' && value === 'original')) delete cue[key];
-      else cue[key] = key === 'start_s' || key === 'duration_s' ? at01(value as number) : key === 'note' || key === 'text' ? String(value).trim() : value;
+    const changed: CutCue[] = [];
+    for (const entry of entries) {
+      try { changed.push({ ...await applyCueFields(root, cut, entry.cue_id, entry.fields) }); }
+      catch (error) { throw Object.assign(new Error(`Cue ${entry.cue_id}: ${(error as Error).message} Nothing was changed.`), { status: (error as { status?: number }).status ?? 400 }); }
     }
-    return cue as CutCue;
+    return changed;
   });
+}
+
+function checkCueStart(fields: CueFields, cueId?: string) {
+  if (fields.start_s !== undefined && !(Number.isFinite(fields.start_s) && fields.start_s >= 0)) throw Object.assign(new Error(`${cueId ? `Cue ${cueId}: ` : ''}Start must be 0 s or later.`), { status: 400 });
+}
+
+async function applyCueFields(root: string, cut: CutFile, cueId: string, fields: CueFields): Promise<CutCue> {
+  const cue = cut.cues.find((entry) => entry.id === cueId) as Record<string, unknown> | undefined;
+  if (!cue) throw Object.assign(new Error('Cue not found in cut.json.'), { status: 404 });
+  if (fields.voice === 'clean' || fields.voice === 'effects') await requireCleanVersion(root, String(cue.path), fields.voice);
+  if (fields.language) cutLanguage(cut, fields.language);
+  if (fields.text && cue.kind !== 'narration') throw Object.assign(new Error('Only a narration cue carries text.'), { status: 400 });
+  for (const key of ['start_s', 'in_s', 'duration_s', 'gain_db', 'fade_in_s', 'fade_out_s', 'note', 'voice', 'text', 'language'] as const) {
+    const value = fields[key];
+    if (value === undefined) continue;
+    if (value === null || ((key === 'note' || key === 'text') && !String(value).trim()) || (key === 'voice' && value === 'original')) delete cue[key];
+    else cue[key] = key === 'start_s' || key === 'duration_s' ? at01(value as number) : key === 'note' || key === 'text' ? String(value).trim() : value;
+  }
+  return cue as CutCue;
 }
 
 /**
