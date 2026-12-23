@@ -17,25 +17,33 @@
   checked for remote references; this is the backstop.
 */
 
-import { installNetworkFence } from './motion-fence.mjs';
+import { installNetworkFence } from "./motion-fence.mjs";
 
 const config = JSON.parse(process.argv[2]);
 const refused = installNetworkFence();
 const say = (message) => process.stdout.write(`${JSON.stringify(message)}\n`);
 
-
-const { createRenderJob, executeRenderJob } = await import('@hyperframes/producer');
+const { createRenderJob, executeRenderJob } = await import("@hyperframes/producer");
 
 try {
   const job = createRenderJob({
-    fps: { num: config.fps, den: 1 }, quality: config.quality, format: config.format, strictness: 'strict',
-    entryFile: config.entry, variables: config.variables ?? {}, workers: config.workers ?? 1, logger: { debug() {}, info() {}, warn() {}, error() {} },
+    fps: { num: config.fps, den: 1 },
+    quality: config.quality,
+    format: config.format,
+    strictness: "strict",
+    entryFile: config.entry,
+    variables: config.variables ?? {},
+    workers: config.workers ?? 1,
+    logger: { debug() {}, info() {}, warn() {}, error() {} },
   });
   let last = 0;
   await executeRenderJob(job, config.root, config.output, (state) => {
-    const raw = typeof state?.progress === 'number' ? state.progress : null;
+    const raw = typeof state?.progress === "number" ? state.progress : null;
     const fraction = raw === null ? null : raw > 1 ? raw / 100 : raw;
-    if (fraction !== null && fraction - last >= 0.05) { last = fraction; say({ progress: fraction }); }
+    if (fraction !== null && fraction - last >= 0.05) {
+      last = fraction;
+      say({ progress: fraction });
+    }
   });
   say({ done: true, refused });
   process.exit(0);

@@ -1,8 +1,9 @@
 import { NextResponse } from "next/server";
-import { clampDuration, DEFAULT_DURATION_S } from "@/src/server/comfy/dims";
-import { listShots, createShot, getShot } from "@/src/server/db/accessors/shots";
-import { listScenes, createScene } from "@/src/server/db/accessors/scenes";
+import { clampDuration, DEFAULT_DURATION_S } from "@/src/media/dims";
+import { listShots, createShot, getShot } from "@/src/server/project/shots";
+import { listScenes, createScene } from "@/src/server/project/scenes";
 import { projectModel } from "@/src/server/project-fs/model";
+import { routeError } from "@/src/server/route-error";
 
 export async function GET(request: Request, { params }: { params: Promise<{ id: string }> }) {
   try {
@@ -12,8 +13,8 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
 
     const shots = listShots(id, sceneId);
     return NextResponse.json({ shots });
-  } catch (error: any) {
-    return NextResponse.json({ error: error.message }, { status: error.status || 500 });
+  } catch (error) {
+    return routeError(error);
   }
 }
 
@@ -24,7 +25,8 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
 
     let sceneId = body.scene_id;
     if (sceneId) {
-      if (!projectModel(id)?.scenes.some((scene) => scene.id === sceneId)) return NextResponse.json({ error: "Scene not found in this project" }, { status: 404 });
+      if (!projectModel(id)?.scenes.some((scene) => scene.id === sceneId))
+        return NextResponse.json({ error: "Scene not found in this project" }, { status: 404 });
     }
     if (!sceneId) {
       // Find default or first scene
@@ -63,7 +65,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     */
 
     return NextResponse.json({ shot: getShot(shot.id, undefined, id) }, { status: 201 });
-  } catch (error: any) {
-    return NextResponse.json({ error: error.message }, { status: error.status || 500 });
+  } catch (error) {
+    return routeError(error);
   }
 }

@@ -14,4 +14,4 @@ export const refused = (message: string) => opError(400, message);
 /** What the request names is not in this project. */
 export const notFound = (message: string) => opError(404, message);
 /** The request clashes with the project's current state, such as work still queued. */
-export const conflict = (message: string) => opError(409, message);
+export const conflict = (message: string, data?: Record<string, unknown>) => opError(409, message, data);

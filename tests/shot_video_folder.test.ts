@@ -4,10 +4,11 @@ import { migrate } from "../src/server/db/migrate";
 import fs from "node:fs";
 import path from "node:path";
 import { createProject, projectRoot, writeProjectMedia } from "./helpers/project";
-import { getShot } from "../src/server/db/accessors/shots";
+import { getShot } from "../src/server/project/shots";
 import { projectModel } from "../src/server/project-fs/model";
-import { createScene } from "../src/server/db/accessors/scenes";
-import { createShot, listProjectVideos, listShots, setPinnedTake } from "../src/server/db/accessors/shots";
+import { createScene } from "../src/server/project/scenes";
+import { createShot, listShots, setPinnedTake } from "../src/server/project/shots";
+import { listProjectVideos } from "../src/server/project/media-library";
 
 /**
  * A shot's videos are a folder, and the newest one is what the scene uses.
@@ -35,7 +36,9 @@ const v = (name: string) => ids[name];
 
 function addVideo(name: string, options: { shot?: string | null; at?: string } = {}) {
   const created = options.at ?? new Date(Date.now() + Number(name.replace(/\D/g, "") || 0) * 1000).toISOString();
-  const folder = options.shot ? `${projectModel(projectId, db)!.shots.find((shot) => shot.id === options.shot)!.folder}/takes` : "unassigned/videos";
+  const folder = options.shot
+    ? `${projectModel(projectId, db)!.shots.find((shot) => shot.id === options.shot)!.folder}/takes`
+    : "unassigned/videos";
   const written = writeProjectMedia(projectId, `${folder}/${name}.mp4`, { created_at: created }, { db });
   ids[name] = written.id;
   paths[name] = written.path;
@@ -72,7 +75,10 @@ describe("the newest clip is the one the scene uses", () => {
     addVideo("g1", { shot: shotId });
     addVideo("g2", { shot: shotId });
 
-    const kept = projectModel(projectId, db)!.generations.filter((item) => item.shot_id === shotId).map((item) => item.id).sort();
+    const kept = projectModel(projectId, db)!
+      .generations.filter((item) => item.shot_id === shotId)
+      .map((item) => item.id)
+      .sort();
     expect(kept).toEqual([ids.g1, ids.g2].sort());
   });
 

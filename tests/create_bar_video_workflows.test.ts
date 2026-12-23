@@ -1,7 +1,18 @@
 import { describe, it, expect } from "vitest";
-import { speechEnginesOffered, selectedVideoWorkflow, videoWorkflowOptions, workflowChoice } from "../components/workspace/create-bar/video-workflows";
+import {
+  musicEnginesOffered,
+  speechEnginesOffered,
+  selectedVideoWorkflow,
+  videoWorkflowOptions,
+  workflowChoice,
+} from "../components/workspace/create-bar/video-workflows";
 
-const seedance = { id: "seedance-2-5", name: "Seedance 2.5", runtime: "fal" as const, conditioning: ["frames", "references"] as Array<"frames" | "references"> };
+const seedance = {
+  id: "seedance-2-5",
+  name: "Seedance 2.5",
+  runtime: "fal" as const,
+  conditioning: ["frames", "references"] as Array<"frames" | "references">,
+};
 
 describe("Create bar video workflow menu", () => {
   it("offers each H3 generator, followed off FAL by its Turbo build", () => {
@@ -59,9 +70,15 @@ describe("Create bar speech engines", () => {
 describe("Create bar workflow choice", () => {
   const still = { id: "flux-still", name: "Flux Still", runtime: "fal" as const };
   const base = {
-    isVideoMode: true, isImageMode: false, provider: "fal", modelLabel: "Built-in",
-    videoWorkflows: [seedance], imageWorkflows: [still],
-    selectedWorkflowId: null, selectedImageWorkflowId: null, generatorKind: "frames" as const,
+    isVideoMode: true,
+    isImageMode: false,
+    provider: "fal",
+    modelLabel: "Built-in",
+    videoWorkflows: [seedance],
+    imageWorkflows: [still],
+    selectedWorkflowId: null,
+    selectedImageWorkflowId: null,
+    generatorKind: "frames" as const,
   };
 
   it("renders video with the built-in model until a plugin is picked", () => {
@@ -80,9 +97,13 @@ describe("Create bar workflow choice", () => {
 
   it("offers stills a menu led by the built-in model, with Turbo off FAL", () => {
     const stills = { ...base, isVideoMode: false, isImageMode: true };
-    expect(workflowChoice({ ...stills, imageWorkflows: [] })).toMatchObject({ showMenu: false, chipLabel: "Built-in", activeImageWorkflow: null });
+    expect(workflowChoice({ ...stills, imageWorkflows: [] })).toMatchObject({
+      showMenu: false,
+      chipLabel: "Built-in",
+      activeImageWorkflow: null,
+    });
     const local = workflowChoice({ ...stills, provider: "local", imageWorkflows: [], turbo: true });
-    expect(local.options.map((o) => o.name)).toEqual(["Built-in", "Built-in Turbo", "Krea 2 Turbo"]);
+    expect(local.options.map((o) => o.name)).toEqual(["Built-in", "Built-in Turbo"]);
     expect(local).toMatchObject({ showMenu: true, chipLabel: "Built-in Turbo" });
     const choice = workflowChoice({ ...stills, selectedImageWorkflowId: "flux-still" });
     expect(choice.options[0].name).toBe("Built-in");
@@ -101,8 +122,31 @@ describe("Create bar workflow choice", () => {
     expect(workflowChoice({ ...speech, speechEngines: ["breeze"] }).options.map((o) => o.name)).toEqual(["Qwen3-TTS", "Breeze TTS 2"]);
   });
 
+  it("offers music ACE Music Flash and YuE2 on Local and Modal, and neither on FAL or RunningHub", () => {
+    expect(musicEnginesOffered({ audioKind: "music", provider: "local" })).toEqual(["ace", "yue2"]);
+    expect(musicEnginesOffered({ audioKind: "music", provider: "modal" })).toEqual(["ace", "yue2"]);
+    expect(musicEnginesOffered({ audioKind: "music", provider: "fal" })).toEqual([]);
+    expect(musicEnginesOffered({ audioKind: "music", provider: "runninghub" })).toEqual([]);
+    expect(musicEnginesOffered({ audioKind: "speech", provider: "local" })).toEqual([]);
+    const music = { ...base, isVideoMode: false, isImageMode: false, provider: "local", modelLabel: "ACE Music Flash" };
+    const ace = workflowChoice({ ...music, musicEngines: ["ace", "yue2"], musicEngine: "ace" });
+    expect(ace.options.map((o) => [o.name, o.musicEngine])).toEqual([
+      ["ACE Music Flash", "ace"],
+      ["YuE2", "yue2"],
+    ]);
+    expect(ace).toMatchObject({ showMenu: true, chipLabel: "ACE Music Flash" });
+    // The project's YuE2 is where the chip starts.
+    expect(workflowChoice({ ...music, musicEngines: ["ace", "yue2"], musicEngine: "yue2" }).chipLabel).toBe("YuE2");
+    expect(workflowChoice({ ...music, provider: "modal", musicEngines: ["ace", "yue2"], musicEngine: "ace" })).toMatchObject({
+      showMenu: true,
+      chipLabel: "ACE Music Flash",
+    });
+  });
+
   it("ignores a plugin picked for another kind or provider", () => {
-    expect(workflowChoice({ ...base, isVideoMode: false, isImageMode: false, selectedWorkflowId: "seedance-2-5" }).activeWorkflow).toBeNull();
+    expect(
+      workflowChoice({ ...base, isVideoMode: false, isImageMode: false, selectedWorkflowId: "seedance-2-5" }).activeWorkflow,
+    ).toBeNull();
     expect(workflowChoice({ ...base, selectedWorkflowId: "gone" }).activeWorkflow).toBeNull();
   });
 });

@@ -1,6 +1,6 @@
-import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
-import { ffmpegPath } from './ffmpeg';
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+import { ffmpegPath } from "./ffmpeg";
 
 const run = promisify(execFile);
 
@@ -16,12 +16,12 @@ const run = promisify(execFile);
   libx264, and NVENC is not tried again for NVENC_RETRY_MS.
 */
 
-export type ExportEncoder = 'h264_nvenc' | 'libx264';
+export type ExportEncoder = "h264_nvenc" | "libx264";
 
 /** Each encoder's arguments, at the settings measured to look the same. */
 export const ENCODER_ARGS: Record<ExportEncoder, string[]> = {
-  libx264: ['-c:v', 'libx264', '-preset', 'fast', '-crf', '18'],
-  h264_nvenc: ['-c:v', 'h264_nvenc', '-preset', 'p5', '-tune', 'hq', '-rc', 'vbr', '-cq', '21', '-b:v', '0'],
+  libx264: ["-c:v", "libx264", "-preset", "fast", "-crf", "18"],
+  h264_nvenc: ["-c:v", "h264_nvenc", "-preset", "p5", "-tune", "hq", "-rc", "vbr", "-cq", "21", "-b:v", "0"],
 };
 
 /**
@@ -34,7 +34,7 @@ export const NVENC_AT_ONCE = 3;
 
 /** How many of an export's encodes run at once with `encoder`, given what the CPU allows (`cpu`). */
 export function encodesAtOnce(encoder: ExportEncoder, cpu: number): number {
-  return encoder === 'h264_nvenc' ? Math.min(cpu, NVENC_AT_ONCE) : cpu;
+  return encoder === "h264_nvenc" ? Math.min(cpu, NVENC_AT_ONCE) : cpu;
 }
 
 const NVENC_RETRY_MS = 10 * 60_000;
@@ -46,17 +46,23 @@ let nvenc: { works: boolean; at: number } | null = null;
  */
 export async function exportEncoder(): Promise<ExportEncoder> {
   const forced = process.env.VALRYN_EXPORT_ENCODER;
-  if (forced === 'libx264' || forced === 'h264_nvenc') return forced;
-  if (nvenc && (nvenc.works || Date.now() - nvenc.at < NVENC_RETRY_MS)) return nvenc.works ? 'h264_nvenc' : 'libx264';
-  const works = await run(ffmpegPath(), ['-v', 'error', '-f', 'lavfi', '-i', 'color=c=black:s=256x144:r=24:d=0.2', ...ENCODER_ARGS.h264_nvenc, '-f', 'null', '-'], { timeout: 20_000 })
-    .then(() => true, () => false);
+  if (forced === "libx264" || forced === "h264_nvenc") return forced;
+  if (nvenc && (nvenc.works || Date.now() - nvenc.at < NVENC_RETRY_MS)) return nvenc.works ? "h264_nvenc" : "libx264";
+  const works = await run(
+    ffmpegPath(),
+    ["-v", "error", "-f", "lavfi", "-i", "color=c=black:s=256x144:r=24:d=0.2", ...ENCODER_ARGS.h264_nvenc, "-f", "null", "-"],
+    { timeout: 20_000 },
+  ).then(
+    () => true,
+    () => false,
+  );
   nvenc = { works, at: Date.now() };
-  return works ? 'h264_nvenc' : 'libx264';
+  return works ? "h264_nvenc" : "libx264";
 }
 
 /** Whether an FFmpeg failure was NVENC's own (no session, no device, no memory), which libx264 would not hit. */
 export function isNvencFailure(error: unknown): boolean {
-  const text = String((error as { stderr?: unknown })?.stderr ?? '');
+  const text = String((error as { stderr?: unknown })?.stderr ?? "");
   return /\[h264_nvenc @|OpenEncodeSession|NVENC|nvEnc|No capable devices|CUDA/i.test(text);
 }
 

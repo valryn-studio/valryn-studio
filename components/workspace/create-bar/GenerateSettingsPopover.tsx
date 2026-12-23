@@ -1,12 +1,7 @@
 import React from "react";
-import {
-  ASPECT_RATIOS,
-  IMAGE_QUALITIES,
-  MAX_DURATION_S,
-  MIN_DURATION_S,
-} from "@/src/server/comfy/dims";
+import { ASPECT_RATIOS, IMAGE_QUALITIES, MAX_DURATION_S, MIN_DURATION_S } from "@/src/media/dims";
 import { Segmented } from "./Segmented";
-import { ENDPOINT_FIXTURES, FAL_ENDPOINTS } from "@/src/server/providers/fixtures";
+import { ENDPOINT_FIXTURES, FAL_ENDPOINTS } from "@/src/providers/fixtures";
 import { useT } from "@/src/i18n";
 
 const FAL_VIDEO_MIN_DURATION_S = ENDPOINT_FIXTURES[FAL_ENDPOINTS.videoReference].supportedParams.durationRangeS![0];
@@ -24,7 +19,6 @@ export const qualityLabel = (value: string) => (value === "2K" ? "1440p" : value
 export function GenerateSettingsPopover({
   isVideoMode,
   isFal,
-  providerKind,
   videoQualities,
   falImageResolution,
   onFalImageResolutionChange,
@@ -34,7 +28,6 @@ export function GenerateSettingsPopover({
   onAspectChange,
   qualityValue,
   onQualityChange,
-  priceText,
   duration,
   frameCount,
   onDurationChange,
@@ -44,7 +37,6 @@ export function GenerateSettingsPopover({
 }: {
   isVideoMode: boolean;
   isFal: boolean;
-  providerKind: "fal" | "local" | "modal" | "runninghub";
   /** The video tiers this provider and workflow render (`videoQualityOptions`). */
   videoQualities: Array<{ value: string; label: string }>;
   falImageResolution: "1080p" | "2K";
@@ -55,7 +47,6 @@ export function GenerateSettingsPopover({
   onAspectChange: (value: string) => void;
   qualityValue: string;
   onQualityChange: (value: string) => void;
-  priceText: string;
   duration: number;
   frameCount: number;
   onDurationChange: (seconds: number) => void;
@@ -67,7 +58,9 @@ export function GenerateSettingsPopover({
   const t = useT();
   const minimumDuration = workflowDurationS
     ? Math.max(MIN_DURATION_S, Math.ceil(workflowDurationS[0]))
-    : isFal ? FAL_VIDEO_MIN_DURATION_S : MIN_DURATION_S;
+    : isFal
+      ? FAL_VIDEO_MIN_DURATION_S
+      : MIN_DURATION_S;
   const maximumDuration = workflowDurationS ? Math.min(MAX_DURATION_S, Math.floor(workflowDurationS[1])) : MAX_DURATION_S;
   return (
     <div className="absolute bottom-full right-0 mb-2 w-60 p-2.5 rounded-2xl bg-surface-2 border border-hairline shadow-2xl space-y-2.5 z-50">
@@ -118,26 +111,15 @@ export function GenerateSettingsPopover({
       {/* Video tiers on every provider; Local/Modal image tiers (FAL's are above). */}
       {isVideoMode ? (
         <Segmented options={videoQualities} value={qualityValue} onChange={onQualityChange} />
-      ) : !isFal && (
-        <Segmented
-          options={IMAGE_QUALITIES.map((q) => ({ value: q, label: qualityLabel(q) }))}
-          value={qualityValue}
-          onChange={onQualityChange}
-        />
+      ) : (
+        !isFal && (
+          <Segmented
+            options={IMAGE_QUALITIES.map((q) => ({ value: q, label: qualityLabel(q) }))}
+            value={qualityValue}
+            onChange={onQualityChange}
+          />
+        )
       )}
-
-      {/* Local has no provider charge. Modal and RunningHub show the forecast intake reserves,
-          bounded from measured jobs of the same model; unknown until one exists. */}
-      <div className="px-2 py-1.5 rounded-lg bg-surface-1 text-xs text-ink-dim flex items-center justify-between border border-hairline">
-        <span>{t("createBar.price")}</span>
-        <span className="text-ink font-medium">
-          {isFal || providerKind === "modal" || providerKind === "runninghub"
-            ? priceText
-            : providerKind === "local"
-            ? t("createBar.priceLocal")
-            : t("createBar.estimateUnavailable")}
-        </span>
-      </div>
 
       {/* Duration: Local and Modal from 2 s, FAL from its endpoint's minimum. */}
       {isVideoMode && (

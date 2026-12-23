@@ -13,8 +13,19 @@ afterEach(() => cleanup());
 */
 function Harness({ onChange, allowEmpty = false }: { onChange: (value: number | null) => void; allowEmpty?: boolean }) {
   const [value, setValue] = useState<number | null>(2);
-  return <IntegerInput aria-label="Jobs" min={1} max={8} allowEmpty={allowEmpty} value={value}
-    onChange={(next) => { onChange(next); setValue(next); }} />;
+  return (
+    <IntegerInput
+      aria-label="Jobs"
+      min={1}
+      max={8}
+      allowEmpty={allowEmpty}
+      value={value}
+      onChange={(next) => {
+        onChange(next);
+        setValue(next);
+      }}
+    />
+  );
 }
 
 it("is a text field with no spinner and takes digits only", () => {

@@ -1,4 +1,5 @@
-import { saveAudioNode } from './save-audio';
+import { saveAudioNode } from "./save-audio";
+import { FOLEY_DURATION_RANGE_S } from "../../../media/dims";
 
 /*
   Hunyuan Video Foley, the sound effects model on Local and Modal, through phazei's
@@ -25,11 +26,9 @@ import { saveAudioNode } from './save-audio';
 */
 
 /** Files under ComfyUI's models/foley/, from phazei/HunyuanVideo-Foley. */
-export const FOLEY_MODEL_FILE = 'hunyuanvideo_foley_fp8_e4m3fn.safetensors';
-export const FOLEY_VAE_FILE = 'vae_128d_48k_fp16.safetensors';
-export const FOLEY_SYNCHFORMER_FILE = 'synchformer_state_dict_fp16.safetensors';
-/** The shortest and longest the sampler renders, in seconds. */
-export const FOLEY_DURATION_RANGE_S: [number, number] = [1, 60];
+export const FOLEY_MODEL_FILE = "hunyuanvideo_foley_fp8_e4m3fn.safetensors";
+export const FOLEY_VAE_FILE = "vae_128d_48k_fp16.safetensors";
+export const FOLEY_SYNCHFORMER_FILE = "synchformer_state_dict_fp16.safetensors";
 
 export interface HunyuanFoleyGraphInput {
   prompt: string;
@@ -40,36 +39,36 @@ export interface HunyuanFoleyGraphInput {
 
 export function buildHunyuanFoleyGraph(input: HunyuanFoleyGraphInput): Record<string, any> {
   const { prompt } = input;
-  if (!prompt.trim()) throw new Error('Hunyuan Video Foley requires a prompt.');
+  if (!prompt.trim()) throw new Error("Hunyuan Video Foley requires a prompt.");
   const [shortest, longest] = FOLEY_DURATION_RANGE_S;
   if (!(input.duration >= shortest && input.duration <= longest)) {
     throw new Error(`Hunyuan Video Foley renders ${shortest} to ${longest} s; asked for ${input.duration} s.`);
   }
   const sampler: Record<string, any> = {
-    hunyuan_model: ['10', 0],
-    hunyuan_deps: ['11', 0],
+    hunyuan_model: ["10", 0],
+    hunyuan_deps: ["11", 0],
     frame_rate: 24,
     duration: input.duration,
     prompt,
-    negative_prompt: '',
+    negative_prompt: "",
     cfg_scale: 4.5,
     steps: 50,
-    sampler: 'euler',
+    sampler: "euler",
     batch_size: 1,
     seed: input.seed,
     force_offload: true,
   };
   const graph: Record<string, any> = {
-    '10': { class_type: 'HunyuanModelLoader', inputs: { model_name: FOLEY_MODEL_FILE, precision: 'bf16', quantization: 'auto' } },
-    '11': { class_type: 'HunyuanDependenciesLoader', inputs: { vae_name: FOLEY_VAE_FILE, synchformer_name: FOLEY_SYNCHFORMER_FILE } },
-    '30': { class_type: 'HunyuanFoleySampler', inputs: sampler },
-    '40': saveAudioNode(['30', 0], 'Valryn_SFX'),
+    "10": { class_type: "HunyuanModelLoader", inputs: { model_name: FOLEY_MODEL_FILE, precision: "bf16", quantization: "auto" } },
+    "11": { class_type: "HunyuanDependenciesLoader", inputs: { vae_name: FOLEY_VAE_FILE, synchformer_name: FOLEY_SYNCHFORMER_FILE } },
+    "30": { class_type: "HunyuanFoleySampler", inputs: sampler },
+    "40": saveAudioNode(["30", 0], "Valryn_SFX"),
   };
   if (input.sourceVideoPath) {
-    graph['20'] = { class_type: 'LoadVideo', inputs: { file: input.sourceVideoPath } };
-    graph['21'] = { class_type: 'GetVideoComponents', inputs: { video: ['20', 0] } };
-    sampler.image = ['21', 0];
-    sampler.frame_rate = ['21', 2];
+    graph["20"] = { class_type: "LoadVideo", inputs: { file: input.sourceVideoPath } };
+    graph["21"] = { class_type: "GetVideoComponents", inputs: { video: ["20", 0] } };
+    sampler.image = ["21", 0];
+    sampler.frame_rate = ["21", 2];
   }
   return graph;
 }

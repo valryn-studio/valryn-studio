@@ -15,7 +15,6 @@ import { formatSize } from "./units";
   being wired into each control, so every way of generating gets it.
 */
 
-
 export function MissingModelsDialog({ onOpenModels }: { onOpenModels: () => void }) {
   const t = useT();
   const [missing, setMissing] = useState<MissingModels[] | null>(null);
@@ -38,7 +37,12 @@ export function MissingModelsDialog({ onOpenModels }: { onOpenModels: () => void
     >
       <div className="flex items-center justify-between pb-2 border-b border-hairline">
         <h3 className="text-base font-light text-ink">{t("missingModels.title")}</h3>
-        <button type="button" aria-label={t("common.close")} onClick={close} className="text-ink-faint hover:text-ink p-1 rounded-full hover:bg-surface-2">
+        <button
+          type="button"
+          aria-label={t("common.close")}
+          onClick={close}
+          className="text-ink-faint hover:text-ink p-1 rounded-full hover:bg-surface-2"
+        >
           <Icon.close size={16} strokeWidth={ICON_STROKE} />
         </button>
       </div>

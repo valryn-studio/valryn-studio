@@ -62,7 +62,6 @@ describe("local security boundaries", () => {
     expect(isStoredProjectMediaPath("/data/assets/p2/clip.mp4", "p1")).toBe(false);
     expect(isStoredProjectMediaPath("/data/assets/p1/../p2/clip.mp4", "p1")).toBe(false);
   });
-
 });
 
 /*
@@ -102,7 +101,7 @@ describe("credentials never reach the browser", () => {
         new Request("http://localhost/api/settings", {
           method: "PATCH",
           body: JSON.stringify({ [key]: `${key}-brand-new-secret` }),
-        })
+        }),
       );
       const body = await res.json();
 
@@ -125,7 +124,7 @@ describe("credentials never reach the browser", () => {
       new Request("http://localhost/api/settings", {
         method: "PATCH",
         body: JSON.stringify({ unlisted_setting: "definitely-changed", not_a_real_setting: "x" }),
-      })
+      }),
     );
 
     expect(res.status).toBe(400);

@@ -30,7 +30,10 @@ export function yue2ScoreRecord(planned: string): YuE2ScoreRecord {
 /** The music prompt for a recorded score, from the job's own style, lyrics, length and seed. */
 export function yue2RenderGraph(params: any, record: YuE2ScoreRecord): Record<string, any> {
   return buildYuE2Graph({
-    style: params.prompt, lyrics: params.lyrics ?? "", duration: params.duration_s, seed: params.seed,
+    style: params.prompt,
+    lyrics: params.lyrics ?? "",
+    duration: params.duration_s,
+    seed: params.seed,
     abc: { score: record.instrumental, mode: record.mode },
   });
 }
@@ -41,4 +44,5 @@ export function yue2RenderGraph(params: any, record: YuE2ScoreRecord): Record<st
  * Modal renders YuE2 music with lyrics only. Refused, never rendered as one
  * pass that would sing, and never sent to another provider in its place.
  */
-export const MODAL_INSTRUMENTAL_REFUSAL = 'On Modal, YuE2 renders music with lyrics. An instrumental is two renders in one job (the planner, then its score), which Modal does not run yet. Write lyrics, or choose Local or FAL.AI and ask again.';
+export const MODAL_INSTRUMENTAL_REFUSAL =
+  "On Modal, YuE2 renders music with lyrics. An instrumental is two renders in one job (the planner, then its score), which Modal does not run yet. Write lyrics, or choose Local or FAL.AI and ask again.";

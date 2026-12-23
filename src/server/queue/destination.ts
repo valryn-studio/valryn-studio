@@ -31,14 +31,9 @@ export function coerceImageRole(role: unknown): ImageRole {
   return (IMAGE_ROLES as readonly string[]).includes(role as string) ? (role as ImageRole) : "view";
 }
 
-export const IMAGE_DESTINATION_ERROR =
-  "Image generation requires an asset_id, or sketch: true to file into the Media library.";
+export const IMAGE_DESTINATION_ERROR = "Image generation requires an asset_id, or sketch: true to file into the Media library.";
 
-export function resolveImageDestination(params: {
-  asset_id?: string | null;
-  sketch?: boolean;
-  role?: unknown;
-}): ImageDestination | null {
+export function resolveImageDestination(params: { asset_id?: string | null; sketch?: boolean; role?: unknown }): ImageDestination | null {
   const role = coerceImageRole(params.role);
   if (params.asset_id) return { asset_id: params.asset_id, media_library: false, role };
   if (params.sketch) return { asset_id: null, media_library: true, role };

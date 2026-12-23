@@ -20,7 +20,6 @@ import {
   ClipboardPaste,
   Film,
   Frame,
-  LayoutGrid,
   Grid2x2,
   Grid3x3,
   Crop,
@@ -59,8 +58,10 @@ import {
   Layers,
   Zap,
   Check,
+  SquareCheck,
   Star,
   Heart,
+  History,
   Info,
   X,
   Bot,
@@ -83,23 +84,23 @@ export const ReusePromptIcon = React.forwardRef<
   React.SVGProps<SVGSVGElement> & { size?: number | string; strokeWidth?: number | string }
 >(function ReusePromptIcon({ size = 24, strokeWidth = 2, className, ...props }, ref) {
   return (
-  <svg
-    ref={ref}
-    xmlns="http://www.w3.org/2000/svg"
-    width={size}
-    height={size}
-    viewBox="0 0 24 24"
-    fill="none"
-    stroke="currentColor"
-    strokeWidth={strokeWidth}
-    strokeLinecap="round"
-    strokeLinejoin="round"
-    className={className}
-    {...props}
-  >
-    <path d="M9 14 4 19l5 5" />
-    <path d="M4 19h11a5.5 5.5 0 0 0 5.5-5.5v0a5.5 5.5 0 0 0-5.5-5.5H7" />
-  </svg>
+    <svg
+      ref={ref}
+      xmlns="http://www.w3.org/2000/svg"
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={strokeWidth}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className={className}
+      {...props}
+    >
+      <path d="M9 14 4 19l5 5" />
+      <path d="M4 19h11a5.5 5.5 0 0 0 5.5-5.5v0a5.5 5.5 0 0 0-5.5-5.5H7" />
+    </svg>
   );
 }) as unknown as LucideIcon;
 (ReusePromptIcon as any).displayName = "ReusePromptIcon";
@@ -179,6 +180,7 @@ export const Icon = {
   star: Star,
   heart: Heart,
   favorite: Heart,
+  history: History,
   info: Info,
 
   // Status
@@ -186,6 +188,7 @@ export const Icon = {
   locked: Lock,
   unlocked: LockOpen,
   check: Check,
+  select: SquareCheck,
   arrow: ArrowRight,
   arrowRight: ArrowRight,
   chevron: ChevronDown,
@@ -204,8 +207,6 @@ export const Icon = {
   /** Large and small cards in a media library. */
   cardsLarge: Grid2x2,
   cardsSmall: Grid3x3,
-  /** The Canvas: the whole film on one page. */
-  canvas: LayoutGrid,
   /** Swap the two frame anchors — Flow's start/end exchange. */
   swap: ArrowRightLeft,
   /** Takes side by side. */
@@ -218,7 +219,6 @@ export const Icon = {
   /** The film agent's activity. */
   activity: Activity,
 } satisfies Record<string, LucideIcon>;
-
 
 /** Default stroke for this UI — slightly lighter than Lucide's 2, to sit with the thin type. */
 export const ICON_STROKE = 1.75;

@@ -12,9 +12,9 @@ const NAME_KEYS: Record<string, MessageKey> = {
   references: "pack.references",
   turbo: "pack.turbo",
   images: "pack.images",
-  krea: "pack.krea",
   speech: "pack.speech",
   music: "pack.music",
+  "ace-music": "pack.aceMusic",
   foley: "pack.foley",
   breeze: "pack.breeze",
   drama: "pack.drama",
@@ -23,6 +23,7 @@ const NAME_KEYS: Record<string, MessageKey> = {
   enhance: "pack.enhance",
   transcripts: "pack.transcripts",
   voice: "pack.voice",
+  faces: "pack.faces",
   comfyui: "pack.comfyui",
   detail: "pack.detail",
 };

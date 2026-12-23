@@ -1,8 +1,9 @@
 import fs from "fs";
 import path from "path";
 import type Database from "better-sqlite3";
+import { setBounded } from "../bounded-map";
 import { getSetting } from "../db/accessors/settings";
-import { RUNNINGHUB_CARRIER_WORKFLOW_ID, RUNNINGHUB_COIN_USD, RUNNINGHUB_CREDIT_USD } from "../providers/fixtures";
+import { RUNNINGHUB_CARRIER_WORKFLOW_ID, RUNNINGHUB_COIN_USD, RUNNINGHUB_CREDIT_USD } from "../../providers/fixtures";
 import type { RunningHubClient, RunningHubFile } from "./client";
 
 /*
@@ -30,7 +31,12 @@ export function runningHubCreditUsd(db: Database.Database): number {
  * measured; with no count it is unknown, never guessed. A failed task is not billed.
  * A task settled from an older coin balance reports coins instead, priced at the coin's rate.
  */
-export function runningHubCost(credits: number | null, seconds: number | null, creditUsd: number, coins: number | null = null): { usd: number | null; basis: "measured" | null; reason: string } {
+export function runningHubCost(
+  credits: number | null,
+  seconds: number | null,
+  creditUsd: number,
+  coins: number | null = null,
+): { usd: number | null; basis: "measured" | null; reason: string } {
   const ran = seconds === null ? "" : ` (${seconds} s on the 24 GB tier, model loading included)`;
   if (credits === null && coins !== null) {
     const usd = Math.round(coins * RUNNINGHUB_COIN_USD * 1_000_000) / 1_000_000;
@@ -65,6 +71,7 @@ export function runningHubOutputs(files: RunningHubFile[]): { outputs: Record<st
   same bytes again. An hour is well inside the time RunningHub keeps an input.
 */
 const UPLOAD_TTL_MS = 60 * 60_000;
+const UPLOADS_MAX = 2_000;
 const uploads = new Map<string, { name: string; at: number }>();
 
 export async function uploadOnce(client: RunningHubClient, filePath: string): Promise<string> {
@@ -73,7 +80,7 @@ export async function uploadOnce(client: RunningHubClient, filePath: string): Pr
   const hit = uploads.get(key);
   if (hit && Date.now() - hit.at < UPLOAD_TTL_MS) return hit.name;
   const name = await client.upload(filePath);
-  uploads.set(key, { name, at: Date.now() });
+  setBounded(uploads, key, { name, at: Date.now() }, UPLOADS_MAX);
   return name;
 }
 
@@ -90,7 +97,9 @@ export function forgetRunningHubUploads(): void {
 export const RUNNINGHUB_FULL_WAIT_MS = 5_000;
 let fullUntil = 0;
 export const runningHubFull = () => Date.now() < fullUntil;
-export const markRunningHubFull = () => { fullUntil = Date.now() + RUNNINGHUB_FULL_WAIT_MS; };
+export const markRunningHubFull = () => {
+  fullUntil = Date.now() + RUNNINGHUB_FULL_WAIT_MS;
+};
 
 /** How often a running task is asked after. Status reads are free. */
 export const RUNNINGHUB_POLL_MS = 5_000;

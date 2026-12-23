@@ -5,11 +5,24 @@ import { getQueueWorker } from "@/src/server/queue/worker";
 import { logError } from "@/src/server/logs";
 import { redactProviderMessage } from "@/src/server/providers/redact";
 import { keepBudgetSpend } from "@/src/server/queue/budget";
-import {
-  deriveJobOperationalState,
-} from "@/src/server/providers/routing";
+import { deriveJobOperationalState } from "@/src/server/providers/routing";
 
 const JOB_COLUMNS = `id, project_id, backend_id, type, status, params_json,
+   remote_id, progress, error, created_at, started_at, finished_at, exec_ms`;
+
+/*
+  The whole history's params cut down to what the Jobs table and a job's place
+  read. It lists every job there is, and the full params (prompts, snapshots,
+  graphs) of a year's jobs are tens of megabytes to send and parse.
+*/
+const HISTORY_COLUMNS = `id, project_id, backend_id, type, status,
+   CASE WHEN json_valid(params_json) THEN json_object(
+     'routing', json_object('provider', json_extract(params_json, '$.routing.provider')),
+     'folder', json_extract(params_json, '$.folder'),
+     'width', COALESCE(json_extract(params_json, '$.width'), json_extract(params_json, '$.snapshot.output.width')),
+     'height', COALESCE(json_extract(params_json, '$.height'), json_extract(params_json, '$.snapshot.output.height')),
+     'duration_s', COALESCE(json_extract(params_json, '$.duration_s'), json_extract(params_json, '$.snapshot.output.duration_s'))
+   ) ELSE '{}' END AS params_json,
    remote_id, progress, error, created_at, started_at, finished_at, exec_ms`;
 
 /**
@@ -32,14 +45,15 @@ export async function GET(request: Request) {
     const fullHistory = searchParams.get("history") === "all";
 
     const db = getDb();
-    const activeQuery = projectId && fullHistory
-      ? `SELECT ${JOB_COLUMNS} FROM jobs WHERE project_id = ?
+    const activeQuery =
+      projectId && fullHistory
+        ? `SELECT ${HISTORY_COLUMNS} FROM jobs WHERE project_id = ?
          ORDER BY CASE status WHEN 'running' THEN 0 WHEN 'queued' THEN 1 ELSE 2 END, created_at DESC`
-      : fullHistory
-      ? `SELECT ${JOB_COLUMNS} FROM jobs
+        : fullHistory
+          ? `SELECT ${HISTORY_COLUMNS} FROM jobs
          ORDER BY CASE status WHEN 'running' THEN 0 WHEN 'queued' THEN 1 ELSE 2 END, created_at DESC`
-      : projectId
-      ? `SELECT ${JOB_COLUMNS} FROM (
+          : projectId
+            ? `SELECT ${JOB_COLUMNS} FROM (
            SELECT ${JOB_COLUMNS} FROM jobs WHERE project_id = ? AND status IN ('running', 'queued')
            UNION ALL
            SELECT ${JOB_COLUMNS} FROM (
@@ -47,7 +61,7 @@ export async function GET(request: Request) {
              ORDER BY created_at DESC LIMIT 50
            )
          ) ORDER BY CASE status WHEN 'running' THEN 0 WHEN 'queued' THEN 1 ELSE 2 END, created_at DESC`
-      : `SELECT ${JOB_COLUMNS} FROM (
+            : `SELECT ${JOB_COLUMNS} FROM (
            SELECT ${JOB_COLUMNS} FROM jobs WHERE status IN ('running', 'queued')
            UNION ALL
            SELECT ${JOB_COLUMNS} FROM (
@@ -62,7 +76,8 @@ export async function GET(request: Request) {
 
     const enrichedJobs = (jobs as any[]).map((j) => ({
       ...withoutGraph(j),
-      operational_state: deriveJobOperationalState(j, db),
+      // Only waiting work can be paused; a finished job's connection no longer matters.
+      operational_state: j.status === "queued" || j.status === "running" ? deriveJobOperationalState(j, db) : null,
     }));
 
     return NextResponse.json({
@@ -73,13 +88,12 @@ export async function GET(request: Request) {
       backend: getQueueWorker().getBackendState(),
     });
   } catch (error: any) {
-    // A 500 here used to surface as a bare "500" in the terminal with the cause
-    // only visible by reproducing the call. Route failures belong in the log.
+    // Route failures belong in the log, with their cause.
     logError("queue", error?.message || "Queue request failed", error?.stack?.split("\n")[0]);
     const status = Number(error?.statusCode || error?.status);
     return NextResponse.json(
       { error: redactProviderMessage(error?.message) || "Queue request failed" },
-      { status: status >= 400 && status < 500 ? status : 500 }
+      { status: status >= 400 && status < 500 ? status : 500 },
     );
   }
 }
@@ -107,10 +121,16 @@ export async function DELETE(request: Request) {
       const args = projectId ? [projectId] : [];
       const kept = `SELECT id FROM jobs WHERE status IN ('queued', 'running') OR (status = 'canceled' AND remote_id IS NOT NULL)`;
       const cleared = keepBudgetSpend(db, () => {
-        db.prepare(`DELETE FROM activity_events WHERE cost_json IS NOT NULL${scope}
-          AND (job_id IS NULL OR job_id NOT IN (${kept}))`).run(...args);
-        return db.prepare(`DELETE FROM jobs WHERE status IN ('done', 'failed', 'canceled')
-          AND NOT (status = 'canceled' AND remote_id IS NOT NULL)${scope}`).run(...args).changes;
+        db.prepare(
+          `DELETE FROM activity_events WHERE cost_json IS NOT NULL${scope}
+          AND (job_id IS NULL OR job_id NOT IN (${kept}))`,
+        ).run(...args);
+        return db
+          .prepare(
+            `DELETE FROM jobs WHERE status IN ('done', 'failed', 'canceled')
+          AND NOT (status = 'canceled' AND remote_id IS NOT NULL)${scope}`,
+          )
+          .run(...args).changes;
       });
       return NextResponse.json({ success: true, cleared });
     }
@@ -125,8 +145,7 @@ export async function DELETE(request: Request) {
     // One job is canceled with the cancel_jobs op; this route clears history and cancels the whole queue.
     return NextResponse.json({ error: "Use history=1 or all=1. Cancel one job with the cancel_jobs op." }, { status: 400 });
   } catch (error: any) {
-    // A 500 here used to surface as a bare "500" in the terminal with the cause
-    // only visible by reproducing the call. Route failures belong in the log.
+    // Route failures belong in the log, with their cause.
     logError("queue", error?.message || "Queue request failed", error?.stack?.split("\n")[0]);
     return NextResponse.json({ error: redactProviderMessage(error?.message) || "Queue request failed" }, { status: 500 });
   }

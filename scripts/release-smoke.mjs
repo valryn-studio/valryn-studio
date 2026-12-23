@@ -7,7 +7,7 @@
  *
  * Unzips the release into a fresh temp folder (outside the repo), checks layout,
  * licences, bundled binaries, native modules, and privacy hygiene, then boots
- * the packaged `node\node.exe server.js` on a free loopback port and exercises:
+ * the packaged `bundled\node\node.exe server.js` on a free loopback port and exercises:
  *   - `/` UI, `/api/guide`, `/api/workflows`, `get_studio_status`, `list_voices`
  *   - Adding providers (FAL, RunningHub, Modal, Local ComfyUI with a mock server)
  *   - Secret redaction in `/api/settings`
@@ -15,14 +15,13 @@
  *   - Creating and validating a real project folder outside the install
  */
 import { execFileSync, spawn } from "node:child_process";
-import {
-  existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync,
-} from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import http from "node:http";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { BUNDLED_DIR, bundledToolPath } from "../src/server/install-layout.mjs";
 import { forbiddenFiles, listFiles } from "./release.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -37,12 +36,12 @@ const REQUIRED_FILES = [
   "README.md",
   "README.zh-CN.md",
   "licenses/GPL-3.0.txt",
-  "node/node.exe",
-  "ffmpeg/ffmpeg.exe",
-  "ffmpeg/ffprobe.exe",
-  "deep-filter/deep-filter.exe",
-  "yt-dlp/yt-dlp.exe",
-  "yt-dlp/THIRD_PARTY_LICENSES.txt",
+  `${BUNDLED_DIR}/node/node.exe`,
+  `${BUNDLED_DIR}/ffmpeg/ffmpeg.exe`,
+  `${BUNDLED_DIR}/ffmpeg/ffprobe.exe`,
+  `${BUNDLED_DIR}/deep-filter/deep-filter.exe`,
+  `${BUNDLED_DIR}/yt-dlp/yt-dlp.exe`,
+  `${BUNDLED_DIR}/yt-dlp/THIRD_PARTY_LICENSES.txt`,
   "config/models.json",
   "guide/instructions.md",
   "src/server/db/schema.sql",
@@ -51,7 +50,9 @@ const REQUIRED_FILES = [
 ];
 
 const log = (msg) => console.log(`[release-smoke] ${msg}`);
-const assert = (cond, msg) => { if (!cond) throw new Error(msg); };
+const assert = (cond, msg) => {
+  if (!cond) throw new Error(msg);
+};
 
 function arg(name) {
   const at = process.argv.indexOf(`--${name}`);
@@ -83,7 +84,7 @@ function findFreePort() {
 }
 
 function findChromeExe(appDir) {
-  const base = path.join(appDir, "chrome", "chrome-headless-shell");
+  const base = bundledToolPath(appDir, "chrome", "chrome-headless-shell");
   if (!existsSync(base)) return null;
   for (const build of readdirSync(base)) {
     const exe = path.join(base, build, "chrome-headless-shell-win64", "chrome-headless-shell.exe");
@@ -112,17 +113,17 @@ function checkLayoutAndBinaries(appDir) {
   assert(version.version && version.node && version.ffmpeg && version.chrome && version.yt_dlp, "VERSION.json is incomplete");
   log(`Layout clean (${version.version}, node ${version.node}, yt-dlp ${version.yt_dlp}).`);
 
-  const nodeExe = path.join(appDir, "node", "node.exe");
+  const nodeExe = bundledToolPath(appDir, "node", "node.exe");
   const chromeExe = findChromeExe(appDir);
-  assert(chromeExe, "chrome-headless-shell.exe not found under chrome/");
+  assert(chromeExe, `chrome-headless-shell.exe not found under ${BUNDLED_DIR}/chrome/`);
 
   // Verify every bundled binary executes.
   const checks = [
     ["node", nodeExe, ["-v"]],
-    ["ffmpeg", path.join(appDir, "ffmpeg", "ffmpeg.exe"), ["-hide_banner", "-version"]],
-    ["ffprobe", path.join(appDir, "ffmpeg", "ffprobe.exe"), ["-hide_banner", "-version"]],
-    ["deep-filter", path.join(appDir, "deep-filter", "deep-filter.exe"), ["--help"]],
-    ["yt-dlp", path.join(appDir, "yt-dlp", "yt-dlp.exe"), ["--ignore-config", "--version"]],
+    ["ffmpeg", bundledToolPath(appDir, "ffmpeg", "ffmpeg.exe"), ["-hide_banner", "-version"]],
+    ["ffprobe", bundledToolPath(appDir, "ffmpeg", "ffprobe.exe"), ["-hide_banner", "-version"]],
+    ["deep-filter", bundledToolPath(appDir, "deep-filter", "deep-filter.exe"), ["--help"]],
+    ["yt-dlp", bundledToolPath(appDir, "yt-dlp", "yt-dlp.exe"), ["--ignore-config", "--version"]],
     ["chrome-headless-shell", chromeExe, ["--version"]],
   ];
   for (const [label, exe, args] of checks) {
@@ -131,9 +132,11 @@ function checkLayoutAndBinaries(appDir) {
   }
 
   // Verify native modules (better-sqlite3, sharp) and motion packages load under the bundled Node.
-  execFileSync(nodeExe, [
-    "-e",
-    `
+  execFileSync(
+    nodeExe,
+    [
+      "-e",
+      `
       const Database = require("better-sqlite3");
       const db = new Database(":memory:");
       db.exec("CREATE TABLE t (id INT); INSERT INTO t VALUES (1);");
@@ -146,7 +149,9 @@ function checkLayoutAndBinaries(appDir) {
         import("gsap"),
       ]).then(() => console.log("modules-ok"));
     `,
-  ], { cwd: appDir, stdio: "pipe", timeout: 20_000 });
+    ],
+    { cwd: appDir, stdio: "pipe", timeout: 20_000 },
+  );
   log("Packaged Node modules OK (better-sqlite3, HyperFrames, GSAP).");
 }
 
@@ -156,10 +161,12 @@ function startMockComfy() {
     res.setHeader("content-type", "application/json");
     if (req.url === "/system_stats") {
       seen.stats++;
-      res.end(JSON.stringify({
-        system: { comfyui_version: "0.40.0", os: "nt", python_version: "3.12.0" },
-        devices: [{ name: "Mock NVIDIA RTX", type: "cuda", vram_total: 16 * 1024 ** 3, vram_free: 14 * 1024 ** 3 }],
-      }));
+      res.end(
+        JSON.stringify({
+          system: { comfyui_version: "0.40.0", os: "nt", python_version: "3.12.0" },
+          devices: [{ name: "Mock NVIDIA RTX", type: "cuda", vram_total: 16 * 1024 ** 3, vram_free: 14 * 1024 ** 3 }],
+        }),
+      );
       return;
     }
     if (req.url === "/object_info") {
@@ -189,7 +196,9 @@ async function waitForServer(origin, proc, logs, timeoutMs = 30_000) {
     try {
       const res = await fetch(`${origin}/api/settings`);
       if (res.ok) return;
-    } catch { /* Still booting. */ }
+    } catch {
+      /* Still booting. */
+    }
     await new Promise((r) => setTimeout(r, 400));
   }
   throw new Error(`Packaged server did not respond within ${timeoutMs} ms.\n${logs.join("")}`);
@@ -209,7 +218,10 @@ async function runApiSmoke(origin, projectsParent) {
   const workflows = await fetch(`${origin}/api/workflows?provider=fal`);
   assert(workflows.status === 200, `GET /api/workflows?provider=fal returned ${workflows.status}`);
   const workflowsJson = await workflows.json();
-  assert(Array.isArray(workflowsJson.workflows) && Array.isArray(workflowsJson.invalid) && workflowsJson.invalid.length === 0, `Invalid shipped workflow plugins: ${JSON.stringify(workflowsJson.invalid)}`);
+  assert(
+    Array.isArray(workflowsJson.workflows) && Array.isArray(workflowsJson.invalid) && workflowsJson.invalid.length === 0,
+    `Invalid shipped workflow plugins: ${JSON.stringify(workflowsJson.invalid)}`,
+  );
   log("Core HTTP endpoints OK (/, /api/guide, /api/workflows).");
 
   // 2. Studio status & stock voices
@@ -220,7 +232,10 @@ async function runApiSmoke(origin, projectsParent) {
 
   const voicesRes = await fetch(`${origin}/api/ops/list_voices`, { method: "POST", headers: headers(), body: "{}" });
   const voicesJson = await voicesRes.json();
-  assert(voicesRes.ok && voicesJson.ok && Array.isArray(voicesJson.result?.stock) && voicesJson.result.stock.length > 0, "list_voices returned no stock voices");
+  assert(
+    voicesRes.ok && voicesJson.ok && Array.isArray(voicesJson.result?.stock) && voicesJson.result.stock.length > 0,
+    "list_voices returned no stock voices",
+  );
   log(`Studio ops OK (${statusJson.result.providers.length} providers, ${voicesJson.result.stock.length} stock voices).`);
 
   // 3. FAL & RunningHub keys: save and verify redaction
@@ -235,7 +250,10 @@ async function runApiSmoke(origin, projectsParent) {
   assert(patchRes.ok, `PATCH /api/settings failed: ${patchText}`);
   assert(!patchText.includes(falSecret) && !patchText.includes(rhSecret), "Raw API key echoed in PATCH /api/settings!");
   const patchJson = JSON.parse(patchText);
-  assert(patchJson.settings?.fal_api_key === "__set__" && patchJson.settings?.runninghub_api_key === "__set__", "Expected __set__ markers for saved keys");
+  assert(
+    patchJson.settings?.fal_api_key === "__set__" && patchJson.settings?.runninghub_api_key === "__set__",
+    "Expected __set__ markers for saved keys",
+  );
 
   const getSettingsText = await (await fetch(`${origin}/api/settings`)).text();
   assert(!getSettingsText.includes(falSecret) && !getSettingsText.includes(rhSecret), "Raw API key leaked in GET /api/settings!");
@@ -277,7 +295,10 @@ async function runApiSmoke(origin, projectsParent) {
       body: JSON.stringify({ backend_id: localJson.id }),
     });
     const packsJson = await packsRes.json();
-    assert(packsRes.ok && packsJson.ok && Array.isArray(packsJson.result?.packs) && packsJson.result.packs.length > 0, `list_model_packs failed: ${JSON.stringify(packsJson)}`);
+    assert(
+      packsRes.ok && packsJson.ok && Array.isArray(packsJson.result?.packs) && packsJson.result.packs.length > 0,
+      `list_model_packs failed: ${JSON.stringify(packsJson)}`,
+    );
     log(`Local ComfyUI test + model packs OK (${packsJson.result.packs.length} packs listed).`);
   } finally {
     await new Promise((r) => mockComfy.server.close(r));
@@ -306,7 +327,10 @@ async function runApiSmoke(origin, projectsParent) {
 
   const listRes = await fetch(`${origin}/api/ops/list_projects`, { method: "POST", headers: headers(), body: "{}" });
   const listJson = await listRes.json();
-  assert(listRes.ok && listJson.ok && listJson.result?.projects?.some((p) => (p.project_id ?? p.id) === projectId), "list_projects missing newly created project");
+  assert(
+    listRes.ok && listJson.ok && listJson.result?.projects?.some((p) => (p.project_id ?? p.id) === projectId),
+    "list_projects missing newly created project",
+  );
   log("Project creation & validation OK.");
 }
 
@@ -343,7 +367,7 @@ async function main() {
     const origin = `http://127.0.0.1:${port}`;
     const logs = [];
     log(`Booting packaged server on ${origin} ...`);
-    const serverProc = spawn(path.join(appDir, "node", "node.exe"), ["server.js"], {
+    const serverProc = spawn(bundledToolPath(appDir, "node", "node.exe"), ["server.js"], {
       cwd: appDir,
       env: {
         ...process.env,
@@ -351,7 +375,7 @@ async function main() {
         PORT: String(port),
         NODE_ENV: "production",
         // Keep PATH minimal so the server must rely on its own bundled tools.
-        PATH: `${path.join(appDir, "node")};${process.env.SystemRoot ?? "C:\\Windows"}\\System32;${process.env.SystemRoot ?? "C:\\Windows"}`,
+        PATH: `${bundledToolPath(appDir, "node")};${process.env.SystemRoot ?? "C:\\Windows"}\\System32;${process.env.SystemRoot ?? "C:\\Windows"}`,
       },
       stdio: ["ignore", "pipe", "pipe"],
     });

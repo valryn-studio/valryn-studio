@@ -55,7 +55,10 @@ export function ModelChip({
         disabled={disabled}
         aria-haspopup="menu"
         aria-expanded={open}
-        aria-label={t(kind === "video" ? "createBar.videoWorkflow" : kind === "audio" ? "createBar.speechModel" : "createBar.imageWorkflow", { name: chipLabel })}
+        aria-label={t(
+          kind === "video" ? "createBar.videoWorkflow" : kind === "audio" ? "createBar.speechModel" : "createBar.imageWorkflow",
+          { name: chipLabel },
+        )}
         className={`flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-surface-2 border border-hairline text-xs text-ink hover:border-ink/30 transition-colors${disabled ? " opacity-40 pointer-events-none" : ""}`}
         title={chipLabel}
       >
@@ -63,7 +66,10 @@ export function ModelChip({
         <Icon.chevronDown size={11} strokeWidth={ICON_STROKE} className="text-ink-dim" />
       </button>
       {open && (
-        <div className="absolute bottom-full right-0 mb-2 min-w-[11rem] w-max max-w-[min(20rem,calc(100vw-2rem))] p-1 rounded-xl bg-surface-1 border border-hairline shadow-2xl z-50" role="menu">
+        <div
+          className="absolute bottom-full right-0 mb-2 min-w-[11rem] w-max max-w-[min(20rem,calc(100vw-2rem))] p-1 rounded-xl bg-surface-1 border border-hairline shadow-2xl z-50"
+          role="menu"
+        >
           {options.map((option) => {
             const isSelected = option.key === selectedKey;
             return (
@@ -90,20 +96,26 @@ export function ModelChip({
 export function RunOnSelect({
   runnable,
   value,
-  selected,
   onChange,
 }: {
   runnable: ProviderEntry[];
   value: ProviderKind;
-  selected: ProviderKind;
   onChange: (provider: ProviderKind) => void;
 }) {
   const t = useT();
   return (
-    <select aria-label={t("createBar.runOn")} title={t("createBar.runOnTitle")} value={value}
+    <select
+      aria-label={t("createBar.runOn")}
+      title={t("createBar.runOnTitle")}
+      value={value}
       onChange={(event) => onChange(event.target.value as ProviderKind)}
-      className="px-2.5 py-1 rounded-full bg-surface-2 border border-hairline text-xs text-ink">
-      {runnable.map((p) => <option key={p.provider} value={p.provider}>{p.provider === "fal" ? "FAL" : p.provider === "modal" ? "Modal" : p.provider === "runninghub" ? "RunningHub" : "Local"}{p.provider === selected ? ` · ${t("createBar.selected")}` : ""}</option>)}
+      className="px-2.5 py-1 rounded-full bg-surface-2 border border-hairline text-xs text-ink"
+    >
+      {runnable.map((p) => (
+        <option key={p.provider} value={p.provider}>
+          {p.provider === "fal" ? "FAL" : p.provider === "modal" ? "Modal" : p.provider === "runninghub" ? "RunningHub" : "Local"}
+        </option>
+      ))}
     </select>
   );
 }

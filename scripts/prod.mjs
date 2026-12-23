@@ -26,9 +26,25 @@ const RELEASE = join(DIST, "valryn-release");
 
 /** Directories and files that never reach the build, mirroring `sourceStamp`'s exclusions. */
 const UNBUILT = new Set([
-  "node_modules", ".git", ".next", ".next-build", ".next-prod", ".next-release", "release", ".claude",
-  "data", "tests", "modal", "tmp", "temp", "coverage",
-  ".test-db", ".test-media", ".test-cache",
+  "node_modules",
+  ".git",
+  ".next",
+  ".next-build",
+  ".next-prod",
+  ".next-release",
+  "release",
+  ".claude",
+  "data",
+  "bundled",
+  "packs",
+  "tests",
+  "modal",
+  "tmp",
+  "temp",
+  "coverage",
+  ".test-db",
+  ".test-media",
+  ".test-cache",
 ]);
 
 /*
@@ -46,7 +62,9 @@ function gitStamp() {
       // That is this function's normal negative answer, not something to show
       // someone who just double-clicked a launcher.
       stdio: ["ignore", "pipe", "ignore"],
-    }).split("\0").filter(Boolean);
+    })
+      .split("\0")
+      .filter(Boolean);
   } catch {
     return null;
   }
@@ -66,9 +84,8 @@ function gitStamp() {
 /*
   The same question asked without git: walk the tree instead of listing it.
 
-  This is the fallback for a source copy downloaded as a zip. It used to be
-  "return null", which made the freshness check fail every time and rebuilt the
-  whole app on every single launch — minutes of waiting, forever. Walking is
+  This is the fallback for a source copy downloaded as a zip; without it the
+  freshness check would fail and rebuild the app on every launch. Walking is
   slower than `git ls-files` and cannot know about ignored files, so git stays
   the preferred answer; this one only has to be stable from launch to launch.
 */

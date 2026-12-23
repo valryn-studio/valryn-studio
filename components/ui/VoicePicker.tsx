@@ -39,17 +39,37 @@ export function useProjectVoices(projectId: string | null | undefined) {
     if (!projectId) return;
     let live = true;
     // list_voices: the project's designed voices first, then Valryn's stock voices.
-    type Listed = { qwen_voice: VoiceRef; name: string; description?: string | null; language: string | null; sex?: string | null; age?: string | null; role?: string | null; preview_url: string };
-    callStudioOp<{ stock: Listed[]; project: Listed[]; narrator: VoiceRef | null }>("list_voices", { project: projectId }).then((data) => {
-      if (!live) return;
-      const option = (voice: Listed, stock: boolean): VoiceOption => ({
-        voice: voice.qwen_voice, name: voice.name, description: voice.description ?? null, language: voice.language,
-        sex: voice.sex ?? null, age: voice.age ?? null, role: voice.role ?? null, previewUrl: voice.preview_url, stock,
-      });
-      setVoices([...data.project.map((voice) => option(voice, false)), ...data.stock.map((voice) => option(voice, true))]);
-      setNarratorVoice(data.narrator ?? null);
-    }).catch(() => {});
-    return () => { live = false; };
+    type Listed = {
+      qwen_voice: VoiceRef;
+      name: string;
+      description?: string | null;
+      language: string | null;
+      sex?: string | null;
+      age?: string | null;
+      role?: string | null;
+      preview_url: string;
+    };
+    callStudioOp<{ stock: Listed[]; project: Listed[]; narrator: VoiceRef | null }>("list_voices", { project: projectId })
+      .then((data) => {
+        if (!live) return;
+        const option = (voice: Listed, stock: boolean): VoiceOption => ({
+          voice: voice.qwen_voice,
+          name: voice.name,
+          description: voice.description ?? null,
+          language: voice.language,
+          sex: voice.sex ?? null,
+          age: voice.age ?? null,
+          role: voice.role ?? null,
+          previewUrl: voice.preview_url,
+          stock,
+        });
+        setVoices([...data.project.map((voice) => option(voice, false)), ...data.stock.map((voice) => option(voice, true))]);
+        setNarratorVoice(data.narrator ?? null);
+      })
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
   }, [projectId, version]);
   const reload = React.useCallback(() => setVersion((value) => value + 1), []);
   return { voices, narratorVoice, reload };
@@ -84,7 +104,13 @@ function subtitleOf(option: VoiceOption): string {
 }
 
 /** A round play/stop button for one clip. */
-function PlayButton({ name, src, playing, onStart, onStop }: {
+function PlayButton({
+  name,
+  src,
+  playing,
+  onStart,
+  onStop,
+}: {
   name: string;
   src: string;
   playing: boolean;
@@ -129,7 +155,9 @@ function PlayButton({ name, src, playing, onStart, onStop }: {
 /** Icon-only playback of one clip, such as a voice's sample. */
 export function SampleListenButton({ name, src }: { name: string; src: string }) {
   const [playing, setPlaying] = useState(false);
-  useEffect(() => { setPlaying(false); }, [src]);
+  useEffect(() => {
+    setPlaying(false);
+  }, [src]);
   const onStop = React.useCallback(() => setPlaying(false), []);
   return <PlayButton name={name} src={src} playing={playing} onStart={() => setPlaying(true)} onStop={onStop} />;
 }
@@ -142,7 +170,12 @@ export function VoiceListenButton({ voice, voices }: { voice: VoiceRef; voices: 
 }
 
 /** The voice chooser itself: filters, search, listen, and Use. */
-export function VoiceDialog({ voices, value, onChange, onClose }: {
+export function VoiceDialog({
+  voices,
+  value,
+  onChange,
+  onClose,
+}: {
   voices: VoiceOption[];
   value: VoiceRef | null;
   onChange: (voice: VoiceRef | null) => void;
@@ -164,9 +197,15 @@ export function VoiceDialog({ voices, value, onChange, onClose }: {
   const terms = query.toLowerCase().split(/\s+/).filter(Boolean);
   const band = AGE_BANDS.find((item) => item.value === age);
   // A designed voice has no recorded sex or age, so those filters leave it out.
-  const shown = voices.filter((item) => (!item.language || item.language === language) &&
-    (!sex || item.sex === sex) && (!band || band.ages.includes(item.age ?? "")) &&
-    terms.every((term) => `${item.name} ${item.description ?? ""} ${item.role ?? ""} ${item.age ?? ""} ${item.sex ?? ""}`.toLowerCase().includes(term)));
+  const shown = voices.filter(
+    (item) =>
+      (!item.language || item.language === language) &&
+      (!sex || item.sex === sex) &&
+      (!band || band.ages.includes(item.age ?? "")) &&
+      terms.every((term) =>
+        `${item.name} ${item.description ?? ""} ${item.role ?? ""} ${item.age ?? ""} ${item.sex ?? ""}`.toLowerCase().includes(term),
+      ),
+  );
   const sections = [
     { label: t("voice.thisProject"), items: shown.filter((item) => !item.stock) },
     { label: t("voice.stock"), items: shown.filter((item) => item.stock) },
@@ -184,16 +223,46 @@ export function VoiceDialog({ voices, value, onChange, onClose }: {
     >
       <div className="p-3 border-b border-hairline flex items-center justify-between">
         <h2 className="text-lg font-light text-ink">{t("voice.choose")}</h2>
-        <button type="button" aria-label={t("common.close")} onClick={() => onClose()} className="p-1 text-ink-faint hover:text-ink"><Icon.close size={16} strokeWidth={ICON_STROKE} /></button>
+        <button type="button" aria-label={t("common.close")} onClick={() => onClose()} className="p-1 text-ink-faint hover:text-ink">
+          <Icon.close size={16} strokeWidth={ICON_STROKE} />
+        </button>
       </div>
       <div className="p-3 border-b border-hairline space-y-2">
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-          <Chips label={t("voice.language")} options={[{ value: "Chinese", label: t("voice.chinese") }, { value: "English", label: t("voice.english") }]} value={language} onChange={setLanguage} />
-          <Chips label={t("voice.sex")} options={[{ value: "", label: t("voice.any") }, { value: "female", label: t("voice.female") }, { value: "male", label: t("voice.male") }]} value={sex} onChange={setSex} />
-          <Chips label={t("voice.age")} options={[{ value: "", label: t("voice.anyAge") }, ...AGE_BANDS.map((band) => ({ ...band, label: t(band.label) }))]} value={age} onChange={setAge} />
+          <Chips
+            label={t("voice.language")}
+            options={[
+              { value: "Chinese", label: t("voice.chinese") },
+              { value: "English", label: t("voice.english") },
+            ]}
+            value={language}
+            onChange={setLanguage}
+          />
+          <Chips
+            label={t("voice.sex")}
+            options={[
+              { value: "", label: t("voice.any") },
+              { value: "female", label: t("voice.female") },
+              { value: "male", label: t("voice.male") },
+            ]}
+            value={sex}
+            onChange={setSex}
+          />
+          <Chips
+            label={t("voice.age")}
+            options={[{ value: "", label: t("voice.anyAge") }, ...AGE_BANDS.map((band) => ({ ...band, label: t(band.label) }))]}
+            value={age}
+            onChange={setAge}
+          />
         </div>
-        <SearchField label={t("voice.search")} value={query} onChange={setQuery} placeholder={t("voice.searchPlaceholder")} className="relative w-full"
-          inputClassName="w-full pl-8 pr-8 py-1.5 rounded-full bg-surface-2 border border-hairline text-sm text-ink placeholder:text-ink-faint focus:outline-none focus:border-accent" />
+        <SearchField
+          label={t("voice.search")}
+          value={query}
+          onChange={setQuery}
+          placeholder={t("voice.searchPlaceholder")}
+          className="relative w-full"
+          inputClassName="w-full pl-8 pr-8 py-1.5 rounded-full bg-surface-2 border border-hairline text-sm text-ink placeholder:text-ink-faint focus:outline-none focus:border-accent"
+        />
       </div>
       <div className="p-3 overflow-y-auto min-h-0 flex-1 space-y-4">
         {sections.map((section) => (
@@ -203,14 +272,34 @@ export function VoiceDialog({ voices, value, onChange, onClose }: {
               {section.items.map((option) => {
                 const key = voiceKey(option.voice);
                 return (
-                  <div key={key} className={`min-w-0 flex items-center gap-2.5 py-2 px-1 border-b border-hairline/60 rounded-md hover:bg-surface-2/40 transition-colors ${voiceKey(value) === key ? "bg-accent-soft" : ""}`}>
+                  <div
+                    key={key}
+                    className={`min-w-0 flex items-center gap-2.5 py-2 px-1 border-b border-hairline/60 rounded-md hover:bg-surface-2/40 transition-colors ${voiceKey(value) === key ? "bg-accent-soft" : ""}`}
+                  >
                     <div className="min-w-0 flex-1">
                       <p className="text-sm font-medium text-ink truncate">{option.name}</p>
-                      <p className="text-2xs text-ink-dim mt-0.5 truncate" title={option.description ?? undefined}>{subtitleOf(option)}</p>
+                      <p className="text-2xs text-ink-dim mt-0.5 truncate" title={option.description ?? undefined}>
+                        {subtitleOf(option)}
+                      </p>
                     </div>
                     <div className="flex items-center gap-1.5 flex-none">
-                      <PlayButton name={option.name} src={option.previewUrl} playing={playing === key} onStart={() => setPlaying(key)} onStop={stop} />
-                      <button type="button" onClick={() => { onChange(option.voice); onClose(); }} className="px-2.5 py-1 rounded-full bg-accent text-bg text-xs font-medium hover:opacity-90 transition-opacity">{t("voice.use")}</button>
+                      <PlayButton
+                        name={option.name}
+                        src={option.previewUrl}
+                        playing={playing === key}
+                        onStart={() => setPlaying(key)}
+                        onStop={stop}
+                      />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onChange(option.voice);
+                          onClose();
+                        }}
+                        className="px-2.5 py-1 rounded-full bg-accent text-bg text-xs font-medium hover:opacity-90 transition-opacity"
+                      >
+                        {t("voice.use")}
+                      </button>
                     </div>
                   </div>
                 );
@@ -221,10 +310,19 @@ export function VoiceDialog({ voices, value, onChange, onClose }: {
         {sections.length === 0 && <p className="py-8 text-sm text-ink-dim">{t("voice.noMatch")}</p>}
       </div>
       <div className="p-2.5 border-t border-hairline flex items-center justify-between gap-3 text-xs">
-        <button type="button" onClick={() => { onChange(null); onClose(); }} className="text-xs text-ink-dim hover:text-ink">{t("voice.clearSelection")}</button>
+        <button
+          type="button"
+          onClick={() => {
+            onChange(null);
+            onClose();
+          }}
+          className="text-xs text-ink-dim hover:text-ink"
+        >
+          {t("voice.clearSelection")}
+        </button>
       </div>
     </Dialog>,
-    document.body
+    document.body,
   );
 }
 
@@ -232,7 +330,13 @@ export function VoiceDialog({ voices, value, onChange, onClose }: {
  * Chooses a voice; it never makes one. The project's designed voices are
  * listed first, then Valryn's stock voices, by language.
  */
-export function VoicePicker({ voices, value, onChange, emptyLabel, disabled = false }: {
+export function VoicePicker({
+  voices,
+  value,
+  onChange,
+  emptyLabel,
+  disabled = false,
+}: {
   voices: VoiceOption[];
   value: VoiceRef | null;
   onChange: (voice: VoiceRef | null) => void;
@@ -251,10 +355,9 @@ export function VoicePicker({ voices, value, onChange, emptyLabel, disabled = fa
           disabled ? "opacity-40 cursor-not-allowed pointer-events-none" : ""
         }`}
       >
-        {value ? voiceLabel(value, voices) : emptyLabel ?? t("voice.choose")}
+        {value ? voiceLabel(value, voices) : (emptyLabel ?? t("voice.choose"))}
       </button>
       {open && <VoiceDialog voices={voices} value={value} onChange={onChange} onClose={() => setOpen(false)} />}
     </>
   );
 }
-

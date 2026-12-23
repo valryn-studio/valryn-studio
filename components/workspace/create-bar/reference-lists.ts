@@ -24,8 +24,8 @@ export function stagedOnly(staged: AttachedReference[], tiles: ShotReferenceTile
       !tiles.some(
         (owned) =>
           (owned.refId && ref.id && owned.refId === ref.id) ||
-          (owned.url && ref.filePath && owned.url.endsWith(ref.filePath.replace("/data/assets", "")))
-      )
+          (owned.url && ref.filePath && owned.url.endsWith(ref.filePath.replace("/data/assets", ""))),
+      ),
   );
 }
 
@@ -41,7 +41,7 @@ export function isOnShot(ref: AttachedReference, tiles: ShotReferenceTile[], sta
       (r) =>
         (r.refId && ref.id && r.refId === ref.id) ||
         (r.filePath && ref.filePath && r.filePath === ref.filePath) ||
-        (r.url && ref.url && r.url.endsWith(ref.filePath?.replace("/data/assets", "") || ""))
+        (r.url && ref.url && r.url.endsWith(ref.filePath?.replace("/data/assets", "") || "")),
     ) || isStaged(ref, staged)
   );
 }

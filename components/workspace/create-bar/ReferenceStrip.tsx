@@ -41,9 +41,7 @@ function TileMedia({
     return (
       <div className="w-full h-full flex flex-col items-center justify-center p-1 bg-surface-2">
         <Icon.audio size={14} strokeWidth={ICON_STROKE} className="text-accent flex-none" />
-        <span className="text-2xs text-ink-dim truncate w-full text-center mt-0.5 leading-tight">
-          {name}
-        </span>
+        <span className="text-2xs text-ink-dim truncate w-full text-center mt-0.5 leading-tight">{name}</span>
       </div>
     );
   }
@@ -52,9 +50,7 @@ function TileMedia({
       <div className="w-full h-full relative bg-surface-2 flex items-center justify-center overflow-hidden">
         <div className="absolute inset-0 flex flex-col items-center justify-center bg-surface-2">
           <Icon.video size={14} strokeWidth={ICON_STROKE} className="text-accent flex-none" />
-          <span className="text-2xs text-ink-dim truncate w-full text-center px-1 mt-0.5 leading-tight">
-            {t("references.videoTile")}
-          </span>
+          <span className="text-2xs text-ink-dim truncate w-full text-center px-1 mt-0.5 leading-tight">{t("references.videoTile")}</span>
         </div>
         <img
           src={thumbUrl || url || undefined}

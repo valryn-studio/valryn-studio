@@ -147,7 +147,7 @@ gpu_image = (
     # Audio: phazei's Hunyuan Video Foley (sound) and flybirdxx's Qwen3-TTS
     # (speech), both pinned, with the official qwen-tts package. Foley's
     # diffusers goes in here without its deps, as the Local install does, and
-    # its other packages in their own layer below. Music (YuE2) is ComfyUI's
+    # its other packages in their own layer below. Music (ACE Music Flash, YuE2) is ComfyUI's
     # own nodes.
     .run_commands(
         f"git clone {FOLEY_NODE_REPO} {FOLEY_NODE_DIR}",
@@ -512,7 +512,9 @@ def _decode_job_request(payload: dict[str, Any]) -> tuple[str, dict[str, Any], d
     job_id = durable_job.validate_job_id(job_id)
     inputs: dict[str, bytes] = {}
     total = 0
-    for name, value in encoded.items():
+    # Each file's text is dropped as its bytes are read: this container serves many requests in 2 GB.
+    for name in list(encoded):
+        value = encoded.pop(name)
         if not isinstance(name, str) or not isinstance(value, str):
             raise ValueError("invalid staged input")
         raw = base64.b64decode(value, validate=True)
@@ -520,6 +522,8 @@ def _decode_job_request(payload: dict[str, Any]) -> tuple[str, dict[str, Any], d
         if total > durable_job.MAX_STAGED_INPUT_BYTES:
             raise ValueError("staged inputs exceed the 256 MiB request limit")
         inputs[name] = raw
+    # Refused here, on the CPU: run_job checks again, but only after a billed GPU container has started.
+    durable_job.validate_graph(graph, set(inputs))
     return job_id, graph, inputs
 
 

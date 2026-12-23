@@ -1,4 +1,4 @@
-import { DEFAULT_DURATION_S, H3_DIM_MULTIPLE, H3_FPS, snapFrameLength } from "../dims";
+import { DEFAULT_DURATION_S, H3_DIM_MULTIPLE, H3_FPS, snapFrameLength } from "../../../media/dims";
 import { H3_FULL_STEPS, H3_TURBO, H3_VIDEO_VAE, applyH3Turbo } from "./h3_base";
 
 /**
@@ -84,15 +84,14 @@ export function buildH3Ref2VAGraph(input: Ref2VAGraphInput): Record<string, any>
   if (width % H3_DIM_MULTIPLE !== 0 || height % H3_DIM_MULTIPLE !== 0) {
     throw new Error(
       `H3 needs dimensions that are multiples of ${H3_DIM_MULTIPLE}; got ${width}x${height}. ` +
-        "Resolve them through resolveVideoDimensions()."
+        "Resolve them through resolveVideoDimensions().",
     );
   }
   const fps = input.fps || H3_FPS;
   const length = snapFrameLength(input.duration_s ?? DEFAULT_DURATION_S, fps);
   // Same step rule as the base graph: 20, or the Turbo LoRA's.
   const steps = input.steps || (input.turbo ? H3_TURBO.ref2va.steps : H3_FULL_STEPS);
-  const seed =
-    input.seed !== undefined && input.seed !== null ? input.seed : Math.floor(Math.random() * 1000000000);
+  const seed = input.seed !== undefined && input.seed !== null ? input.seed : Math.floor(Math.random() * 1000000000);
 
   const modelFilename = input.modelFilename || "minimax_h3_ref2va_pruned_int8_convrot.safetensors";
   const clipFilename = input.clipFilename || "qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors";
@@ -133,14 +132,14 @@ export function buildH3Ref2VAGraph(input: Ref2VAGraphInput): Record<string, any>
     if (list.length > max) {
       throw new Error(
         `Ref2VA accepts at most ${max} ${kind} references; got ${list.length}. ` +
-          "Remove one before rendering — the prompt already numbers them all."
+          "Remove one before rendering — the prompt already numbers them all.",
       );
     }
   }
 
   if (images.length + videos.length + audios.length > REF2VA_MAX_FILES) {
     throw new Error(
-      `Ref2VA reference budget exceeded: ${images.length} images + ${videos.length} videos + ${audios.length} audio > ${REF2VA_MAX_FILES} files.`
+      `Ref2VA reference budget exceeded: ${images.length} images + ${videos.length} videos + ${audios.length} audio > ${REF2VA_MAX_FILES} files.`,
     );
   }
 
@@ -232,10 +231,17 @@ export function buildH3Ref2VAGraph(input: Ref2VAGraphInput): Record<string, any>
 
   if (input.guideAudioFilename) {
     graph["82"] = { class_type: "LoadAudio", inputs: { audio: input.guideAudioFilename } };
-    graph["36"] = { class_type: "MiniMaxH3AddGuide", inputs: {
-      positive: ["30", 0], latent: ["30", 1], vae: ["12", 0], audio_vae: ["13", 0],
-      audio: ["82", 0], frame_idx: 0,
-    } };
+    graph["36"] = {
+      class_type: "MiniMaxH3AddGuide",
+      inputs: {
+        positive: ["30", 0],
+        latent: ["30", 1],
+        vae: ["12", 0],
+        audio_vae: ["13", 0],
+        audio: ["82", 0],
+        frame_idx: 0,
+      },
+    };
     graph["35"].inputs.conditioning = ["36", 0];
   }
 
@@ -285,8 +291,7 @@ export function buildH3Ref2VAGraph(input: Ref2VAGraphInput): Record<string, any>
   });
 
   audios.forEach((ref, index) => {
-    // 200+ rather than 140+: three video clips now reach 150, and the two
-    // blocks used to collide on the third one.
+    // 200+ rather than 140+: three video clips reach 150, and the ids must not collide.
     const nodeId = String(200 + index);
     graph[nodeId] = { class_type: "LoadAudio", inputs: { audio: ref.filename } };
     graph["30"].inputs[`ref_audios.ref_audio_${index}`] = [nodeId, 0];

@@ -8,10 +8,10 @@ import { ModalJobClient } from "../modal/job-client";
 import { RunningHubClient, RUNNINGHUB_ORIGIN } from "../runninghub/client";
 import { RUNNINGHUB_POLL_MS, runningHubApiKey, runningHubFull } from "../runninghub/jobs";
 import type { ProviderKind } from "../providers/connections";
-import { redactSecrets } from "../providers/redact";
+import { redactSecrets, toolFailure } from "../providers/redact";
 import { logCost, logError, logInfo, logWarn } from "../logs";
 import { jobCostTitle, SCALEDOWN_WINDOW_S } from "../cost";
-import { clampDuration } from "../comfy/dims";
+import { clampDuration } from "../../media/dims";
 import { resolveFalApiKey, cancelFalJob } from "../fal/client";
 import { withFingerprints } from "../prompt/snapshot";
 import { deriveJobOperationalState, type RoutingSnapshot } from "../providers/routing";
@@ -19,11 +19,20 @@ import { HOST_ONLY_REFUSAL, isMediaJob, refusedOnFal } from "./media-jobs";
 import { recordModalCostJob } from "./modal-cost";
 import type { ProgressListener, QueueEvent, QueueJob } from "./job-types";
 import { falEndpointOf, validateWorkerDispatch } from "./dispatch-rules";
-import { clipSecondsOf, costKind, jobLabel, jobProvider, jobShotId, logModalJobCost, logRunningHubJobCost, requestIdOf } from "./job-ledger";
-import { holdQueueLease, LEASE_RENEW_MS, readQueueLease } from "./lease";
+import {
+  clipSecondsOf,
+  costKind,
+  jobLabel,
+  jobProvider,
+  jobShotId,
+  logModalJobCost,
+  logRunningHubJobCost,
+  requestIdOf,
+} from "./job-ledger";
+import { holdQueueLease, LEASE_RENEW_MS, LEASE_STALE_MS, readQueueLease } from "./lease";
 import { JOB_PROVIDER_SQL, laneOf, QUEUE_LANES, type QueueLane } from "./lanes";
 import { laneConcurrency, laneSlots } from "./concurrency";
-import { JobCanceledError, type WorkerContext } from "./job-context";
+import { JobCanceledError, type ComfyOutputClient, type WorkerContext } from "./job-context";
 import { jobInputFiles } from "./job-inputs";
 import { handleJobOutputs, insertGeneration } from "./job-outputs";
 import { LOCAL_RELEASE_GRACE_MS, localConnectionOf, releaseLocalMemory } from "./release-memory";
@@ -31,7 +40,7 @@ import { transcribeLanded, transcribesOnLanding } from "./auto-transcribe";
 import { awaitCompletion, recoverComfyRun, runComfyJob, uploadGraphInputs } from "./run-comfy";
 import { recoverFalRun, runFalJob } from "./run-fal";
 import { processAssembleJob, processMediaJob } from "./run-local";
-import { recoverModalRun, retryPendingReleases, runDurableModalJob } from "./run-modal";
+import { cancelModalCall, findInterruptedModalCall, recoverModalRun, retryPendingReleases, runDurableModalJob } from "./run-modal";
 import { cancelRunningHubTask, recoverRunningHubRun, runRunningHubJob } from "./run-runninghub";
 
 const JOB_COLUMNS = `id, project_id, backend_id, type, status, params_json,
@@ -118,7 +127,12 @@ export class JobQueueWorker implements WorkerContext {
   /** When this worker's backend state last changed, so the server reports the newest. */
   private backendChangedAt = 0;
 
-  constructor(poll = true, private readonly lane: QueueLane | null = null, private readonly parent: JobQueueWorker | null = null, private readonly slot = 0) {
+  constructor(
+    poll = true,
+    private readonly lane: QueueLane | null = null,
+    private readonly parent: JobQueueWorker | null = null,
+    private readonly slot = 0,
+  ) {
     if (poll) this.startPolling();
   }
 
@@ -188,9 +202,13 @@ export class JobQueueWorker implements WorkerContext {
   public notify(event: QueueEvent) {
     if (event.jobId && this.cancelRequested.has(event.jobId) && event.status !== "canceled") return;
     // Lets each workspace ignore finished work from other projects instead of reloading for it.
-    if (event.jobId && !event.projectId && this.jobProjects.has(event.jobId)) event = { ...event, projectId: this.jobProjects.get(event.jobId) };
+    if (event.jobId && !event.projectId && this.jobProjects.has(event.jobId))
+      event = { ...event, projectId: this.jobProjects.get(event.jobId) };
     // A lane has no subscribers of its own: its events go out through the server's worker.
-    if (this.parent) { this.parent.notify(event); return; }
+    if (this.parent) {
+      this.parent.notify(event);
+      return;
+    }
     for (const l of this.listeners) {
       try {
         l(event);
@@ -237,7 +255,13 @@ export class JobQueueWorker implements WorkerContext {
     if (!this.billing || !after) return;
     try {
       // Timed here, not by Modal: the container's own scale-down is not observable.
-      recordModalCostJob(getDb(), { type: "modal_idle", projectId: after.project_id, seconds, finishedAt: startedAt + seconds * 1000, forJobId: after.id });
+      recordModalCostJob(getDb(), {
+        type: "modal_idle",
+        projectId: after.project_id,
+        seconds,
+        finishedAt: startedAt + seconds * 1000,
+        forJobId: after.id,
+      });
     } catch (error: any) {
       logWarn("modal", "Could not record Modal idle", error?.message);
     }
@@ -348,15 +372,19 @@ export class JobQueueWorker implements WorkerContext {
     try {
       held = holdQueueLease(db, { now });
     } catch (error: any) {
-      // A busy database is a missed renewal, not a lost lease; the next tick tries again.
+      // A busy database is a missed renewal, not a lost lease, until the lease is old enough for another server to take.
       logWarn("queue", "Could not renew the queue lease", error?.message);
-      return this.leaseDb === db && this.leaseRenewedAt !== null;
+      return this.leaseDb === db && this.leaseRenewedAt !== null && now - this.leaseRenewedAt < LEASE_STALE_MS;
     }
     this.leaseDb = db;
     this.leaseRenewedAt = held ? now : null;
     if (!held && !this.leaseRefusalLogged) {
       const holder = readQueueLease(db);
-      logWarn("queue", "Another Valryn server runs the queue for this data folder", `Process ${holder?.pid ?? "unknown"} holds it; this server (process ${process.pid}) queues work for it and runs none.`);
+      logWarn(
+        "queue",
+        "Another Valryn server runs the queue for this data folder",
+        `Process ${holder?.pid ?? "unknown"} holds it; this server (process ${process.pid}) queues work for it and runs none.`,
+      );
     }
     this.leaseRefusalLogged = !held;
     return held;
@@ -374,6 +402,11 @@ export class JobQueueWorker implements WorkerContext {
   /** Work a finished job set off (queueing its transcript), which `whenIdle` waits for too. */
   private readonly background = new Set<Promise<unknown>>();
 
+  public track(work: Promise<unknown>): void {
+    this.background.add(work);
+    void work.finally(() => this.background.delete(work));
+  }
+
   public async tick() {
     if (this.lanes.length) {
       // Each lane guards its own slot; one that fails must not stop the others.
@@ -387,19 +420,15 @@ export class JobQueueWorker implements WorkerContext {
     /*
       Claim the slot BEFORE the first await, not after.
 
-      The flag used to be set further down, past `getSystemStats()` and the
-      reconcile — so every tick that arrived while those awaits were pending
-      sailed through the guard and processed the SAME job. Against a local
-      ComfyUI /system_stats answers in milliseconds and the window never opened.
-      Against Modal it is the call that wakes the container: measured at 1,986ms,
-      which let the 1.5s interval slip ten ticks through and ingest one finished
-      video ten times, writing ten rows and ten copies of the file.
-
-      A guard whose window is the latency of the thing it guards is not a guard.
+      Any tick that arrived during an earlier await would pass the guard and
+      process the same job again. Waking Modal takes seconds, long enough for
+      the 1.5s interval to ingest one finished video many times over.
     */
     this.isProcessing = true;
     let finished!: () => void;
-    this.ticking = new Promise<void>((resolve) => { finished = resolve; });
+    this.ticking = new Promise<void>((resolve) => {
+      finished = resolve;
+    });
     this.dispatched = null;
     try {
       await this.tickInner();
@@ -438,7 +467,9 @@ export class JobQueueWorker implements WorkerContext {
       return;
     }
     if (status !== "done" && status !== "failed" && status !== "canceled") return;
-    setImmediate(() => { this.tick().catch((err) => console.error(`Queue tick error (${this.lane ?? "queue"}):`, err)); });
+    setImmediate(() => {
+      this.tick().catch((err) => console.error(`Queue tick error (${this.lane ?? "queue"}):`, err));
+    });
   }
 
   private async tickInner() {
@@ -574,7 +605,7 @@ export class JobQueueWorker implements WorkerContext {
       const reason = targetConnectionId
         ? "The pinned backend connection for this job was deleted or is unavailable."
         : "No pinned Modal/ComfyUI connection is configured for this job.";
-      this.setBackendAvailability(false, undefined, undefined, reason, "modal");
+      this.setBackendAvailability(false, undefined, undefined, reason, targetProvider);
       return;
     }
 
@@ -582,11 +613,7 @@ export class JobQueueWorker implements WorkerContext {
     // In particular, a Modal job sent to a local host spends the Modal wake
     // before its routing check gets a chance to refuse it.
     if (backend.kind !== targetProvider) {
-      this.failJob(
-        db,
-        nextJob,
-        `Queued routing targets '${targetProvider}', but pinned connection '${backend.id}' is '${backend.kind}'.`
-      );
+      this.failJob(db, nextJob, `Queued routing targets '${targetProvider}', but pinned connection '${backend.id}' is '${backend.kind}'.`);
       return;
     }
 
@@ -653,13 +680,24 @@ export class JobQueueWorker implements WorkerContext {
   */
   private selectNextJob(db: Database.Database): QueueJob | undefined {
     // Routing and checkpoint decide the order. The graphs in params_json stay in SQLite until one job is chosen.
-    const queued = (db
-      .prepare(`SELECT id, type, backend_id, ${JOB_PROVIDER_SQL} AS provider,
+    const queued = (
+      db
+        .prepare(
+          `SELECT id, type, backend_id, ${JOB_PROVIDER_SQL} AS provider,
           CASE WHEN json_valid(params_json) THEN json_object('routing', json_extract(params_json, '$.routing')) ELSE '{}' END AS params_json,
           CASE WHEN json_valid(params_json) THEN json_extract(params_json, '$.checkpoint') END AS checkpoint, created_at
-        FROM jobs WHERE status = 'queued' ORDER BY created_at ASC`)
-      .all() as Array<{ id: string; type: string; backend_id: string | null; provider: string | null; params_json: string; checkpoint: string | null; created_at: string }>)
-      .filter((row) => this.mine(row) && !this.heldElsewhere(row.id));
+        FROM jobs WHERE status = 'queued' ORDER BY created_at ASC`,
+        )
+        .all() as Array<{
+        id: string;
+        type: string;
+        backend_id: string | null;
+        provider: string | null;
+        params_json: string;
+        checkpoint: string | null;
+        created_at: string;
+      }>
+    ).filter((row) => this.mine(row) && !this.heldElsewhere(row.id));
 
     if (queued.length === 0) return undefined;
     const load = (row: { id: string }) =>
@@ -705,11 +743,14 @@ export class JobQueueWorker implements WorkerContext {
    * twice; missing history alone is never permission to resubmit a prompt.
    */
   private async reconcileInFlight(db: Database.Database): Promise<boolean> {
-    const running = (db
-      .prepare(`SELECT ${JOB_COLUMNS}, ${JOB_PROVIDER_SQL} AS provider FROM jobs WHERE status = 'running'
-        OR (status = 'canceled' AND remote_id IS NOT NULL) ORDER BY created_at, rowid`)
-      .all() as Array<QueueJob & { provider: string | null }>)
-      .filter((row) => this.mine(row));
+    const running = (
+      db
+        .prepare(
+          `SELECT ${JOB_COLUMNS}, ${JOB_PROVIDER_SQL} AS provider FROM jobs WHERE status = 'running'
+        OR (status = 'canceled' AND remote_id IS NOT NULL) ORDER BY created_at, rowid`,
+        )
+        .all() as Array<QueueJob & { provider: string | null }>
+    ).filter((row) => this.mine(row));
 
     let recovered = 0;
     for (const job of running) {
@@ -730,19 +771,19 @@ export class JobQueueWorker implements WorkerContext {
         } catch {}
       }
 
-      if (job.status === 'running' && refusedOnFal(job.type, jobProvider)) {
+      if (job.status === "running" && refusedOnFal(job.type, jobProvider)) {
         // Never asked after at FAL: these jobs have no FAL route any more.
         this.failJob(db, job, HOST_ONLY_REFUSAL);
         continue;
       }
 
       if (jobProvider === "runninghub") {
-        if (await recoverRunningHubRun(this, job, db) === "hold") return true;
+        if ((await recoverRunningHubRun(this, job, db)) === "hold") return true;
         continue;
       }
 
       if (jobProvider === "fal") {
-        if (await recoverFalRun(this, job, db) === "hold") return true;
+        if ((await recoverFalRun(this, job, db)) === "hold") return true;
         continue;
       }
 
@@ -753,15 +794,25 @@ export class JobQueueWorker implements WorkerContext {
         cancel, so it goes on: left here it would hold its remote id, and the
         queue behind it, for good.
       */
-      const collectable = ['image_generate', 'video_generate', 'audio_tts', 'audio_generate'].includes(job.type);
-      if (!collectable && job.status !== 'canceled') {
-        this.failJob(db, job, jobProvider === "local"
-          ? `Valryn stopped while this job ran, so its result cannot be collected. Local work is free: queue it again${job.type === "video_upscale" ? "; an upscale picks up after its finished segments" : ""}.`
-          : "The app restarted during this job. Its result cannot be recovered automatically; check the provider before retrying paid work.");
+      const collectable = ["image_generate", "video_generate", "audio_tts", "audio_generate"].includes(job.type);
+      if (!collectable && job.status !== "canceled") {
+        this.failJob(
+          db,
+          job,
+          jobProvider === "local"
+            ? `Valryn stopped while this job ran, so its result cannot be collected. Local work is free: queue it again${job.type === "video_upscale" ? "; an upscale picks up after its finished segments" : ""}.`
+            : "The app restarted during this job. Its result cannot be recovered automatically; check the provider before retrying paid work.",
+        );
         continue;
       }
+      if (backend?.kind === "modal" && !job.remote_id && job.status === "running") {
+        const found = await findInterruptedModalCall(this, job, backend, db);
+        if (found === "hold") return true;
+        if (found === "next") continue;
+        job.remote_id = found?.callId ?? null;
+      }
       if (!backend || !job.remote_id) {
-        if (job.status === 'canceled') {
+        if (job.status === "canceled") {
           db.prepare("UPDATE jobs SET remote_id = NULL WHERE id = ?").run(job.id);
         } else {
           this.failJob(db, job, "The interrupted job has no recoverable backend/prompt ID. Check the original backend before retrying.");
@@ -770,11 +821,11 @@ export class JobQueueWorker implements WorkerContext {
       }
 
       if (backend.kind === "modal") {
-        if (await recoverModalRun(this, job as QueueJob & { remote_id: string }, backend, db) === "hold") return true;
+        if ((await recoverModalRun(this, job as QueueJob & { remote_id: string }, backend, db)) === "hold") return true;
         continue;
       }
 
-      if (await recoverComfyRun(this, job as QueueJob & { remote_id: string }, backend, db) === "hold") return true;
+      if ((await recoverComfyRun(this, job as QueueJob & { remote_id: string }, backend, db)) === "hold") return true;
     }
     return recovered > 0;
   }
@@ -787,7 +838,7 @@ export class JobQueueWorker implements WorkerContext {
     if (!this.isLive(db, job)) return;
     db.prepare("UPDATE jobs SET status = 'queued', remote_id = NULL, started_at = NULL, progress = 0, error = ? WHERE id = ?").run(
       reason,
-      job.id
+      job.id,
     );
     this.notify({ jobId: job.id, status: "queued", progress: 0, error: reason });
   }
@@ -803,10 +854,11 @@ export class JobQueueWorker implements WorkerContext {
       message,
       failedAt,
       this.elapsedJobMs(),
-      job.id
+      job.id,
     );
     this.touchActivity();
-    logError("queue", `${job.type} failed`, message);
+    // The job keeps the whole message, command line included; the log shows what the program said.
+    logError("queue", `${job.type} failed`, toolFailure(message));
 
     /*
       A failure keeps both lines, and that is not an inconsistency with the
@@ -816,21 +868,44 @@ export class JobQueueWorker implements WorkerContext {
       burned the seconds, and is exactly the case where knowing that matters.
     */
     const failedExecMs = this.elapsedJobMs();
-    if (jobProvider(job) === 'modal') {
-      logModalJobCost(db, job, 'failed');
-    } else if (jobProvider(job) === 'runninghub') {
-      logRunningHubJobCost(db, job, 'failed');
+    if (jobProvider(job) === "modal") {
+      logModalJobCost(db, job, "failed");
+    } else if (jobProvider(job) === "runninghub") {
+      logRunningHubJobCost(db, job, "failed");
     } else if (this.currentJobFalCost) {
       logCost(
-        { system: "fal", kind: costKind(job.type), status: "failed", usd: null, render_s: failedExecMs === null ? undefined : failedExecMs / 1000, job_id: job.id, request_id: requestIdOf(db, job), formula: `Price if charged: ${this.currentJobFalCost.details}`, project_id: job.project_id, shot_id: jobShotId(job) },
+        {
+          system: "fal",
+          kind: costKind(job.type),
+          status: "failed",
+          usd: null,
+          render_s: failedExecMs === null ? undefined : failedExecMs / 1000,
+          job_id: job.id,
+          request_id: requestIdOf(db, job),
+          formula: `Price if charged: ${this.currentJobFalCost.details}`,
+          project_id: job.project_id,
+          shot_id: jobShotId(job),
+        },
         `${jobLabel(job.type)} failed · cost unavailable`,
-        job.id
+        job.id,
       );
       this.currentJobFalCost = null;
     } else if ((job.type === "video_generate" || job.type === "image_generate") && jobProvider(job) === "local") {
       logCost(
-        { system: "local", kind: costKind(job.type), status: "failed", usd: 0, basis: "measured", render_s: failedExecMs === null ? undefined : failedExecMs / 1000, job_id: job.id, request_id: requestIdOf(db, job), project_id: job.project_id, shot_id: jobShotId(job) },
-        `${jobLabel(job.type)} failed · free`, job.id
+        {
+          system: "local",
+          kind: costKind(job.type),
+          status: "failed",
+          usd: 0,
+          basis: "measured",
+          render_s: failedExecMs === null ? undefined : failedExecMs / 1000,
+          job_id: job.id,
+          request_id: requestIdOf(db, job),
+          project_id: job.project_id,
+          shot_id: jobShotId(job),
+        },
+        `${jobLabel(job.type)} failed · free`,
+        job.id,
       );
     }
     this.beginIdle(job);
@@ -848,9 +923,9 @@ export class JobQueueWorker implements WorkerContext {
     // This slot's clock, price and idle stretch belong to the job it holds, never to another one ended through it.
     const own = this.holds(job.id);
     const finishedAt = new Date().toISOString();
-    const changed = db.prepare(
-      "UPDATE jobs SET status = ?, progress = ?, finished_at = ?, exec_ms = ? WHERE id = ? AND status IN ('queued', 'running')"
-    ).run(status, status === "done" ? 1 : 0, finishedAt, own ? this.elapsedJobMs() : null, job.id);
+    const changed = db
+      .prepare("UPDATE jobs SET status = ?, progress = ?, finished_at = ?, exec_ms = ? WHERE id = ? AND status IN ('queued', 'running')")
+      .run(status, status === "done" ? 1 : 0, finishedAt, own ? this.elapsedJobMs() : null, job.id);
     if (!changed.changes) throw new JobCanceledError();
     // Any terminal job means a container was awake just now, which is how
     // container warmth is inferred without a probe that would wake it.
@@ -866,23 +941,49 @@ export class JobQueueWorker implements WorkerContext {
     */
     const execMs = own ? this.elapsedJobMs() : null;
     const falCost = own ? this.currentJobFalCost : null;
-    if (jobProvider(job) === 'modal' && status === 'done') {
-      logModalJobCost(db, job, 'done');
-    } else if (jobProvider(job) === 'runninghub' && status === 'done') {
-      logRunningHubJobCost(db, job, 'done');
+    if (jobProvider(job) === "modal" && status === "done") {
+      logModalJobCost(db, job, "done");
+    } else if (jobProvider(job) === "runninghub" && status === "done") {
+      logRunningHubJobCost(db, job, "done");
     } else if (falCost && status === "done") {
       db.prepare("UPDATE jobs SET cost_usd = ?, cost_basis = 'estimated' WHERE id = ?").run(falCost.usd, job.id);
       // FAL bills whole seconds, so the per-second figure uses the billed clip.
       const clip = clipSecondsOf(job);
       logCost(
-        { system: "fal", kind: costKind(job.type), status: "done", usd: falCost.usd, basis: falCost.usd === null ? null : "estimated", clip_s: clip === null ? undefined : clampDuration(clip), render_s: execMs === null ? undefined : execMs / 1000, job_id: job.id, request_id: requestIdOf(db, job), formula: falCost.details, project_id: job.project_id, shot_id: jobShotId(job) },
+        {
+          system: "fal",
+          kind: costKind(job.type),
+          status: "done",
+          usd: falCost.usd,
+          basis: falCost.usd === null ? null : "estimated",
+          clip_s: clip === null ? undefined : clampDuration(clip),
+          render_s: execMs === null ? undefined : execMs / 1000,
+          job_id: job.id,
+          request_id: requestIdOf(db, job),
+          formula: falCost.details,
+          project_id: job.project_id,
+          shot_id: jobShotId(job),
+        },
         jobCostTitle(jobLabel(job.type), falCost.usd, clip === null ? null : clampDuration(clip)),
-        `FAL.AI ${falCost.details} · ${job.id}`
+        `FAL.AI ${falCost.details} · ${job.id}`,
       );
     } else if (status === "done" && (job.type === "video_generate" || job.type === "image_generate") && jobProvider(job) === "local") {
       logCost(
-        { system: "local", kind: costKind(job.type), status: "done", usd: 0, basis: "measured", clip_s: clipSecondsOf(job) ?? undefined, render_s: execMs === null ? undefined : execMs / 1000, job_id: job.id, request_id: requestIdOf(db, job), project_id: job.project_id, shot_id: jobShotId(job) },
-        `${jobLabel(job.type)} · free`, job.id
+        {
+          system: "local",
+          kind: costKind(job.type),
+          status: "done",
+          usd: 0,
+          basis: "measured",
+          clip_s: clipSecondsOf(job) ?? undefined,
+          render_s: execMs === null ? undefined : execMs / 1000,
+          job_id: job.id,
+          request_id: requestIdOf(db, job),
+          project_id: job.project_id,
+          shot_id: jobShotId(job),
+        },
+        `${jobLabel(job.type)} · free`,
+        job.id,
       );
     } else {
       logInfo("queue", `${job.type} ${status}`, job.id);
@@ -892,11 +993,8 @@ export class JobQueueWorker implements WorkerContext {
     if (own) this.beginIdle(job);
     // What it landed is heard on the transcribe lane now, beside the work still queued (auto-transcribe.ts).
     if (status === "done" && transcribesOnLanding(job)) {
-      const landing = transcribeLanded(db, job).catch(() => null);
-      this.background.add(landing);
-      void landing.finally(() => this.background.delete(landing));
+      this.track(transcribeLanded(db, job).catch(() => null));
     }
-
   }
 
   /**
@@ -906,10 +1004,12 @@ export class JobQueueWorker implements WorkerContext {
    */
   public async cancelAll(projectId?: string | null): Promise<string[]> {
     const db = getDb();
-    const rows = db.prepare(
-      `SELECT id FROM jobs WHERE status IN ('queued', 'running') ${projectId ? "AND project_id = ?" : ""}
-       ORDER BY CASE status WHEN 'queued' THEN 0 ELSE 1 END, created_at`
-    ).all(...(projectId ? [projectId] : [])) as Array<{ id: string }>;
+    const rows = db
+      .prepare(
+        `SELECT id FROM jobs WHERE status IN ('queued', 'running') ${projectId ? "AND project_id = ?" : ""}
+       ORDER BY CASE status WHEN 'queued' THEN 0 ELSE 1 END, created_at`,
+      )
+      .all(...(projectId ? [projectId] : [])) as Array<{ id: string }>;
     const canceled: string[] = [];
     for (const { id } of rows) {
       if (await this.cancelJob(id)) canceled.push(id);
@@ -923,8 +1023,9 @@ export class JobQueueWorker implements WorkerContext {
    */
   public async cancelJob(jobId: string): Promise<boolean> {
     const db = getDb();
-    const job = db.prepare(`SELECT ${JOB_COLUMNS}, ${JOB_PROVIDER_SQL} AS provider FROM jobs WHERE id = ?`).get(jobId) as (QueueJob & { provider: string | null }) | undefined;
-    if (!job || !['queued', 'running'].includes(job.status)) return false;
+    const job = db.prepare(`SELECT ${JOB_COLUMNS}, ${JOB_PROVIDER_SQL} AS provider FROM jobs WHERE id = ?`).get(jobId) as
+      (QueueJob & { provider: string | null }) | undefined;
+    if (!job || !["queued", "running"].includes(job.status)) return false;
     // The lane running the job holds its download and suppresses its late events.
     if (this.lanes.length) return this.laneFor(job).cancelJob(jobId);
 
@@ -934,7 +1035,8 @@ export class JobQueueWorker implements WorkerContext {
       idle stretch are not this one's.
     */
     if (job.status === "queued") {
-      const changed = db.prepare("UPDATE jobs SET status = 'canceled', progress = 0, finished_at = ? WHERE id = ? AND status = 'queued'")
+      const changed = db
+        .prepare("UPDATE jobs SET status = 'canceled', progress = 0, finished_at = ? WHERE id = ? AND status = 'queued'")
         .run(new Date().toISOString(), jobId);
       if (!changed.changes) return false;
       this.cancelRequested.add(jobId);
@@ -971,23 +1073,25 @@ export class JobQueueWorker implements WorkerContext {
         if (key) await cancelRunningHubTask(this, new RunningHubClient(key), job, job.remote_id, db);
       } else if (backend?.kind === "modal" && job.remote_id) {
         try {
-          await this.getModalJobClient(backend, db).cancel(job.id, job.remote_id);
+          await cancelModalCall(this.getModalJobClient(backend, db), job.id, job.remote_id);
           db.prepare("UPDATE jobs SET remote_id = NULL WHERE id = ? AND status = 'canceled'").run(job.id);
         } catch (err) {
           console.error("Modal Function cancellation failed:", err);
         }
-      } else if (backend && backend.kind !== 'fal' && job.remote_id) {
+      } else if (backend && backend.kind !== "fal" && job.remote_id) {
         try {
           await this.getClient(backend, db).cancelPrompt(job.remote_id);
         } catch (err) {
           console.error("Interrupt failed:", err);
         }
-      } else if ((backend?.kind === 'fal' || provider === 'fal') && job.remote_id) {
+      } else if ((backend?.kind === "fal" || provider === "fal") && job.remote_id) {
         try {
           const falKey = resolveFalApiKey(db);
           if (falKey) {
             let params: any = {};
-            try { params = JSON.parse(job.params_json); } catch {}
+            try {
+              params = JSON.parse(job.params_json);
+            } catch {}
             await cancelFalJob(falEndpointOf(job.type, params), job.remote_id, falKey);
             db.prepare("UPDATE jobs SET remote_id = NULL WHERE id = ? AND status = 'canceled'").run(job.id);
           }
@@ -1003,16 +1107,22 @@ export class JobQueueWorker implements WorkerContext {
 
   public isLive(db: Database.Database, job: QueueJob): boolean {
     const row = db.prepare("SELECT status FROM jobs WHERE id = ?").get(job.id) as { status: string } | undefined;
-    return !!row && (row.status === 'queued' || row.status === 'running');
+    return !!row && (row.status === "queued" || row.status === "running");
   }
 
   public async download<T>(job: QueueJob, db: Database.Database, operation: (signal: AbortSignal) => Promise<T>): Promise<T> {
     this.assertLive(db, job);
     const controller = new AbortController();
     this.downloads.set(job.id, controller);
-    const timer = setInterval(() => { if (!this.isLive(db, job)) controller.abort(); }, 500);
-    try { return await operation(controller.signal); }
-    finally { clearInterval(timer); this.downloads.delete(job.id); }
+    const timer = setInterval(() => {
+      if (!this.isLive(db, job)) controller.abort();
+    }, 500);
+    try {
+      return await operation(controller.signal);
+    } finally {
+      clearInterval(timer);
+      this.downloads.delete(job.id);
+    }
   }
 
   public assertLive(db: Database.Database, job: QueueJob): void {
@@ -1056,7 +1166,7 @@ export class JobQueueWorker implements WorkerContext {
     return awaitCompletion(this, job, client, promptId, clientId, db);
   }
 
-  public handleJobOutputs(job: QueueJob, outputs: Record<string, any>, client: ComfyClient, db: Database.Database) {
+  public handleJobOutputs(job: QueueJob, outputs: Record<string, any>, client: ComfyOutputClient, db: Database.Database) {
     return handleJobOutputs(this, job, outputs, client, db);
   }
 
@@ -1087,7 +1197,7 @@ declare global {
 }
 
 export function getQueueWorker(): JobQueueWorker {
-  return globalThis.__valrynQueueWorker ??= JobQueueWorker.withLanes();
+  return (globalThis.__valrynQueueWorker ??= JobQueueWorker.withLanes());
 }
 
 /** The server's worker if it runs, without creating one. */
@@ -1108,16 +1218,13 @@ export function queueJob(
     backend_id?: string | null;
   },
   db?: Database.Database,
-  options?: { notify?: boolean; id?: string }
+  options?: { notify?: boolean; id?: string },
 ): string {
   const targetDb = db || getDb();
   const id = options?.id ?? crypto.randomUUID();
   const now = new Date().toISOString();
 
-  const rawBackendId =
-    jobData.backend_id !== undefined
-      ? jobData.backend_id
-      : jobData.params?.routing?.connection_id || null;
+  const rawBackendId = jobData.backend_id !== undefined ? jobData.backend_id : jobData.params?.routing?.connection_id || null;
 
   let backendId: string | null = null;
   if (rawBackendId) {
@@ -1130,7 +1237,7 @@ export function queueJob(
   targetDb
     .prepare(
       `INSERT INTO jobs (id, project_id, backend_id, type, status, params_json, progress, created_at)
-       VALUES (?, ?, ?, ?, 'queued', ?, 0, ?)`
+       VALUES (?, ?, ?, ?, 'queued', ?, 0, ?)`,
     )
     .run(id, jobData.project_id, backendId, jobData.type, JSON.stringify(jobData.params), now);
 
@@ -1144,9 +1251,7 @@ export function queueJob(
       progress: 0,
     });
 
-    worker
-      .tick()
-      .catch((err) => console.error("Queue tick error:", err));
+    worker.tick().catch((err) => console.error("Queue tick error:", err));
   }
 
   return id;

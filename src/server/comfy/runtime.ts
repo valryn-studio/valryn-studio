@@ -122,7 +122,11 @@ const NOT_LOCAL_NODES = new Set(["rh-runninghub/comfyui-rh-drama-3"]);
  * from `modal/valryn_h3/config.py`; a RunPod or Vast.ai image would answer
  * from its own pins here, with no edit to any pack.
  */
-export function connectionRunsPack(kind: string, pack: ModelPack, pins: { nodes: { repo: string }[] } | null = kind === "modal" ? modalPins() : null): boolean {
+export function connectionRunsPack(
+  kind: string,
+  pack: ModelPack,
+  pins: { nodes: { repo: string }[] } | null = kind === "modal" ? modalPins() : null,
+): boolean {
   if (kind !== "modal") return !pack.nodes.some((repo) => NOT_LOCAL_NODES.has(repo.toLowerCase()));
   return packRunsWithNodes(pack, pins ? pins.nodes.map((node) => node.repo) : null);
 }
@@ -142,7 +146,13 @@ async function measureLive(client: ComfyClient, key: string, now: () => number) 
   try {
     const [stats, info] = await Promise.all([client.getSystemStats(), client.getObjectInfo()]);
     if (!info || typeof info !== "object") return null;
-    const nodes = [...new Set(Object.values(info).map(customNodeModule).filter((name): name is string => Boolean(name)))].sort();
+    const nodes = [
+      ...new Set(
+        Object.values(info)
+          .map(customNodeModule)
+          .filter((name): name is string => Boolean(name)),
+      ),
+    ].sort();
     const version = typeof stats?.system?.comfyui_version === "string" ? stats.system.comfyui_version : null;
     const value = { version, nodes, measured_at: new Date(now()).toISOString() };
     liveCache.set(key, { at: now(), value });
@@ -189,10 +199,7 @@ export async function localRuntime(
  * the deployment's pins. The record lists node classes, not the packages they
  * came from, so whether each pinned node loaded stays unmeasured.
  */
-export function modalRuntime(
-  record: { comfyui_version?: string; nodes_verified_at?: string } | null,
-  pins = modalPins(),
-): ComfyRuntime {
+export function modalRuntime(record: { comfyui_version?: string; nodes_verified_at?: string } | null, pins = modalPins()): ComfyRuntime {
   const recorded = Boolean(record?.nodes_verified_at);
   return {
     source: recorded ? "boot_record" : "none",

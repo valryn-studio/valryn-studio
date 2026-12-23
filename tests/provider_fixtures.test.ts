@@ -4,7 +4,7 @@ import {
   FAL_H3_REFERENCE_VIDEO_FIXTURE,
   FAL_H3_FRAME_VIDEO_FIXTURE,
   FAL_H3_TEXT_VIDEO_FIXTURE,
-} from "../src/server/providers/fixtures";
+} from "../src/providers/fixtures";
 
 /*
  * FAL rates are not compared here: cost.ts reads them from these fixtures, so an

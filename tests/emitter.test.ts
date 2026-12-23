@@ -1,8 +1,8 @@
 import { describe, it, expect } from "vitest";
 import { emitPromptDraft, formatTimestamp, ResolvedAsset } from "../src/server/prompt/emitter";
-import type { ShotWithMeta, ShotMode, ResolvedAttachment } from "../src/server/db/accessors/shots";
+import type { ShotWithMeta, ShotMode, ResolvedAttachment } from "../src/server/project/shots";
 import type { Project } from "../src/server/db/accessors/projects";
-import type { AssetImage } from "../src/server/db/accessors/assets";
+import type { AssetImage } from "../src/server/project/assets";
 
 /** An attachment as the accessor resolves it, with only the parts a test cares about named. */
 function attachment(overrides: Partial<ResolvedAttachment> & { asset_id: string }): ResolvedAttachment {
@@ -17,7 +17,6 @@ function attachment(overrides: Partial<ResolvedAttachment> & { asset_id: string 
     ...overrides,
   };
 }
-
 
 function image(id: string, role: AssetImage["role"]): AssetImage {
   return {
@@ -49,6 +48,9 @@ function project(overrides: Partial<Project> = {}): Project {
     audio_music: "post",
     audio_sfx: "native",
     narrator: null,
+    music_engine: "ace",
+    image_engine: "qwen",
+    video_engine: "h3",
     created_at: "",
     updated_at: "",
     ...overrides,
@@ -75,6 +77,7 @@ function shot(overrides: Partial<ShotWithMeta> = {}, mode: ShotMode = "Ref2VA"):
     cast_ids: [],
     attached_assets: [],
     take_count: 0,
+    storyboard_count: 0,
     ...overrides,
   };
 }
@@ -147,7 +150,9 @@ describe("reference format", () => {
   });
 
   it("binds each asset to its pictures by a neutral role, never its name, which the model would speak", () => {
-    expect(draft.sections.subject_definitions).toContain("<Subject 1> is the character in <Picture 1>, <Picture 2> and <Picture 3>: Shoulder-length");
+    expect(draft.sections.subject_definitions).toContain(
+      "<Subject 1> is the character in <Picture 1>, <Picture 2> and <Picture 3>: Shoulder-length",
+    );
     expect(draft.sections.subject_definitions).toContain("<Subject 2> is the character in <Picture 4>.");
     expect(draft.sections.subject_definitions.split("\n")).toHaveLength(3);
     expect(draft.sections.subject_definitions).not.toMatch(/Elaine|Conductor/);
@@ -168,7 +173,9 @@ describe("reference format", () => {
 
   it("opens the summary with the bracketed task type and names the subjects by label", () => {
     expect(draft.task_prefix).toBe("reference generation");
-    expect(draft.sections.summary).toBe("[reference generation] The target video is one continuous shot of <Subject 1>, <Subject 2> and <Subject 3>.");
+    expect(draft.sections.summary).toBe(
+      "[reference generation] The target video is one continuous shot of <Subject 1>, <Subject 2> and <Subject 3>.",
+    );
     expect(draft.text).not.toContain("subject_reference");
     // The action is the user's own words; the drafted sections never name an asset.
     for (const key of ["subject_definitions", "summary", "retention_analysis"]) {
@@ -215,24 +222,36 @@ describe("audio, restated every time", () => {
 
   it("writes N/A for every frame and reference mode while keeping natural sound", () => {
     for (const mode of ["Ref2VA", "T2VA", "I2VA", "FL2VA", "L2VA"] as ShotMode[]) {
-      const draft = emitPromptDraft({ shot: shot({ intent: { action: 'She waits', soundscape: 'Rain on the roof', music: 'Orchestral strings' } }, mode), project: project(), assets: [] });
-      expect(draft.sections.non_diegetic_music).toBe('N/A');
-      expect(draft.text).toContain('Rain on the roof');
-      expect(draft.text).not.toContain('Orchestral strings');
+      const draft = emitPromptDraft({
+        shot: shot({ intent: { action: "She waits", soundscape: "Rain on the roof", music: "Orchestral strings" } }, mode),
+        project: project(),
+        assets: [],
+      });
+      expect(draft.sections.non_diegetic_music).toBe("N/A");
+      expect(draft.text).toContain("Rain on the roof");
+      expect(draft.text).not.toContain("Orchestral strings");
     }
   });
 
   it("keeps N/A in English when the dialogue is Chinese", () => {
-    const draft = emitPromptDraft({ shot: shot({ intent: { action: '母亲说话', dialogue: [{ speaker: "Elaine", language: "zh", text: "我是龙，他偏是虎。" }] } as any }), project: project(), assets: [] });
+    const draft = emitPromptDraft({
+      shot: shot({ intent: { action: "母亲说话", dialogue: [{ speaker: "Elaine", language: "zh", text: "我是龙，他偏是虎。" }] } as any }),
+      project: project(),
+      assets: [],
+    });
     expect(draft.text).toContain("<d>[Chinese]");
-    expect(draft.sections.non_diegetic_music).toBe('N/A');
+    expect(draft.sections.non_diegetic_music).toBe("N/A");
   });
 
   it("keeps explicitly requested native music and otherwise writes N/A", () => {
-    const draft = emitPromptDraft({ shot: shot({ intent: { action: 'She waits', music: 'Quiet piano' } }), project: project({ audio_music: 'native' }), assets: [] });
-    expect(draft.sections.non_diegetic_music).toBe('Quiet piano.');
-    const empty = emitPromptDraft({ shot: shot(), project: project({ audio_music: 'native' }), assets: [] });
-    expect(empty.sections.non_diegetic_music).toBe('N/A');
+    const draft = emitPromptDraft({
+      shot: shot({ intent: { action: "She waits", music: "Quiet piano" } }),
+      project: project({ audio_music: "native" }),
+      assets: [],
+    });
+    expect(draft.sections.non_diegetic_music).toBe("Quiet piano.");
+    const empty = emitPromptDraft({ shot: shot(), project: project({ audio_music: "native" }), assets: [] });
+    expect(empty.sections.non_diegetic_music).toBe("N/A");
   });
 
   it("expands inherited scene ambience into this clip's own soundscape", () => {
@@ -252,9 +271,7 @@ describe("audio, restated every time", () => {
           action: "She speaks",
           dialogue: [{ speaker: "Elaine", language: "English", text: "You came back." }],
         },
-        attached_assets: [
-          attachment({ asset_id: "a1", asset_name: "Elaine", asset_kind: "character" }),
-        ],
+        attached_assets: [attachment({ asset_id: "a1", asset_name: "Elaine", asset_kind: "character" })],
       }),
       project: project({ audio_dialogue: "post" }),
       assets: [lead],
@@ -274,9 +291,7 @@ describe("audio, restated every time", () => {
           camera: { motion: "static" },
           dialogue: [{ speaker: "Elaine", language: "zh", text: "我是龙，他偏是虎。" }],
         },
-        attached_assets: [
-          attachment({ asset_id: "a1", asset_name: "Elaine", asset_kind: "character" }),
-        ],
+        attached_assets: [attachment({ asset_id: "a1", asset_name: "Elaine", asset_kind: "character" })],
       }),
       project: project({ audio_dialogue: "post" }),
       assets: [lead],
@@ -311,7 +326,9 @@ describe("audio, restated every time", () => {
     });
 
     // The guides' exact voiceover phrase, with the closed lips stated right after the line.
-    expect(draft.text).toContain("旁白 (S1) says in an off-screen voiceover: <d>[Chinese] 公元一千九百五十年十月。</d> while everyone on screen keeps their lips completely closed.");
+    expect(draft.text).toContain(
+      "旁白 (S1) says in an off-screen voiceover: <d>[Chinese] 公元一千九百五十年十月。</d> while everyone on screen keeps their lips completely closed.",
+    );
     expect(draft.text).not.toContain("旁白 (S1) says: ");
     // An on-screen speaker in the same shot still speaks.
     expect(draft.text).toContain("(S2) says: <d>[Chinese] 这讨债鬼。</d>");
@@ -358,8 +375,17 @@ describe("audio, restated every time", () => {
 describe("base format", () => {
   // MiniMax's base-en guide: the instruction is the prompt's first line, word for word, then a blank line.
   it("opens on the official first-frame instruction when only an opening frame is supplied", () => {
-    const draft = emitPromptDraft({ shot: shot({}, "I2VA"), project: project(), assets: [], frameAnchors: { start: image("start", "view") } });
-    expect(draft.text.startsWith("For the target video, at 0.00 seconds into the target video, <Picture 1> (from [Shot 1]) is fully referenced.\n\nintegrated_multimodal_description: [Shot 1] Live-action, cinematic. The shot opens on <Picture 1>")).toBe(true);
+    const draft = emitPromptDraft({
+      shot: shot({}, "I2VA"),
+      project: project(),
+      assets: [],
+      frameAnchors: { start: image("start", "view") },
+    });
+    expect(
+      draft.text.startsWith(
+        "For the target video, at 0.00 seconds into the target video, <Picture 1> (from [Shot 1]) is fully referenced.\n\nintegrated_multimodal_description: [Shot 1] Live-action, cinematic. The shot opens on <Picture 1>",
+      ),
+    ).toBe(true);
   });
 
   it("aligns both frames, the closing one at the take's length to two decimals", () => {
@@ -371,14 +397,16 @@ describe("base format", () => {
       frameAnchors: { start: image("start", "view"), end: image("end", "view") },
     });
     expect(draft.text.split("\n")[0]).toBe(
-      "How the reference pictures align with the target video — Picture 1 (from Shot 1) aligns with the 0.00-second mark of the target video; Picture 2 (from Shot 1) aligns with the 5.88-second mark of the target video."
+      "How the reference pictures align with the target video — Picture 1 (from Shot 1) aligns with the 0.00-second mark of the target video; Picture 2 (from Shot 1) aligns with the 5.88-second mark of the target video.",
     );
     expect(draft.text).toContain("established by Picture 2 at its end");
   });
 
   it("aligns a lone closing frame at the shot's length when no take length is given", () => {
     const draft = emitPromptDraft({ shot: shot({}, "L2VA"), project: project(), assets: [], frameAnchors: { end: image("end", "view") } });
-    expect(draft.text.split("\n")[0]).toBe("How the reference pictures align with the target video — <Picture 1> (from [Shot 1]) aligns with the 6.00-second mark of the target video.");
+    expect(draft.text.split("\n")[0]).toBe(
+      "How the reference pictures align with the target video — <Picture 1> (from [Shot 1]) aligns with the 6.00-second mark of the target video.",
+    );
     expect(draft.text).toContain("converges on the exact composition");
   });
 
@@ -405,9 +433,7 @@ describe("base format", () => {
       frameAnchors: { start: image("start", "view"), end: image("end", "view") },
     });
 
-    const anchorLabels = draft.ref_labels.filter(
-      (l) => l.role === "frame_start" || l.role === "frame_end"
-    );
+    const anchorLabels = draft.ref_labels.filter((l) => l.role === "frame_start" || l.role === "frame_end");
     expect(anchorLabels).toEqual([]);
   });
 });
@@ -436,7 +462,6 @@ describe("formatting helpers", () => {
     expect(formatTimestamp(3.5)).toBe("00:03.500");
     expect(formatTimestamp(63.25)).toBe("01:03.250");
   });
-
 });
 
 describe("camera framing and movement prose", () => {

@@ -1,7 +1,7 @@
-import { watch, type FSWatcher } from 'node:fs';
+import { watch, type FSWatcher } from "node:fs";
 
 export interface ProjectChange {
-  type: 'project-changed';
+  type: "project-changed";
   project_id: string;
   paths: string[];
   time: number;
@@ -25,10 +25,10 @@ declare global {
 }
 
 /** Valryn's own working folder in a project; nothing in it is project content. */
-const WORK_DIR = '.valryn';
+const WORK_DIR = ".valryn";
 
 function records(): Map<string, WatchRecord> {
-  return globalThis.__valrynProjectWatchers ??= new Map();
+  return (globalThis.__valrynProjectWatchers ??= new Map());
 }
 
 /** One native recursive watcher per open project, retained across Turbopack reloads. */
@@ -37,11 +37,16 @@ export function watchProject(projectId: string, root: string): void {
   if (active?.root === root) return;
   if (active) closeProjectWatcher(projectId);
   const record: WatchRecord = {
-    root, watcher: null as unknown as FSWatcher, listeners: new Set(),
-    pending: new Set(), timer: null, version: 0, named: new Set(),
+    root,
+    watcher: null as unknown as FSWatcher,
+    listeners: new Set(),
+    pending: new Set(),
+    timer: null,
+    version: 0,
+    named: new Set(),
   };
   record.watcher = watch(root, { recursive: true }, (_kind, filename) => {
-    const changed = filename?.toString().replaceAll('\\', '/') ?? '';
+    const changed = filename?.toString().replaceAll("\\", "/") ?? "";
     /*
       Valryn's own working files (.valryn/: upscale segments, QA bundles,
       previews, undo history) are no part of what a scan reads. Counting them
@@ -57,12 +62,12 @@ export function watchProject(projectId: string, root: string): void {
       record.timer = null;
       const paths = [...record.pending];
       record.pending.clear();
-      const event: ProjectChange = { type: 'project-changed', project_id: projectId, paths, time: Date.now() };
+      const event: ProjectChange = { type: "project-changed", project_id: projectId, paths, time: Date.now() };
       for (const listener of record.listeners) listener(event);
     }, 200);
   });
   // A watcher that fails can no longer vouch for a cached model.
-  record.watcher.on('error', () => {
+  record.watcher.on("error", () => {
     if (records().get(projectId) === record) closeProjectWatcher(projectId);
   });
   records().set(projectId, record);
@@ -85,7 +90,7 @@ export function noteProjectChange(projectId: string): void {
 
 export function subscribeProjectChanges(projectId: string, listener: (event: ProjectChange) => void): () => void {
   const record = records().get(projectId);
-  if (!record) throw new Error('Project watcher is not open.');
+  if (!record) throw new Error("Project watcher is not open.");
   record.listeners.add(listener);
   return () => record.listeners.delete(listener);
 }

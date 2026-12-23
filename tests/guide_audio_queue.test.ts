@@ -7,17 +7,20 @@ let db: Database.Database;
 const queued: any[] = [];
 vi.mock("../src/server/db/connection", () => ({ getDb: () => db }));
 vi.mock("../src/server/queue/worker", () => ({
-  queueJob: (job: any) => { queued.push(job); return `job-${queued.length}`; },
+  queueJob: (job: any) => {
+    queued.push(job);
+    return `job-${queued.length}`;
+  },
   getQueueWorker: () => ({ getBackendState: () => ({ available: true }) }),
 }));
 
 const { migrate } = await import("../src/server/db/migrate");
 const { createProject, projectRoot, writeProjectMedia } = await import("./helpers/project");
 const { projectModel } = await import("../src/server/project-fs/model");
-const { createScene } = await import("../src/server/db/accessors/scenes");
-const { createShot, updateShot } = await import("../src/server/db/accessors/shots");
-const { attachAssetToShot } = await import("../src/server/db/accessors/shots");
-const { createAsset, updateAsset } = await import("../src/server/db/accessors/assets");
+const { createScene } = await import("../src/server/project/scenes");
+const { createShot, updateShot } = await import("../src/server/project/shots");
+const { attachAssetToShot } = await import("../src/server/project/shots");
+const { createAsset, updateAsset } = await import("../src/server/project/assets");
 const { qwenVoiceId } = await import("../src/server/queue/speech-voice");
 const { enqueueShotVideo } = await import("../src/server/queue/intake");
 const { validateSnapshotInputs } = await import("../src/server/prompt/snapshot");
@@ -35,7 +38,10 @@ let speechRelative: string;
 function speechSidecar(fields: Record<string, unknown>) {
   const file = path.join(projectRoot(projectId, db), ...speechRelative.replace(/\.mp3$/, ".json").split("/"));
   const current = JSON.parse(fs.readFileSync(file, "utf8"));
-  fs.writeFileSync(file, JSON.stringify({ ...current, ...fields, settings: { ...current.settings, ...(fields.settings as object ?? {}) } }));
+  fs.writeFileSync(
+    file,
+    JSON.stringify({ ...current, ...fields, settings: { ...current.settings, ...((fields.settings as object) ?? {}) } }),
+  );
 }
 
 beforeEach(() => {
@@ -43,8 +49,9 @@ beforeEach(() => {
   db.pragma("foreign_keys = ON");
   migrate(db);
   queued.length = 0;
-  db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('generation_provider', ?)")
-    .run(JSON.stringify({ connection_id: "local-default" }));
+  db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('generation_provider', ?)").run(
+    JSON.stringify({ connection_id: "local-default" }),
+  );
   db.prepare("UPDATE backends SET last_status = 'connected' WHERE id = 'local-default'").run();
   projectId = createProject({ name: "Guide Audio", aspect_ratio: "16:9" }, db).id;
   const sceneId = createScene(projectId, "Scene", undefined, null, db).id;
@@ -56,13 +63,30 @@ beforeEach(() => {
   shotFolder = projectModel(projectId, db)!.shots.find((shot) => shot.id === shotId)!.folder;
   openingPath = writeProjectMedia(projectId, `${shotFolder}/storyboards/opening-01.png`, {}, { db, bytes: "opening frame" }).stored;
   speechRelative = `${shotFolder}/audio/speech-01.mp3`;
-  const speech = writeProjectMedia(projectId, speechRelative, {
-    prompt: "Hello.", prompt_mode: "tts", name: "Mature Woman — test line",
-    settings: { voice_id: "stock:en-f-heroine", duration_s: 1.728 },
-  }, { db, bytes: "generated speech audio" });
+  const speech = writeProjectMedia(
+    projectId,
+    speechRelative,
+    {
+      prompt: "Hello.",
+      prompt_mode: "tts",
+      name: "Mature Woman — test line",
+      settings: { voice_id: "stock:en-f-heroine", duration_s: 1.728 },
+    },
+    { db, bytes: "generated speech audio" },
+  );
   voiceId = speech.id;
   audioPath = speech.stored;
-  updateShot(shotId, { intent: { action: "A woman speaks.", dialogue: [{ speaker: "Woman", language: "English", text: "Hello." }], frame_anchors: { start: openingPath } } as any }, db);
+  updateShot(
+    shotId,
+    {
+      intent: {
+        action: "A woman speaks.",
+        dialogue: [{ speaker: "Woman", language: "English", text: "Hello." }],
+        frame_anchors: { start: openingPath },
+      } as any,
+    },
+    db,
+  );
 });
 
 afterEach(() => db.close());
@@ -103,12 +127,26 @@ describe("MiniMax H3 guide audio queue intake", () => {
     const otherId = createProject({ name: "Other", aspect_ratio: "16:9" }, db).id;
     const foreign = writeProjectMedia(otherId, "unassigned/audio/voice.mp3", {}, { db, bytes: "foreign audio" }).id;
 
-    expect(() => enqueueShotVideo({
-      projectId, shotId, guideAudioGenerationId: foreign, provider: "local", notify: false, db,
-    })).toThrow("Guide audio not found in this project.");
-    expect(() => enqueueShotVideo({
-      projectId, shotId, guideAudioGenerationId: voiceId, provider: "fal", notify: false, db,
-    })).toThrow("MiniMax H3 guide audio is only supported by Local and Modal ComfyUI.");
+    expect(() =>
+      enqueueShotVideo({
+        projectId,
+        shotId,
+        guideAudioGenerationId: foreign,
+        provider: "local",
+        notify: false,
+        db,
+      }),
+    ).toThrow("Guide audio not found in this project.");
+    expect(() =>
+      enqueueShotVideo({
+        projectId,
+        shotId,
+        guideAudioGenerationId: voiceId,
+        provider: "fal",
+        notify: false,
+        db,
+      }),
+    ).toThrow("MiniMax H3 guide audio is only supported by Local, Modal and RunningHub.");
     expect(queued).toEqual([]);
   });
 
@@ -119,8 +157,9 @@ describe("MiniMax H3 guide audio queue intake", () => {
     // The graph renders the lengthened take; it once rendered the shot's own seconds and cropped the speech.
     expect(queued[0].params.promptGraph["30"].inputs.length).toBe(result.snapshot.output.frames);
     speechSidecar({ settings: { voice_id: "another-voice" } });
-    expect(() => enqueueShotVideo({ projectId, shotId, guideAudioGenerationId: voiceId, provider: "local", notify: false, db }))
-      .toThrow("This speech no longer matches the shot's character, voice, or dialogue");
+    expect(() => enqueueShotVideo({ projectId, shotId, guideAudioGenerationId: voiceId, provider: "local", notify: false, db })).toThrow(
+      "This speech no longer matches the shot's character, voice, or dialogue",
+    );
   });
 
   it("keeps the shot's length when its speech is shorter", () => {
@@ -133,17 +172,21 @@ describe("MiniMax H3 guide audio queue intake", () => {
     const voice = { reference_audio: speechRelative, reference_text: "Hello." };
     updateAsset(actorId, { qwen_voice: voice }, db);
     speechSidecar({ settings: { voice_id: qwenVoiceId(voice) } });
-    expect(enqueueShotVideo({ projectId, shotId, guideAudioGenerationId: voiceId, provider: "local", notify: false, db }).jobIds).toHaveLength(1);
+    expect(
+      enqueueShotVideo({ projectId, shotId, guideAudioGenerationId: voiceId, provider: "local", notify: false, db }).jobIds,
+    ).toHaveLength(1);
 
     updateAsset(actorId, { qwen_voice: { ...voice, reference_text: "Hello there." } }, db);
-    expect(() => enqueueShotVideo({ projectId, shotId, guideAudioGenerationId: voiceId, provider: "local", notify: false, db }))
-      .toThrow("This speech no longer matches the shot's character, voice, or dialogue");
+    expect(() => enqueueShotVideo({ projectId, shotId, guideAudioGenerationId: voiceId, provider: "local", notify: false, db })).toThrow(
+      "This speech no longer matches the shot's character, voice, or dialogue",
+    );
   });
 
   it("lets an excerpt guide as it is: a sung stretch in no character's voice, not saying the line", () => {
     speechSidecar({ prompt: "", settings: { voice_id: null, duration_s: 5 } });
-    expect(() => enqueueShotVideo({ projectId, shotId, guideAudioGenerationId: voiceId, provider: "local", notify: false, db }))
-      .toThrow("This speech no longer matches the shot's character, voice, or dialogue");
+    expect(() => enqueueShotVideo({ projectId, shotId, guideAudioGenerationId: voiceId, provider: "local", notify: false, db })).toThrow(
+      "This speech no longer matches the shot's character, voice, or dialogue",
+    );
     speechSidecar({ prompt_mode: "excerpt" });
     const result = enqueueShotVideo({ projectId, shotId, guideAudioGenerationId: voiceId, provider: "local", notify: false, db });
     expect(result.snapshot.media.guide_audio).toMatchObject({ generation_id: voiceId, file_path: audioPath });

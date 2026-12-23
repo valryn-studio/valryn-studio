@@ -7,7 +7,7 @@ import { projectModel } from "../src/server/project-fs/model";
 
 let db: Database.Database;
 vi.mock("../src/server/db/connection", () => ({ getDb: () => db }));
-const { createAsset } = await import("../src/server/db/accessors/assets");
+const { createAsset } = await import("../src/server/project/assets");
 const { deleteMediaBatch } = await import("../src/server/ops/lib/selections");
 
 /* delete_media with media_ids: the app's bulk delete of selected stills. */
@@ -26,7 +26,9 @@ describe("bulk delete of selected images", () => {
   afterEach(() => db.close());
 
   const addImage = (project: string, assetId: string | null = null) => {
-    const folder = assetId ? `${projectModel(project, db)!.assets.find((asset) => asset.id === assetId)!.folder}/images` : "unassigned/images";
+    const folder = assetId
+      ? `${projectModel(project, db)!.assets.find((asset) => asset.id === assetId)!.folder}/images`
+      : "unassigned/images";
     return writeProjectMedia(project, `${folder}/${crypto.randomUUID().slice(0, 8)}.png`, { origin: "imported" }, { db }).id;
   };
   const imagesOf = (project: string) => projectModel(project, db)!.images.map((image) => image.id);
@@ -52,15 +54,18 @@ describe("bulk delete of selected images", () => {
     const charAsset = createAsset({ project_id: projectId, kind: "character", name: "Alice" }, db);
     const kept = writeProjectMedia(projectId, "unassigned/images/start.png", { origin: "imported" }, { db });
     const gone = addImage(projectId, charAsset.id);
-    const { createScene } = await import("../src/server/db/accessors/scenes");
-    const { createShot, updateShot } = await import("../src/server/db/accessors/shots");
+    const { createScene } = await import("../src/server/project/scenes");
+    const { createShot, updateShot } = await import("../src/server/project/shots");
     const scene = createScene(projectId, "Scene 1", undefined, null, db);
     const shot = createShot({ project_id: projectId, scene_id: scene.id, mode: "I2VA" }, db);
     updateShot(shot.id, { intent: { action: "x", frame_anchors: { start: kept.stored } } as any }, db);
 
     const result = await deleteMediaBatch(projectId, [kept.id, gone], db);
     expect(result).toMatchObject({ deleted: 1, refused: 1 });
-    expect(result.results.find((item) => item.media_id === kept.id)).toMatchObject({ deleted: false, reason: expect.stringContaining("conditioning") });
+    expect(result.results.find((item) => item.media_id === kept.id)).toMatchObject({
+      deleted: false,
+      reason: expect.stringContaining("conditioning"),
+    });
     expect(imagesOf(projectId)).toEqual([kept.id]);
   });
 
@@ -68,8 +73,8 @@ describe("bulk delete of selected images", () => {
     const charAsset = createAsset({ project_id: projectId, kind: "character", name: "Alice" }, db);
     const kept = writeProjectMedia(projectId, "unassigned/images/start.png", { origin: "imported" }, { db });
     const gone = addImage(projectId, charAsset.id);
-    const { createScene } = await import("../src/server/db/accessors/scenes");
-    const { createShot, updateShot } = await import("../src/server/db/accessors/shots");
+    const { createScene } = await import("../src/server/project/scenes");
+    const { createShot, updateShot } = await import("../src/server/project/shots");
     const scene = createScene(projectId, "Scene 1", undefined, null, db);
     const shot = createShot({ project_id: projectId, scene_id: scene.id, mode: "I2VA" }, db);
     updateShot(shot.id, { intent: { action: "x", frame_anchors: { start: kept.stored } } as any }, db);
@@ -78,7 +83,10 @@ describe("bulk delete of selected images", () => {
     const preview = await deleteMediaBatch(projectId, [kept.id, gone, "missing.png"], db, { dryRun: true });
     expect(preview).toMatchObject({ dry_run: true, would_delete: 1, refused: 2 });
     expect(preview.results.find((item) => item.media_id === gone)).toMatchObject({ would_delete: true });
-    expect(preview.results.find((item) => item.media_id === kept.id)).toMatchObject({ would_delete: false, reason: expect.stringContaining("conditioning") });
+    expect(preview.results.find((item) => item.media_id === kept.id)).toMatchObject({
+      would_delete: false,
+      reason: expect.stringContaining("conditioning"),
+    });
     expect(preview.results.every((item) => !("deleted" in item) && !("destination" in item))).toBe(true);
     expect(imagesOf(projectId).sort()).toEqual(before);
 

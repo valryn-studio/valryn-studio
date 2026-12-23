@@ -1,7 +1,6 @@
 import fs from "fs";
 import path from "path";
 import type Database from "better-sqlite3";
-import type { ComfyClient } from "../comfy/client";
 /*
   Async everywhere in here.
 
@@ -13,7 +12,7 @@ import { probeAudioAsync, probeVideoAsync } from "../media/probe";
 import { projectMediaDir, resolveProjectMediaPath, storedProjectMediaPath } from "../media/paths";
 import { trimToSeconds } from "../media/trim";
 import { landJobOutput } from "../project-fs/job-output";
-import type { WorkerContext } from "./job-context";
+import type { ComfyOutputClient, WorkerContext } from "./job-context";
 import type { QueueJob } from "./job-types";
 import { localOutputFilename, partitionNodeOutput, recordGeneratedStill } from "./outputs";
 import { yue2RenderGraph, type YuE2ScoreRecord } from "./yue2-instrumental";
@@ -37,13 +36,18 @@ export async function handleJobOutputs(
   worker: WorkerContext,
   job: QueueJob,
   outputs: Record<string, any>,
-  client: ComfyClient,
-  db: Database.Database
+  client: ComfyOutputClient,
+  db: Database.Database,
 ) {
   const params = JSON.parse(job.params_json);
   if (params.yue2_instrumental) {
     // The take was rendered from the recorded score, not the planner graph the job queued first.
-    const record = (JSON.parse((db.prepare("SELECT result_json FROM jobs WHERE id = ?").get(job.id) as { result_json: string | null } | undefined)?.result_json || "{}") as { yue2_score?: YuE2ScoreRecord }).yue2_score;
+    const record = (
+      JSON.parse(
+        (db.prepare("SELECT result_json FROM jobs WHERE id = ?").get(job.id) as { result_json: string | null } | undefined)?.result_json ||
+          "{}",
+      ) as { yue2_score?: YuE2ScoreRecord }
+    ).yue2_score;
     if (!record) throw new Error("This YuE2 instrumental has no recorded score. Queue it again.");
     params.yue2_score = record;
     params.promptGraph = yue2RenderGraph(params, record);
@@ -144,10 +148,15 @@ export async function handleJobOutputs(
           const audioInfo = await probeAudioAsync(localPath);
           worker.assertLive(db, job);
           landJobOutput(db, job, params, staged, "audio", {
-            duration_s: audioInfo.duration_s, model: params.model_id,
+            duration_s: audioInfo.duration_s,
+            model: params.model_id,
           });
           // The scores live in the take's sidecar now; the job reports only what moved.
-          if (params.yue2_score) db.prepare("UPDATE jobs SET result_json = ? WHERE id = ?").run(JSON.stringify({ yue2_transfer: params.yue2_score.transfer }), job.id);
+          if (params.yue2_score)
+            db.prepare("UPDATE jobs SET result_json = ? WHERE id = ?").run(
+              JSON.stringify({ yue2_transfer: params.yue2_score.transfer }),
+              job.id,
+            );
         } catch (error) {
           discardOrphanedOutput(stored.localPath);
           throw error;
@@ -164,19 +173,24 @@ export async function insertGeneration(
   job: QueueJob,
   params: any,
   relativePath: string,
-  hasAudio: boolean
+  hasAudio: boolean,
 ) {
   worker.assertLive(db, job);
   const staged = resolveProjectMediaPath(relativePath, job.project_id);
   if (!staged) throw new Error("Staged output is outside the project media directory.");
   // A take is exactly the whole seconds its shot asked for, not the model's frame grid.
-  const durationS = job.type === "video_generate"
-    ? (await trimToSeconds(staged, Number(params.requested_duration_s))) ?? params.duration_s
-    : params.duration_s;
+  const durationS =
+    job.type === "video_generate"
+      ? ((await trimToSeconds(staged, Number(params.requested_duration_s))) ?? params.duration_s)
+      : params.duration_s;
   worker.assertLive(db, job);
   landJobOutput(db, job, params, staged, "video", {
-    width: params.width, height: params.height, duration_s: durationS, has_audio: hasAudio,
+    width: params.width,
+    height: params.height,
+    duration_s: durationS,
+    has_audio: hasAudio,
     has_alpha: typeof params.has_alpha === "boolean" ? params.has_alpha : null,
-    model: params.model_id, cost_usd: worker.currentJobFalCost?.usd ?? null,
+    model: params.model_id,
+    cost_usd: worker.currentJobFalCost?.usd ?? null,
   });
 }

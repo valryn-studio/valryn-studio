@@ -3,10 +3,27 @@ import { createReadStream, createWriteStream, promises as fsp } from "node:fs";
 import path from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
-import { loadManifest, modelUrl, nodeArchiveUrl, releaseUrl, type ArchiveEntry, type BinaryEntry, type FileEntry, type FolderEntry, type HostEntry, type ModelEntry, type NodeEntry, type PortableEntry } from "../comfy/manifest";
-import { readZip } from "./unzip";
+import {
+  loadManifest,
+  modelUrl,
+  nodeArchiveUrl,
+  releaseUrl,
+  type ArchiveEntry,
+  type BinaryEntry,
+  type FileEntry,
+  type FolderEntry,
+  type HostEntry,
+  type ModelEntry,
+  type NodeEntry,
+  type PipEntry,
+  type PortableEntry,
+} from "../comfy/manifest";
+import { FACES_PYTHON_MISSING, localFacesPython } from "../media/face-tools";
+import { BUNDLED_DIR, PACKS_DIR, resolveInstallDir } from "../media/install-paths";
+import { extractZipMember, listZip } from "./unzip";
 import { runProgram, unpackArchive, type RunProgram } from "./unpack";
 import { pathWithin } from "../project-fs/paths";
+import { moveManyToSystemTrash } from "../media/system-trash";
 
 /*
   Fetching weights into a local ComfyUI's models folder.
@@ -35,6 +52,12 @@ export interface DownloadHooks {
   stallMs?: number;
   /** Runs a program to completion; the real one spawns it. Tests pass their own for pip. */
   run?: RunProgram;
+  /** The Python a pip entry installs with; the real one finds the face tools' Python. Tests pass their own. */
+  python?: (which: PipEntry["python"]) => Promise<string | null>;
+  /** Moves a replaced portable install to the OS Trash; tests pass their own. */
+  trash?: (paths: string[]) => Array<{ path: string; reason: string | null }>;
+  /** Renames a path during atomic swaps; tests may inject a failure to verify rollback. */
+  rename?: (from: string, to: string) => Promise<void>;
 }
 
 /**
@@ -63,7 +86,9 @@ export class WeightIntegrityError extends Error {
  */
 export function resolveWeightPath(modelsDir: string, directory: string, filename: string): string {
   const root = path.resolve(modelsDir);
-  const target = path.resolve(root, directory, filename);
+  const first = directory.split(/[\\/]+/).filter(Boolean)[0];
+  const base = first === BUNDLED_DIR || first === PACKS_DIR ? resolveInstallDir(directory, root) : path.resolve(root, directory);
+  const target = path.resolve(base, filename);
   if (!pathWithin(root, target)) {
     throw new Error(`Refusing to write outside the models folder: ${directory}/${filename}`);
   }
@@ -137,7 +162,10 @@ async function fetchInto(
   let stall: ReturnType<typeof setTimeout> | undefined;
   const watch = () => {
     clearTimeout(stall);
-    stall = setTimeout(() => controller.abort(new Error(`The weight download sent nothing for ${Math.round(stallMs / 1000)} s; ask again to resume.`)), stallMs);
+    stall = setTimeout(
+      () => controller.abort(new Error(`The weight download sent nothing for ${Math.round(stallMs / 1000)} s; ask again to resume.`)),
+      stallMs,
+    );
     stall.unref?.();
   };
   watch();
@@ -252,9 +280,7 @@ export async function downloadFileEntry(
       make the next attempt skip straight to the same failure.
     */
     await fsp.rm(part, { force: true });
-    throw new WeightIntegrityError(
-      `${entry.filename} does not match its recorded sha256. It was discarded rather than installed.`,
-    );
+    throw new WeightIntegrityError(`${entry.filename} does not match its recorded sha256. It was discarded rather than installed.`);
   }
   await fsp.rename(part, destination);
   // A program is run, so it lands executable.
@@ -277,12 +303,20 @@ async function listRepoFiles(entry: FolderEntry, signal?: AbortSignal): Promise<
   if (!response.ok) {
     throw new Error(`Could not list ${entry.repo} at ${entry.revision} (HTTP ${response.status}).`);
   }
-  const rows = (await response.json()) as Array<{ type: string; path: string; size?: number; oid?: string; lfs?: { oid?: string; size?: number } }>;
+  const rows = (await response.json()) as Array<{
+    type: string;
+    path: string;
+    size?: number;
+    oid?: string;
+    lfs?: { oid?: string; size?: number };
+  }>;
   return rows
     .filter((row) => row.type === "file")
-    .map((row) => row.lfs
-      ? { path: row.path, size: Number(row.lfs.size ?? row.size ?? 0), oid: row.lfs.oid ?? "", lfs: true }
-      : { path: row.path, size: Number(row.size ?? 0), oid: row.oid ?? "", lfs: false });
+    .map((row) =>
+      row.lfs
+        ? { path: row.path, size: Number(row.lfs.size ?? row.size ?? 0), oid: row.lfs.oid ?? "", lfs: true }
+        : { path: row.path, size: Number(row.size ?? 0), oid: row.oid ?? "", lfs: false },
+    );
 }
 
 /**
@@ -295,7 +329,9 @@ async function verifyTreeFile(part: string, file: TreeFile): Promise<void> {
   const actual = file.lfs ? await sha256Of(part) : await gitBlobSha1(part);
   if (actual !== file.oid) {
     await fsp.rm(part, { force: true });
-    throw new WeightIntegrityError(`${file.path} does not match the hash its pinned revision lists. It was discarded rather than installed.`);
+    throw new WeightIntegrityError(
+      `${file.path} does not match the hash its pinned revision lists. It was discarded rather than installed.`,
+    );
   }
 }
 
@@ -322,7 +358,10 @@ async function linkShared(entry: FolderEntry, file: TreeFile, modelsDir: string,
   const prefix = Object.keys(entry.links ?? {}).find((p) => file.path.startsWith(p));
   if (!prefix || !file.oid) return false;
   const source = resolveWeightPath(modelsDir, entry.links![prefix], file.path.slice(prefix.length));
-  const matches = await fsp.stat(source).then((info) => info.isFile() && info.size === file.size, () => false);
+  const matches = await fsp.stat(source).then(
+    (info) => info.isFile() && info.size === file.size,
+    () => false,
+  );
   if (!matches) return false;
   const actual = file.lfs ? await sha256Of(source) : await gitBlobSha1(source);
   if (actual !== file.oid) return false;
@@ -346,11 +385,7 @@ async function linkShared(entry: FolderEntry, file: TreeFile, modelsDir: string,
  * optimizer state its loader never opens. `links` hard-link a bundled copy of
  * another entry's files instead of fetching it twice.
  */
-export async function downloadFolderEntry(
-  entry: FolderEntry,
-  modelsDir: string,
-  hooks: DownloadHooks = {},
-): Promise<{ skipped: boolean }> {
+export async function downloadFolderEntry(entry: FolderEntry, modelsDir: string, hooks: DownloadHooks = {}): Promise<{ skipped: boolean }> {
   const keyPath = resolveWeightPath(modelsDir, entry.directory, entry.key_file);
   if ((await sizeOf(keyPath)) > 1024 * 1024) {
     hooks.onProgress?.(entry.size_bytes, entry.size_bytes);
@@ -359,21 +394,19 @@ export async function downloadFolderEntry(
 
   const wanted = filterRepoFiles(entry, await listRepoFiles(entry, hooks.signal));
   if (!wanted.some((file) => file.path === entry.key_file)) {
-    throw new Error(
-      `${entry.repo} at ${entry.revision} has no ${entry.key_file}, so the folder could never be proven complete.`,
-    );
+    throw new Error(`${entry.repo} at ${entry.revision} has no ${entry.key_file}, so the folder could never be proven complete.`);
   }
   // Key file last.
-  const ordered = [
-    ...wanted.filter((file) => file.path !== entry.key_file),
-    ...wanted.filter((file) => file.path === entry.key_file),
-  ];
+  const ordered = [...wanted.filter((file) => file.path !== entry.key_file), ...wanted.filter((file) => file.path === entry.key_file)];
 
   const total = ordered.reduce((sum, file) => sum + file.size, 0) || entry.size_bytes;
   let completed = 0;
   for (const file of ordered) {
     const destination = resolveWeightPath(modelsDir, entry.directory, file.path);
-    const present = await fsp.stat(destination).then((info) => info.isFile() && info.size === file.size, () => false);
+    const present = await fsp.stat(destination).then(
+      (info) => info.isFile() && info.size === file.size,
+      () => false,
+    );
     if (present) {
       completed += file.size;
       hooks.onProgress?.(completed, total);
@@ -414,11 +447,7 @@ export async function downloadFolderEntry(
  * name, so the archive places nothing anywhere else; the executable is written
  * last, so an interrupted unpack still reads as absent and is done again.
  */
-export async function downloadArchiveEntry(
-  entry: ArchiveEntry,
-  root: string,
-  hooks: DownloadHooks = {},
-): Promise<{ skipped: boolean }> {
+export async function downloadArchiveEntry(entry: ArchiveEntry, root: string, hooks: DownloadHooks = {}): Promise<{ skipped: boolean }> {
   if ((await sizeOf(resolveWeightPath(root, entry.directory, entry.key_file))) > 0) {
     hooks.onProgress?.(entry.size_bytes, entry.size_bytes);
     return { skipped: true };
@@ -431,14 +460,37 @@ export async function downloadArchiveEntry(
     await fsp.rm(part, { force: true });
     throw new WeightIntegrityError(`${entry.repo_path} does not match its recorded sha256. It was discarded and nothing was unpacked.`);
   }
-  const members = readZip(await fsp.readFile(part), (name) => entry.files.some((pattern) => matchesPattern(pattern, name)));
-  if (!members.some((member) => member.name === entry.key_file)) throw new WeightIntegrityError(`${entry.repo_path} holds no ${entry.key_file}.`);
-  for (const member of [...members.filter((item) => item.name !== entry.key_file), ...members.filter((item) => item.name === entry.key_file)]) {
-    await fsp.writeFile(resolveWeightPath(root, entry.directory, member.name), member.data, { mode: 0o755 });
+  const archive = await fsp.open(part, "r");
+  try {
+    const members = await listZip(archive, (name) => entry.files.some((pattern) => matchesPattern(pattern, name)));
+    if (!members.some((member) => member.name === entry.key_file))
+      throw new WeightIntegrityError(`${entry.repo_path} holds no ${entry.key_file}.`);
+    for (const member of [
+      ...members.filter((item) => item.name !== entry.key_file),
+      ...members.filter((item) => item.name === entry.key_file),
+    ]) {
+      await extractZipMember(part, archive, member, resolveWeightPath(root, entry.directory, member.name), 0o755);
+    }
+  } finally {
+    await archive.close();
   }
   await fsp.rm(part, { force: true });
   return { skipped: false };
 }
+
+/** What a portable entry's marker says: its release tag and archive hash, so a bump upgrades in place. */
+export function portableMarker(entry: PortableEntry): string {
+  return `${entry.revision}+${entry.sha256.slice(0, 12)}`;
+}
+
+/** Marker inside a portable build's top unpacked folder (e.g. ComfyUI_windows_portable/.valryn-installed). */
+function portableMarkerPath(entry: PortableEntry, root: string): string {
+  const top = entry.key_file.split("/")[0];
+  return resolveWeightPath(root, entry.directory, `${top}/${NODE_MARKER}`);
+}
+
+/** Subpaths inside ComfyUI/ preserved across an in-place portable upgrade. */
+const PORTABLE_PRESERVE_SUBPATHS = ["ComfyUI/models", "ComfyUI/user", "ComfyUI/input", "ComfyUI/output", "ComfyUI/extra_model_paths.yaml"];
 
 /**
  * Fetch a whole portable program (ComfyUI's portable build), verify its hash,
@@ -446,19 +498,25 @@ export async function downloadArchiveEntry(
  *
  * Unpacked into a staging folder beside the target first and moved in only
  * when its key file is there, so an interrupted unpack never leaves a program
- * that reads as installed. A folder already in the way that this did not put
- * there is refused, never overwritten: it may be the user's own ComfyUI.
+ * that reads as installed. When upgrading an existing Valryn portable install
+ * (identified by its marker or key file), models and user data are preserved
+ * across the swap. An incomplete unknown folder in the way is refused, never
+ * overwritten.
  */
-export async function downloadPortableEntry(
-  entry: PortableEntry,
-  root: string,
-  hooks: DownloadHooks = {},
-): Promise<{ skipped: boolean }> {
-  const target = resolveWeightPath(root, entry.directory, ".");
-  if ((await sizeOf(resolveWeightPath(root, entry.directory, entry.key_file))) > 0) {
+export async function downloadPortableEntry(entry: PortableEntry, root: string, hooks: DownloadHooks = {}): Promise<{ skipped: boolean }> {
+  if (await hostEntryInstalled(entry, root)) {
     hooks.onProgress?.(entry.size_bytes, entry.size_bytes);
     return { skipped: true };
   }
+  const target = resolveWeightPath(root, entry.directory, ".");
+  const topName = entry.key_file.split("/")[0];
+  const existingKey = (await sizeOf(resolveWeightPath(root, entry.directory, entry.key_file))) > 0;
+  const existingMarker = await fsp.stat(portableMarkerPath(entry, root)).then(
+    () => true,
+    () => false,
+  );
+  const upgrading = existingKey || existingMarker;
+
   const archive = resolveWeightPath(root, entry.directory, entry.repo_path);
   const part = `${archive}.part`;
   await fetchInto(releaseUrl(entry), archive, entry.size_bytes, hooks);
@@ -476,11 +534,118 @@ export async function downloadPortableEntry(
     }
     const tops = await fsp.readdir(staging);
     for (const name of tops) {
-      if (await fsp.stat(path.join(target, name)).then(() => true, () => false)) {
-        throw new Error(`${path.join(target, name)} is already there and is not a complete install. Move it aside, then install again.`);
+      const dest = path.join(target, name);
+      if (
+        await fsp.stat(dest).then(
+          () => true,
+          () => false,
+        )
+      ) {
+        if (!upgrading || name !== topName) {
+          throw new Error(`${dest} is already there and is not a complete install. Move it aside, then install again.`);
+        }
       }
     }
-    for (const name of tops) await fsp.rename(path.join(staging, name), path.join(target, name));
+    if (upgrading && tops.includes(topName)) {
+      const move = hooks.rename ?? ((a: string, b: string) => fsp.rename(a, b));
+      const oldDir = path.join(target, topName);
+      const newDir = path.join(staging, topName);
+      const backupDir = resolveWeightPath(root, entry.directory, `.previous-${entry.id}-${Date.now()}`);
+      await fsp.rm(backupDir, { recursive: true, force: true });
+      await move(oldDir, backupDir);
+      let swapped = false;
+      const moved: Array<{ from: string; to: string }> = [];
+      try {
+        // Swap the new portable runtime into place FIRST while models/ and user data are
+        // still untouched inside backupDir — if this rename fails (e.g. Windows Defender lock),
+        // the finally cleanup of staging can never touch models/.
+        await fsp.writeFile(path.join(newDir, NODE_MARKER), `${portableMarker(entry)}\n`);
+        await move(newDir, oldDir);
+        swapped = true;
+
+        for (const rel of PORTABLE_PRESERVE_SUBPATHS) {
+          const prev = path.join(backupDir, rel);
+          if (
+            !(await fsp.stat(prev).then(
+              () => true,
+              () => false,
+            ))
+          )
+            continue;
+          const next = path.join(oldDir, rel);
+          await fsp.rm(next, { recursive: true, force: true });
+          await fsp.mkdir(path.dirname(next), { recursive: true });
+          await move(prev, next);
+          moved.push({ from: prev, to: next });
+        }
+
+        // Preserve custom_nodes (both user-installed and Valryn-installed); invalidate Valryn's
+        // node markers so queued node entries reinstall their pip deps into the new python_embeded.
+        const prevNodesDir = path.join(backupDir, "ComfyUI", "custom_nodes");
+        if (
+          await fsp.stat(prevNodesDir).then(
+            () => true,
+            () => false,
+          )
+        ) {
+          const nextNodesDir = path.join(oldDir, "ComfyUI", "custom_nodes");
+          await fsp.mkdir(nextNodesDir, { recursive: true });
+          for (const child of await fsp.readdir(prevNodesDir)) {
+            const prevChild = path.join(prevNodesDir, child);
+            const nextChild = path.join(nextNodesDir, child);
+            if (
+              await fsp.stat(nextChild).then(
+                () => true,
+                () => false,
+              )
+            )
+              continue;
+            await move(prevChild, nextChild);
+            moved.push({ from: prevChild, to: nextChild });
+            const nodeMarkerFile = path.join(nextChild, NODE_MARKER);
+            if (
+              await fsp.stat(nodeMarkerFile).then(
+                () => true,
+                () => false,
+              )
+            ) {
+              await fsp.writeFile(nodeMarkerFile, "portable-upgrade\n");
+            }
+          }
+        }
+      } catch (error) {
+        // Roll back any subpaths already moved out of backupDir before restoring the old install.
+        for (const item of moved.reverse()) {
+          await fsp.rename(item.to, item.from).catch(() => {});
+        }
+        if (swapped) {
+          await fsp.rename(oldDir, path.join(staging, `.failed-${topName}`)).catch(() => {});
+        }
+        if (
+          !(await fsp.stat(oldDir).then(
+            () => true,
+            () => false,
+          ))
+        ) {
+          await fsp.rename(backupDir, oldDir).catch(() => {});
+        }
+        throw error;
+      }
+      // Never permanently delete the old install (it may hold user pip packages or extra files):
+      // send it to OS Trash, keeping `.previous-comfyui-*` beside the new install if Trash refuses.
+      try {
+        const trash = hooks.trash ?? moveManyToSystemTrash;
+        trash([backupDir]);
+      } catch {
+        // Keep backupDir in place so the user can inspect or remove it manually.
+      }
+      for (const name of tops) {
+        if (name !== topName) await move(path.join(staging, name), path.join(target, name));
+      }
+    } else {
+      await fsp.writeFile(path.join(staging, topName, NODE_MARKER), `${portableMarker(entry)}\n`);
+      for (const name of tops) await fsp.rename(path.join(staging, name), path.join(target, name));
+    }
   } finally {
     await fsp.rm(staging, { recursive: true, force: true });
   }
@@ -511,8 +676,14 @@ async function patchNode(entry: NodeEntry, root: string) {
     const find = crlf ? patch.find.replace(/\r?\n/g, "\r\n") : patch.find;
     const replace = crlf ? patch.replace.replace(/\r?\n/g, "\r\n") : patch.replace;
     const count = text.split(find).length - 1;
-    if (count !== 1) throw new WeightIntegrityError(`${entry.repo} at ${entry.revision}: the patch to ${patch.file} matched ${count} times, not once, so it was not installed.`);
-    await fsp.writeFile(file, text.replace(find, () => replace));
+    if (count !== 1)
+      throw new WeightIntegrityError(
+        `${entry.repo} at ${entry.revision}: the patch to ${patch.file} matched ${count} times, not once, so it was not installed.`,
+      );
+    await fsp.writeFile(
+      file,
+      text.replace(find, () => replace),
+    );
   }
 }
 
@@ -533,11 +704,7 @@ function portablePython(entry: NodeEntry, root: string): string {
  * the user's own copy and is refused; one with an older commit's marker is
  * Valryn's and is replaced.
  */
-export async function installNodeEntry(
-  entry: NodeEntry,
-  root: string,
-  hooks: DownloadHooks = {},
-): Promise<{ skipped: boolean }> {
+export async function installNodeEntry(entry: NodeEntry, root: string, hooks: DownloadHooks = {}): Promise<{ skipped: boolean }> {
   if (await hostEntryInstalled(entry, root)) {
     hooks.onProgress?.(entry.size_bytes, entry.size_bytes);
     return { skipped: true };
@@ -548,8 +715,18 @@ export async function installNodeEntry(
   }
   const target = resolveWeightPath(root, entry.directory, ".");
   const marker = path.join(target, NODE_MARKER);
-  if (await fsp.stat(target).then(() => true, () => false)) {
-    if (!(await fsp.stat(marker).then(() => true, () => false))) {
+  if (
+    await fsp.stat(target).then(
+      () => true,
+      () => false,
+    )
+  ) {
+    if (
+      !(await fsp.stat(marker).then(
+        () => true,
+        () => false,
+      ))
+    ) {
       throw new Error(`${target} is already there and was not installed by Valryn. Move it aside, then install again.`);
     }
     await fsp.rm(target, { recursive: true, force: true });
@@ -576,6 +753,73 @@ export async function installNodeEntry(
   return { skipped: false };
 }
 
+/** What a pip entry's marker says: its pins, so a changed pin installs again. */
+export function pipMarker(entry: PipEntry): string {
+  return entry.packages.join(" ");
+}
+
+/**
+ * Install a pip entry's pinned packages into its own folder with the Python
+ * its tool runs on: `pip install --no-deps --only-binary=:all: --target`, so
+ * that Python's own packages are never touched and nothing is compiled. They
+ * install into a staging folder that replaces the entry's folder only once its
+ * key file is there; the marker naming the pins is written last. A folder
+ * there without the marker is not Valryn's and is refused.
+ */
+export async function installPipEntry(entry: PipEntry, root: string, hooks: DownloadHooks = {}): Promise<{ skipped: boolean }> {
+  if (await hostEntryInstalled(entry, root)) {
+    hooks.onProgress?.(entry.size_bytes, entry.size_bytes);
+    return { skipped: true };
+  }
+  const python = await (hooks.python ?? (() => localFacesPython()))(entry.python);
+  if (!python) throw new Error(`${entry.id} installs with the face tools' Python. ${FACES_PYTHON_MISSING}`);
+  const target = resolveWeightPath(root, entry.directory, ".");
+  if (
+    (await fsp.stat(target).then(
+      () => true,
+      () => false,
+    )) &&
+    !(await fsp.stat(path.join(target, NODE_MARKER)).then(
+      () => true,
+      () => false,
+    ))
+  ) {
+    throw new Error(`${target} is already there and was not installed by Valryn. Move it aside, then install again.`);
+  }
+  const staging = `${target}.part`;
+  await fsp.rm(staging, { recursive: true, force: true });
+  await fsp.mkdir(staging, { recursive: true });
+  try {
+    await (hooks.run ?? runProgram)(
+      python,
+      [
+        "-I",
+        "-m",
+        "pip",
+        "install",
+        "--disable-pip-version-check",
+        "--no-input",
+        "--no-deps",
+        "--only-binary=:all:",
+        "--target",
+        staging,
+        ...entry.packages,
+      ],
+      { cwd: root, signal: hooks.signal },
+    );
+    if ((await sizeOf(path.join(staging, entry.key_file))) === 0)
+      throw new WeightIntegrityError(`pip installed no ${entry.key_file} for ${entry.id}.`);
+    await fsp.writeFile(path.join(staging, NODE_MARKER), `${pipMarker(entry)}\n`);
+    await fsp.rm(target, { recursive: true, force: true });
+    await fsp.rename(staging, target);
+  } catch (error) {
+    await fsp.rm(staging, { recursive: true, force: true });
+    throw error;
+  }
+  hooks.onProgress?.(entry.size_bytes, entry.size_bytes);
+  return { skipped: false };
+}
+
 /** Fetch one manifest entry, by whichever route its kind needs. */
 export async function downloadEntry(
   entry: ModelEntry | HostEntry,
@@ -585,19 +829,29 @@ export async function downloadEntry(
   if (entry.kind === "file" || entry.kind === "binary") return downloadFileEntry(entry, modelsDir, hooks);
   if (entry.kind === "portable") return downloadPortableEntry(entry, modelsDir, hooks);
   if (entry.kind === "node") return installNodeEntry(entry, modelsDir, hooks);
+  if (entry.kind === "pip") return installPipEntry(entry, modelsDir, hooks);
   return entry.kind === "archive" ? downloadArchiveEntry(entry, modelsDir, hooks) : downloadFolderEntry(entry, modelsDir, hooks);
 }
 
 /**
  * Whether a host entry is in the install folder: a weight or a program by its
  * size, an archive or a portable program by its key file, a node by the commit
- * its marker names.
+ * its marker names, pip packages by the pins theirs names.
  */
 export async function hostEntryInstalled(entry: HostEntry, root: string): Promise<boolean> {
-  if (entry.kind === "archive" || entry.kind === "portable") return (await sizeOf(resolveWeightPath(root, entry.directory, entry.key_file))) > 0;
+  if (entry.kind === "archive") return (await sizeOf(resolveWeightPath(root, entry.directory, entry.key_file))) > 0;
+  if (entry.kind === "portable") {
+    if ((await sizeOf(resolveWeightPath(root, entry.directory, entry.key_file))) === 0) return false;
+    const marker = await fsp.readFile(portableMarkerPath(entry, root), "utf8").catch(() => "");
+    return marker.trim() === portableMarker(entry);
+  }
   if (entry.kind === "node") {
     const marker = await fsp.readFile(resolveWeightPath(root, entry.directory, NODE_MARKER), "utf8").catch(() => "");
     return marker.trim() === nodeMarker(entry);
+  }
+  if (entry.kind === "pip") {
+    const marker = await fsp.readFile(resolveWeightPath(root, entry.directory, NODE_MARKER), "utf8").catch(() => "");
+    return marker.trim() === pipMarker(entry);
   }
   return (await sizeOf(resolveWeightPath(root, entry.directory, entry.filename))) === entry.size_bytes;
 }

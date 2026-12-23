@@ -1,10 +1,5 @@
 /**
  * Provider-independent first-draft reference image prompt generator.
- *
- * Used in:
- * 1. Script import (asset creation in create.ts)
- * 2. CreateBar asset-context default draft
- * 3. Assistant propose_reference_batch
  */
 
 import { renderingFor } from "./rendering";
@@ -239,11 +234,7 @@ export function draftReferencePrompt(options: DraftReferencePromptOptions): stri
  * character prompts are upgraded in place so rich imported identity details
  * remain byte-for-byte while the shared sheet layout evolves.
  */
-export function resolveReferencePrompt(
-  options: DraftReferencePromptOptions,
-  savedPrompt?: string | null,
-  source?: string | null,
-): string {
+export function resolveReferencePrompt(options: DraftReferencePromptOptions, savedPrompt?: string | null, source?: string | null): string {
   const drafted = draftReferencePrompt(options);
   if (savedPrompt == null) return drafted;
   if (source !== "drafted") return savedPrompt;
@@ -251,4 +242,3 @@ export function resolveReferencePrompt(
 
   return savedPrompt.includes(CHARACTER_LAYOUT) || savedPrompt.includes(INFANT_LAYOUT) ? savedPrompt : drafted;
 }
-

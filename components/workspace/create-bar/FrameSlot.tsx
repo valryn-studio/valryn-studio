@@ -37,24 +37,14 @@ export function FrameSlot({
         onClear(slot);
       }}
       className={`relative group h-8 ${
-        value
-          ? aspectRatio === "9:16"
-            ? "w-7"
-            : "w-12"
-          : "px-3 min-w-[54px]"
+        value ? (aspectRatio === "9:16" ? "w-7" : "w-12") : "px-3 min-w-[54px]"
       } rounded-lg overflow-hidden border border-hairline bg-surface-2 flex-none flex items-center justify-center transition-all hover:border-ink-dim cursor-pointer shadow-sm`}
       title={value ? t("frames.named", { label, name: value.name }) : t("frames.pick", { label: label.toLowerCase() })}
     >
       {value ? (
-        <img
-          src={value.thumbUrl || value.url || undefined}
-          alt={value.name}
-          className="w-full h-full object-cover"
-        />
+        <img src={value.thumbUrl || value.url || undefined} alt={value.name} className="w-full h-full object-cover" />
       ) : (
-        <span className="text-xs font-medium text-ink-dim group-hover:text-ink transition-colors">
-          {label}
-        </span>
+        <span className="text-xs font-medium text-ink-dim group-hover:text-ink transition-colors">{label}</span>
       )}
       {value && (
         <>

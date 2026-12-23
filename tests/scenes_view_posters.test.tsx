@@ -4,13 +4,21 @@ import React from "react";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { ScenesView } from "../components/workspace/ScenesView";
 
-afterEach(() => { cleanup(); vi.restoreAllMocks(); });
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
 
 test("scene cards are posters until hovered, so a long film's Scenes page loads no video", () => {
   const scenes = Array.from({ length: 3 }, (_, index) => ({ id: `s${index}`, name: `Act ${index + 1}`, description: "" }));
-  const shots = scenes.map((scene, index) => ({ id: `shot${index}`, scene_id: scene.id,
-    current_take: { file_path: `/project-media/p/shots/take-${index}.mp4`, thumb_path: null } }));
-  const { container } = render(React.createElement(ScenesView, { projectId: "p", scenes, shots, allAssets: [], onRefresh() {}, onOpenScene() {} } as any));
+  const shots = scenes.map((scene, index) => ({
+    id: `shot${index}`,
+    scene_id: scene.id,
+    current_take: { file_path: `/project-media/p/shots/take-${index}.mp4`, thumb_path: null },
+  }));
+  const { container } = render(
+    React.createElement(ScenesView, { projectId: "p", scenes, shots, allAssets: [], onRefresh() {}, onOpenScene() {} } as any),
+  );
 
   expect(container.querySelectorAll("video")).toHaveLength(0);
   // With no stored poster, the server's poster of the take.

@@ -6,9 +6,10 @@ import { Icon, ICON_STROKE } from "../ui/icons";
 import { frameClass, mediaGrid } from "../ui/frame";
 import { SearchField, matchesQuery, NoSearchResults } from "../ui/SearchField";
 import { sceneDeletionDetail, type SceneDeletionImpact } from "./scene-deletion";
-import { sceneCharacters, sceneLocation } from "./scene-cast";
+import { sceneCharacters } from "./scene-cast";
 import { DeleteSceneDialog } from "./DeleteSceneDialog";
-import { mediaRequestUrl, mediaThumbRequestUrl, stillPreviewUrl } from "@/src/media/media-url";
+import { Faces } from "../ui/Faces";
+import { mediaRequestUrl, mediaThumbRequestUrl } from "@/src/media/media-url";
 import { DensityToggle, useMediaDensity } from "../ui/MediaPager";
 import { callOp } from "../ui/ops";
 import { useT } from "@/src/i18n";
@@ -23,25 +24,25 @@ interface SceneCardMediaProps {
 }
 
 function SceneCardMedia({ sceneName, sceneShots, isHovered }: SceneCardMediaProps) {
-  const validTakes = useMemo(
-    () => sceneShots.map((s) => s.current_take).filter((take) => !!take?.file_path),
-    [sceneShots]
-  );
+  const validTakes = useMemo(() => sceneShots.map((s) => s.current_take).filter((take) => !!take?.file_path), [sceneShots]);
 
   const [activeTakeIndex, setActiveTakeIndex] = useState(0);
   const videoRef = useRef<HTMLVideoElement>(null);
 
   const currentTake = validTakes[activeTakeIndex] || validTakes[0] || null;
   // Before any take, the scene's first storyboard, so a drawn scene is never blank.
-  const storyboard = useMemo(() => sceneShots.find((s) => s.opening_storyboard?.file_path)?.opening_storyboard?.file_path ?? null, [sceneShots]);
+  const storyboard = useMemo(
+    () => sceneShots.find((s) => s.opening_storyboard?.file_path)?.opening_storyboard?.file_path ?? null,
+    [sceneShots],
+  );
   const thumb = currentTake ? currentTake.thumb_path : storyboard;
-  const videoUrl = currentTake?.file_path
-    ? mediaRequestUrl(currentTake.file_path)
-    : null;
+  const videoUrl = currentTake?.file_path ? mediaRequestUrl(currentTake.file_path) : null;
   // A card is its poster until first hovered: forty acts are forty small images, not forty videos reading their headers.
   const still = thumb ? mediaRequestUrl(thumb) : currentTake?.file_path ? mediaThumbRequestUrl(currentTake.file_path) : null;
   const [played, setPlayed] = useState(false);
-  useEffect(() => { if (isHovered) setPlayed(true); }, [isHovered]);
+  useEffect(() => {
+    if (isHovered) setPlayed(true);
+  }, [isHovered]);
 
   /*
     Hover plays the act through: shot 1, then 2, then round again.
@@ -180,8 +181,9 @@ function SceneCard({
   const [isHovered, setIsHovered] = useState(false);
   const seconds = sceneShots.reduce((n, s) => n + (s.duration_s || 0), 0);
   const progress = sceneProgress(sceneShots);
+  // Progress is drawn and counted only while there is some left to make.
+  const unfinished = progress.shots > 0 && progress.taken < progress.shots;
 
-  const locationAsset = useMemo(() => sceneLocation(scene.location_asset_id, sceneShots, allAssets), [allAssets, scene.location_asset_id, sceneShots]);
   const cast = useMemo(() => sceneCharacters(sceneShots, allAssets), [allAssets, sceneShots]);
 
   return (
@@ -194,10 +196,8 @@ function SceneCard({
       onDragEnd={onDragEnd}
       onMouseEnter={() => setIsHovered(true)}
       onMouseLeave={() => setIsHovered(false)}
-      className={`group ${frameClass(aspectRatio)} rounded-block overflow-hidden bg-surface-1 border ${
-        isDragging
-          ? "opacity-30 scale-[0.98] border-dashed border-accent"
-          : "border-hairline hover:border-ink-faint"
+      className={`group rounded-block overflow-hidden bg-surface-1 border ${
+        isDragging ? "opacity-30 scale-[0.98] border-dashed border-accent" : "border-hairline hover:border-ink-faint"
       } transition-all text-left relative flex flex-col shadow-sm cursor-pointer select-none`}
     >
       <button
@@ -216,13 +216,16 @@ function SceneCard({
         <div className="absolute -right-1.5 top-0 bottom-0 w-1 bg-accent rounded-full shadow-[0_0_8px_color-mix(in_srgb,var(--accent)_50%,transparent)] z-30 pointer-events-none animate-pulse" />
       )}
 
-      <div className="flex-1 relative z-10 overflow-hidden bg-bg pointer-events-none">
+      <div className={`relative z-10 overflow-hidden rounded-t-block bg-bg pointer-events-none ${frameClass(aspectRatio)}`}>
         <SceneCardMedia sceneName={scene.name} sceneShots={sceneShots} isHovered={isHovered} />
 
         {/* How far the scene is: shots with a take over the whole, storyboards behind them. */}
-        {progress.shots > 0 && (
+        {unfinished && (
           <div className="absolute inset-x-0 bottom-0 z-10 h-0.5 bg-black/40" aria-hidden>
-            <div className="absolute inset-y-0 left-0 bg-white/35" style={{ width: `${(progress.storyboarded / progress.shots) * 100}%` }} />
+            <div
+              className="absolute inset-y-0 left-0 bg-white/35"
+              style={{ width: `${(progress.storyboarded / progress.shots) * 100}%` }}
+            />
             <div className="absolute inset-y-0 left-0 bg-white" style={{ width: `${(progress.taken / progress.shots) * 100}%` }} />
           </div>
         )}
@@ -230,15 +233,15 @@ function SceneCard({
         {/* Index Pill & 3-Dots Menu */}
         <div className="absolute top-2 left-2 right-2 z-10 flex items-center justify-between pointer-events-none">
           <div className="flex items-center gap-1 pointer-events-auto">
+            <span className="px-2 py-0.5 rounded-full bg-bg/85 backdrop-blur-md text-2xs font-mono text-ink border border-hairline">
+              {String(sceneNumber).padStart(2, "0")}
+            </span>
             <div
-              className="p-1 rounded-full bg-bg/85 backdrop-blur-md text-ink-dim hover:text-ink cursor-grab active:cursor-grabbing opacity-70 group-hover:opacity-100 transition-opacity border border-hairline"
+              className="p-1 rounded-full bg-bg/85 backdrop-blur-md text-ink-dim hover:text-ink cursor-grab active:cursor-grabbing opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100 transition-opacity border border-hairline"
               title={t("scenes.dragToReorder")}
             >
               <Icon.grip size={12} strokeWidth={ICON_STROKE} />
             </div>
-            <span className="px-2 py-0.5 rounded-full bg-bg/85 backdrop-blur-md text-2xs font-mono text-ink border border-hairline">
-              {String(sceneNumber).padStart(2, "0")}
-            </span>
           </div>
 
           {/* Standard Three-Dots Menu */}
@@ -249,7 +252,8 @@ function SceneCard({
                 e.stopPropagation();
                 setActiveMenuId(activeMenuId === scene.id ? null : scene.id);
               }}
-              className="p-1 rounded-full bg-bg/85 backdrop-blur-md hover:bg-surface-2 text-ink-dim hover:text-ink border border-hairline transition-all shadow-sm opacity-80 group-hover:opacity-100 cursor-pointer"
+              className="p-1 rounded-full bg-bg/85 backdrop-blur-md hover:bg-surface-2 text-ink-dim hover:text-ink border border-hairline transition-all shadow-sm opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 aria-expanded:opacity-100 [@media(hover:none)]:opacity-100 cursor-pointer"
+              aria-expanded={activeMenuId === scene.id}
               title={t("scenes.actions")}
               aria-label={t("scenes.actions")}
             >
@@ -260,8 +264,28 @@ function SceneCard({
               <>
                 <div className="fixed inset-0 z-40" onClick={() => setActiveMenuId(null)} />
                 <div className="absolute right-0 top-full mt-1.5 w-36 rounded-block bg-surface-1 border border-hairline shadow-2xl z-50 p-1 text-2xs">
-                  <button type="button" disabled={!canMoveEarlier} onClick={() => { setActiveMenuId(null); onMove(scene.id, -1); }} className="w-full px-2.5 py-1.5 rounded-full text-left text-ink-dim hover:text-ink hover:bg-surface-2 disabled:opacity-35 cursor-pointer">{t("scenes.moveEarlier")}</button>
-                  <button type="button" disabled={!canMoveLater} onClick={() => { setActiveMenuId(null); onMove(scene.id, 1); }} className="w-full px-2.5 py-1.5 rounded-full text-left text-ink-dim hover:text-ink hover:bg-surface-2 disabled:opacity-35 cursor-pointer">{t("scenes.moveLater")}</button>
+                  <button
+                    type="button"
+                    disabled={!canMoveEarlier}
+                    onClick={() => {
+                      setActiveMenuId(null);
+                      onMove(scene.id, -1);
+                    }}
+                    className="w-full px-2.5 py-1.5 rounded-full text-left text-ink-dim hover:text-ink hover:bg-surface-2 disabled:opacity-35 cursor-pointer"
+                  >
+                    {t("scenes.moveEarlier")}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!canMoveLater}
+                    onClick={() => {
+                      setActiveMenuId(null);
+                      onMove(scene.id, 1);
+                    }}
+                    className="w-full px-2.5 py-1.5 rounded-full text-left text-ink-dim hover:text-ink hover:bg-surface-2 disabled:opacity-35 cursor-pointer"
+                  >
+                    {t("scenes.moveLater")}
+                  </button>
                   <div className="my-1 border-t border-hairline" />
                   <button
                     type="button"
@@ -281,74 +305,24 @@ function SceneCard({
         </div>
       </div>
 
-      <div className="relative z-10 p-3 space-y-1.5 bg-surface-1 pointer-events-none">
-        <div className="flex items-baseline justify-between gap-2">
-          <span className="text-xs text-ink font-medium truncate">{scene.name}</span>
-          {locationAsset && (
-            <span
-              className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-surface-2 text-2xs text-ink-dim shrink-0 max-w-[120px] truncate"
-              title={t("scenes.setting", { name: locationAsset.name })}
-            >
-              {locationAsset.primary_thumb_path || locationAsset.image_path ? (
-                <img
-                  src={stillPreviewUrl(locationAsset.primary_thumb_path || locationAsset.image_path)}
-                  alt={locationAsset.name}
-                  className="w-3 h-3 rounded-full object-cover shrink-0"
-                />
-              ) : (
-                <Icon.scenes size={10} strokeWidth={ICON_STROKE} className="text-ink-faint shrink-0" />
-              )}
-              <span className="truncate">{locationAsset.name}</span>
-            </span>
-          )}
-        </div>
-
-        <div className="flex items-center justify-between text-2xs text-ink-faint">
-          <div className="flex shrink-0 items-center gap-1.5 whitespace-nowrap">
-            <span>
-              {t(sceneShots.length === 1 ? "scenes.shots_one" : "scenes.shots_other", { count: sceneShots.length })}
-            </span>
-            {seconds > 0 && <span>· {seconds}s</span>}
-            {progress.shots > 0 && (
-              <span title={t("scenes.progressTitle", { taken: progress.taken, storyboarded: progress.storyboarded, shots: progress.shots })}>
-                · {progress.taken === progress.shots ? t("scenes.allTaken") : t("scenes.taken", { taken: progress.taken, shots: progress.shots })}
+      <div className="relative z-10 flex items-center justify-between gap-3 rounded-b-block bg-surface-1 p-3 pointer-events-none">
+        <div className="min-w-0 space-y-0.5">
+          <p className="truncate text-xs font-medium text-ink" title={scene.name}>
+            {scene.name}
+          </p>
+          <p className="truncate text-2xs text-ink-faint">
+            {t(sceneShots.length === 1 ? "scenes.shots_one" : "scenes.shots_other", { count: sceneShots.length })}
+            {seconds > 0 && ` · ${t("jobs.durationSeconds", { s: seconds })}`}
+            {unfinished && (
+              <span
+                title={t("scenes.progressTitle", { taken: progress.taken, storyboarded: progress.storyboarded, shots: progress.shots })}
+              >
+                {` · ${t("scenes.taken", { taken: progress.taken, shots: progress.shots })}`}
               </span>
             )}
-          </div>
-
-          {cast.length > 0 && (
-            <div className="flex items-center gap-1 pointer-events-auto">
-              {cast.slice(0, 3).map((char) => {
-                const thumb = char.primary_thumb_path || char.image_path;
-                return (
-                  <span
-                    key={char.id}
-                    className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-surface-2/80 text-2xs text-ink-dim border border-hairline/60 truncate max-w-[80px]"
-                    title={t("scenes.character", { name: char.name })}
-                  >
-                    {thumb ? (
-                      <img
-                        src={stillPreviewUrl(thumb)}
-                        alt={char.name}
-                        loading="lazy"
-                        className="w-2.5 h-2.5 rounded-full object-cover shrink-0"
-                      />
-                    ) : null}
-                    <span className="truncate">{char.name}</span>
-                  </span>
-                );
-              })}
-              {cast.length > 3 && (
-                <span
-                  className="text-2xs text-ink-faint font-mono"
-                  title={cast.slice(3).map((c: any) => c.name).join(", ")}
-                >
-                  +{cast.length - 3}
-                </span>
-              )}
-            </div>
-          )}
+          </p>
         </div>
+        <Faces people={cast} max={4} />
       </div>
     </div>
   );
@@ -370,14 +344,15 @@ export function ScenesView({ projectId, scenes, shots, allAssets, aspectRatio = 
   const t = useT();
   const [creating, setCreating] = useState(false);
   const [newName, setNewName] = useState("");
-  // A failed edit or delete has to be visible; the view used to refresh and
-  // look exactly like success.
+  // A failed edit or delete has to be visible: the refreshed view looks like success.
   const [actionError, setActionError] = useState<string | null>(null);
   const [activeMenuId, setActiveMenuId] = useState<string | null>(null);
   // Escape closes the open scene menu, as it does a media card's.
   useEffect(() => {
     if (!activeMenuId) return;
-    const onKey = (event: KeyboardEvent) => { if (event.key === "Escape") setActiveMenuId(null); };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setActiveMenuId(null);
+    };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
   }, [activeMenuId]);
@@ -497,7 +472,6 @@ export function ScenesView({ projectId, scenes, shots, allAssets, aspectRatio = 
     }
   };
 
-
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newName.trim()) return;
@@ -550,8 +524,8 @@ export function ScenesView({ projectId, scenes, shots, allAssets, aspectRatio = 
   const visibleScenes = localScenes.filter((scene) => matchesQuery(query, scene.name, scene.description));
 
   /*
-    Grouped once for the whole grid. Each card used to filter the project's
-    entire shot list itself, on every render of every card.
+    Grouped once for the whole grid, so no card filters the project's entire
+    shot list on every render.
   */
   const shotsByScene = useMemo(() => {
     const map = new Map<string, any[]>();
@@ -582,53 +556,53 @@ export function ScenesView({ projectId, scenes, shots, allAssets, aspectRatio = 
           <Icon.add size={12} strokeWidth={ICON_STROKE} />
           <span>{t("scenes.new")}</span>
         </button>
-
       </div>
 
-      {actionError && (
-        <p className="mb-4 text-2xs text-fail bg-fail-soft p-2.5 rounded-block border border-fail/20">
-          {actionError}
-        </p>
-      )}
+      {actionError && <p className="mb-4 text-2xs text-fail bg-fail-soft p-2.5 rounded-block border border-fail/20">{actionError}</p>}
 
-      {localScenes.length > 0 && visibleScenes.length === 0 ? (
-        <NoSearchResults query={query} noun={t("scenes.noun")} />
-      ) : null}
+      {localScenes.length > 0 && visibleScenes.length === 0 ? <NoSearchResults query={query} noun={t("scenes.noun")} /> : null}
 
       {localScenes.length === 0 ? (
         <p className="text-xs text-ink-faint">{t("scenes.empty")}</p>
       ) : (
         <div className={mediaGrid(aspectRatio, density)}>
           {visibleScenes.map((scene) => (
-          <SceneCard
-            key={scene.id}
-            scene={scene}
-            sceneNumber={localScenes.indexOf(scene) + 1}
-            sceneShots={shotsByScene.get(scene.id) || EMPTY_SHOTS}
-            allAssets={allAssets}
-            aspectRatio={aspectRatio}
-            activeMenuId={activeMenuId}
-            setActiveMenuId={setActiveMenuId}
-            handleDeleteScene={handleDeleteScene}
-            onOpenScene={onOpenScene}
-            onMove={moveScene}
-            canMoveEarlier={localScenes.indexOf(scene) > 0}
-            canMoveLater={localScenes.indexOf(scene) < localScenes.length - 1}
-            isDragging={draggedSceneId === scene.id}
-            dragOverPosition={dragOverSceneId === scene.id ? dropPosition : null}
-            onDragStart={handleDragStart(scene.id)}
-            onDragOver={handleDragOver(scene.id)}
-            onDragLeave={handleDragLeave(scene.id)}
-            onDrop={handleDrop(scene.id)}
-            onDragEnd={handleDragEnd}
-          />
-        ))}
-      </div>
+            <SceneCard
+              key={scene.id}
+              scene={scene}
+              sceneNumber={localScenes.indexOf(scene) + 1}
+              sceneShots={shotsByScene.get(scene.id) || EMPTY_SHOTS}
+              allAssets={allAssets}
+              aspectRatio={aspectRatio}
+              activeMenuId={activeMenuId}
+              setActiveMenuId={setActiveMenuId}
+              handleDeleteScene={handleDeleteScene}
+              onOpenScene={onOpenScene}
+              onMove={moveScene}
+              canMoveEarlier={localScenes.indexOf(scene) > 0}
+              canMoveLater={localScenes.indexOf(scene) < localScenes.length - 1}
+              isDragging={draggedSceneId === scene.id}
+              dragOverPosition={dragOverSceneId === scene.id ? dropPosition : null}
+              onDragStart={handleDragStart(scene.id)}
+              onDragOver={handleDragOver(scene.id)}
+              onDragLeave={handleDragLeave(scene.id)}
+              onDrop={handleDrop(scene.id)}
+              onDragEnd={handleDragEnd}
+            />
+          ))}
+        </div>
       )}
 
       {/* New Scene Modal */}
       {creating && (
-        <Dialog label={t("scenes.new")} onClose={() => { setCreating(false); setNewName(""); }} className="w-full max-w-sm">
+        <Dialog
+          label={t("scenes.new")}
+          onClose={() => {
+            setCreating(false);
+            setNewName("");
+          }}
+          className="w-full max-w-sm"
+        >
           <form
             onSubmit={handleCreate}
             className="w-full max-w-sm bg-surface-1 border border-hairline rounded-block p-6 shadow-2xl space-y-4 font-sans"
@@ -666,9 +640,14 @@ export function ScenesView({ projectId, scenes, shots, allAssets, aspectRatio = 
 
       {/* Delete Scene Confirmation Modal */}
       {sceneToDelete && (
-        <DeleteSceneDialog name={sceneToDelete.name} detail={sceneToDelete.detail} deleting={deletingScene} onConfirm={handleConfirmDeleteScene} onClose={() => setSceneToDelete(null)} />
+        <DeleteSceneDialog
+          name={sceneToDelete.name}
+          detail={sceneToDelete.detail}
+          deleting={deletingScene}
+          onConfirm={handleConfirmDeleteScene}
+          onClose={() => setSceneToDelete(null)}
+        />
       )}
-
     </div>
   );
 }

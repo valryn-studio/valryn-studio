@@ -20,6 +20,7 @@ import { isMediaJob } from "./media-jobs";
 import { partitionNodeOutput } from "./outputs";
 import { processAssembleJob, processMediaJob } from "./run-local";
 import { ModalOutputPending, releaseModalOutputs } from "./run-modal";
+import { outputIsGone } from "./output-gone";
 import { MODAL_INSTRUMENTAL_REFUSAL, plannedYuE2Score, yue2RenderGraph, yue2ScoreRecord } from "./yue2-instrumental";
 
 const LOCAL_COMFY_MAX_EXECUTION_TIME_MS = 30 * 60 * 1000;
@@ -32,7 +33,7 @@ export async function runComfyJob(
   db: Database.Database,
   client: ComfyClient,
   backendId: string,
-  backendKind: "modal" | "local"
+  backendKind: "modal" | "local",
 ) {
   if (job.type === "assemble") {
     return processAssembleJob(worker, job, db);
@@ -47,9 +48,12 @@ export async function runComfyJob(
     being charged for a cold start it did not cause — which would make batches
     look linearly expensive when their whole point is amortising the boot.
   */
-  db.prepare(
-    "UPDATE jobs SET status = 'running', backend_id = ?, started_at = ?, wake_ms = ?, error = NULL WHERE id = ?"
-  ).run(backendId, now, worker.lastWakeMs, job.id);
+  db.prepare("UPDATE jobs SET status = 'running', backend_id = ?, started_at = ?, wake_ms = ?, error = NULL WHERE id = ?").run(
+    backendId,
+    now,
+    worker.lastWakeMs,
+    job.id,
+  );
   worker.lastWakeMs = null;
   worker.currentJobStartedMs = Date.now();
   worker.notify({ jobId: job.id, status: "running", progress: 0.02 });
@@ -134,7 +138,14 @@ export async function runComfyJob(
  * Vocal notes moved to Ins, recorded on the job before the music is queued so
  * a restart mid-render still lands the take with both scores.
  */
-async function renderYuE2Instrumental(worker: WorkerContext, job: QueueJob, client: ComfyClient, planOutputs: Record<string, any>, params: any, db: Database.Database) {
+async function renderYuE2Instrumental(
+  worker: WorkerContext,
+  job: QueueJob,
+  client: ComfyClient,
+  planOutputs: Record<string, any>,
+  params: any,
+  db: Database.Database,
+) {
   const planned = plannedYuE2Score(planOutputs);
   if (!planned) throw new Error("YuE2's planner returned no score, so there is nothing to render. Queue it again.");
   const record = yue2ScoreRecord(planned);
@@ -152,7 +163,13 @@ async function renderYuE2Instrumental(worker: WorkerContext, job: QueueJob, clie
   return worker.awaitCompletion(job, client, queued.prompt_id, clientId, db);
 }
 
-export async function uploadGraphInputs(worker: WorkerContext, graph: Record<string, any>, client: ComfyClient, job: QueueJob, db: Database.Database) {
+export async function uploadGraphInputs(
+  worker: WorkerContext,
+  graph: Record<string, any>,
+  client: ComfyClient,
+  job: QueueJob,
+  db: Database.Database,
+) {
   let snapshot: GenerationSnapshot | undefined;
   try {
     snapshot = JSON.parse(job.params_json)?.snapshot;
@@ -184,7 +201,7 @@ export async function uploadGraphInputs(worker: WorkerContext, graph: Record<str
       let isAnchor = false;
 
       const matched = snapshot.media.references.find(
-        (r) => r.file_path === value || (localPath && resolveProjectMediaPath(r.file_path, job.project_id) === localPath)
+        (r) => r.file_path === value || (localPath && resolveProjectMediaPath(r.file_path, job.project_id) === localPath),
       );
       if (matched?.fingerprint) {
         expectedFingerprint = matched.fingerprint;
@@ -222,9 +239,7 @@ export async function uploadGraphInputs(worker: WorkerContext, graph: Record<str
         const currentFp = computeFileFingerprint(localPath);
         if (currentFp !== expectedFingerprint) {
           throw new Error(
-            isAnchor
-              ? `Frame anchor was modified after enqueue: ${value}`
-              : `Reference file was modified after enqueue: ${value}`
+            isAnchor ? `Frame anchor was modified after enqueue: ${value}` : `Reference file was modified after enqueue: ${value}`,
           );
         }
       }
@@ -235,9 +250,7 @@ export async function uploadGraphInputs(worker: WorkerContext, graph: Record<str
     const uploadName = value.startsWith(FOLDER_MEDIA_PREFIX)
       ? `${computeFileFingerprint(localPath) ?? crypto.randomUUID()}${path.extname(localPath).toLowerCase()}`
       : path.basename(localPath);
-    const uploadRes = await worker.download(job, db, (signal) =>
-      client.uploadImageFile(localPath, uploadName, "valryn", true, signal)
-    );
+    const uploadRes = await worker.download(job, db, (signal) => client.uploadImageFile(localPath, uploadName, "valryn", true, signal));
     node.inputs[inputKey] = uploadRes.subfolder ? `${uploadRes.subfolder}/${uploadRes.name}` : uploadRes.name;
   }
 }
@@ -253,7 +266,7 @@ export function awaitCompletion(
   client: ComfyClient,
   promptId: string,
   clientId: string,
-  db: Database.Database
+  db: Database.Database,
 ): Promise<Record<string, any> | null> {
   return new Promise((resolve, reject) => {
     let socket: WebSocket | null = null;
@@ -321,7 +334,7 @@ export function awaitCompletion(
           logError(
             "comfy",
             `Node failed: ${d.node_type || d.node_id || "unknown"}`,
-            [d.exception_type, d.exception_message].filter(Boolean).join(": ")
+            [d.exception_type, d.exception_message].filter(Boolean).join(": "),
           );
           return;
         }
@@ -386,9 +399,9 @@ export function awaitCompletion(
                 settle(() =>
                   reject(
                     new Error(
-                      "Backend lost prompt execution — prompt is neither executing, queued, nor in history (container likely restarted or crashed)"
-                    )
-                  )
+                      "Backend lost prompt execution — prompt is neither executing, queued, nor in history (container likely restarted or crashed)",
+                    ),
+                  ),
                 );
                 return;
               }
@@ -409,15 +422,21 @@ export function awaitCompletion(
 
         if (entry.outputs && Object.keys(entry.outputs).length > 0) {
           settle(() => resolve(entry.outputs));
+        } else if (finishedEmpty(entry)) {
+          settle(() => reject(new Error(NO_OUTPUT)));
         }
       } catch (err: any) {
         // A transient backend drop pauses us; it does not fail the job.
         worker.setBackendAvailability(false, undefined, undefined, `Lost contact with the backend: ${err.message}`);
         unreachableSince ??= Date.now();
         if (Date.now() - unreachableSince >= LOCAL_COMFY_LOST_MS) {
-          settle(() => reject(new Error(
-            `ComfyUI stopped responding for ${Math.round(LOCAL_COMFY_LOST_MS / 1000)}s during this job; it most likely crashed (see its console). Restart ComfyUI, then generate again.`
-          )));
+          settle(() =>
+            reject(
+              new Error(
+                `ComfyUI stopped responding for ${Math.round(LOCAL_COMFY_LOST_MS / 1000)}s during this job; it most likely crashed (see its console). Restart ComfyUI, then generate again.`,
+              ),
+            ),
+          );
         }
       } finally {
         polling = false;
@@ -435,9 +454,9 @@ export function awaitCompletion(
         settle(() =>
           reject(
             new Error(
-              `Job exceeded maximum allowed execution time (${Math.round(MAX_EXECUTION_TIME_MS / 60000)}m) and was canceled to protect backend spend.`
-            )
-          )
+              `Job exceeded maximum allowed execution time (${Math.round(MAX_EXECUTION_TIME_MS / 60000)}m) and was canceled to protect backend spend.`,
+            ),
+          ),
         );
       }
     }, MAX_EXECUTION_TIME_MS);
@@ -445,11 +464,23 @@ export function awaitCompletion(
   });
 }
 
+const NO_OUTPUT = "ComfyUI finished this job without saving a file. Check its console, then generate again.";
+
+/** ComfyUI writes a prompt's history once, when it ends: a success with no outputs never gains any. */
+function finishedEmpty(entry: any): boolean {
+  return entry?.status?.status_str === "success" && entry.status.completed === true && !Object.keys(entry.outputs ?? {}).length;
+}
+
 /** Ask a ComfyUI after an interrupted job: send its owed cancel, collect what finished, or queue a lost prompt again. */
-export async function recoverComfyRun(worker: WorkerContext, job: QueueJob & { remote_id: string }, backend: { url: string; name: string; kind: ProviderKind }, db: Database.Database): Promise<Recovery> {
+export async function recoverComfyRun(
+  worker: WorkerContext,
+  job: QueueJob & { remote_id: string },
+  backend: { url: string; name: string; kind: ProviderKind },
+  db: Database.Database,
+): Promise<Recovery> {
   try {
     const client = worker.getClient(backend, db);
-    if (job.status === 'canceled') {
+    if (job.status === "canceled") {
       await client.cancelPrompt(job.remote_id);
       if (await client.hasQueuedPrompt(job.remote_id)) return "hold";
       db.prepare("UPDATE jobs SET remote_id = NULL WHERE id = ? AND status = 'canceled'").run(job.id);
@@ -461,6 +492,8 @@ export async function recoverComfyRun(worker: WorkerContext, job: QueueJob & { r
 
     if (entry?.status?.status_str === "error") {
       worker.failJob(db, job, `${comfyHistoryError(entry)} (reported while the app was disconnected)`);
+    } else if (finishedEmpty(entry)) {
+      worker.failJob(db, job, NO_OUTPUT);
     } else if (entry?.outputs && Object.keys(entry.outputs).length > 0 && isYuE2Plan(job, entry.outputs)) {
       // The planner finished but its music was never queued. Local work is free.
       worker.requeue(db, job, "Valryn stopped between YuE2's plan and its music; queued again.");
@@ -480,6 +513,10 @@ export async function recoverComfyRun(worker: WorkerContext, job: QueueJob & { r
     }
   } catch (err: any) {
     if (err instanceof JobCanceledError) return "hold";
+    if (outputIsGone(job.id, err, 0)) {
+      worker.failJob(db, job, `ComfyUI finished this job but no longer has its file: ${err.message} Generate it again.`);
+      return "next";
+    }
     worker.setBackendAvailability(false, backend.name, backend.url, `Recovery paused: ${err.message}`, backend.kind);
     return "hold";
   }
@@ -489,6 +526,10 @@ export async function recoverComfyRun(worker: WorkerContext, job: QueueJob & { r
 /** Whether a YuE2 instrumental's recorded prompt is its plan, which saved a score and no audio. */
 function isYuE2Plan(job: QueueJob, outputs: Record<string, any>): boolean {
   let params: any = {};
-  try { params = JSON.parse(job.params_json || "{}"); } catch { return false; }
+  try {
+    params = JSON.parse(job.params_json || "{}");
+  } catch {
+    return false;
+  }
   return !!params.yue2_instrumental && Object.values(outputs).every((nodeOutput) => partitionNodeOutput(nodeOutput).audios.length === 0);
 }

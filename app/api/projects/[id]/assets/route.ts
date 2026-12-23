@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
-import { listAssets, createAsset } from "@/src/server/db/accessors/assets";
+import { listAssets, createAsset } from "@/src/server/project/assets";
+import { routeError } from "@/src/server/route-error";
 
 export async function GET(request: Request, { params }: { params: Promise<{ id: string }> }) {
   try {
@@ -9,8 +10,8 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
 
     const assets = listAssets(id, kind);
     return NextResponse.json({ assets });
-  } catch (error: any) {
-    return NextResponse.json({ error: error.message }, { status: error.status || 500 });
+  } catch (error) {
+    return routeError(error);
   }
 }
 
@@ -34,7 +35,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     });
 
     return NextResponse.json({ asset }, { status: 201 });
-  } catch (error: any) {
-    return NextResponse.json({ error: error.message }, { status: error.status || 500 });
+  } catch (error) {
+    return routeError(error);
   }
 }

@@ -47,9 +47,15 @@ test("a reference that cannot be read fails the check rather than passing it", (
   // A folder where the file was: it exists, but nothing can be read from it.
   fs.mkdirSync(path.join(projectRoot(projectId, db), "unassigned", "images", "gone.png"), { recursive: true });
   const snapshot = {
-    identity: { project_id: projectId }, mode: "Ref2VA",
-    media: { references: [{ kind: "image", file_path: `/project-media/${projectId}/unassigned/images/gone.png`, fingerprint: sha(Buffer.from("x")) }],
-      guide_audio: null, frame_anchors: { start: null, end: null } },
+    identity: { project_id: projectId },
+    mode: "Ref2VA",
+    media: {
+      references: [
+        { kind: "image", file_path: `/project-media/${projectId}/unassigned/images/gone.png`, fingerprint: sha(Buffer.from("x")) },
+      ],
+      guide_audio: null,
+      frame_anchors: { start: null, end: null },
+    },
   };
   expect(() => validateSnapshotInputs(snapshot as never, projectId)).toThrow(/modified after enqueue/);
 });

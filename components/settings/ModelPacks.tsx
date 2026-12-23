@@ -88,7 +88,6 @@ export interface WeightBackend {
   kind: string;
 }
 
-
 /** One package on one connection. The whole point of the table is this cell. */
 function StateCell({
   pack,
@@ -114,7 +113,10 @@ function StateCell({
   }
   if (!pack.available) {
     return (
-      <span className="w-16 shrink-0 text-center text-2xs text-ink-faint" title={t("models.missingNodesTitle", { connection: report.backend.name, pack: packName(pack.id, pack.name) })}>
+      <span
+        className="w-16 shrink-0 text-center text-2xs text-ink-faint"
+        title={t("models.missingNodesTitle", { connection: report.backend.name, pack: packName(pack.id, pack.name) })}
+      >
         {t("models.missingNodes")}
       </span>
     );
@@ -152,7 +154,10 @@ function StateCell({
   }
   if (pack.installed) {
     return (
-      <span className="flex w-16 shrink-0 justify-center" title={pack.host ? t("models.installedHere") : t("models.installedOn", { connection: report.backend.name })}>
+      <span
+        className="flex w-16 shrink-0 justify-center"
+        title={pack.host ? t("models.installedHere") : t("models.installedOn", { connection: report.backend.name })}
+      >
         <Icon.check size={13} strokeWidth={ICON_STROKE} className="text-ink-dim" aria-label={t("models.installed")} />
       </span>
     );
@@ -172,11 +177,21 @@ function StateCell({
       type="button"
       disabled={busy}
       onClick={onInstall}
-      title={pack.host
-        ? t("models.downloadHostTitle", { pack: packName(pack.id, pack.name), size: formatSize(pack.size_bytes) })
-        : report.backend.kind === "modal"
-        ? t("models.stageTitle", { pack: packName(pack.id, pack.name), size: formatSize(pack.size_bytes), connection: report.backend.name })
-        : t("models.downloadTitle", { pack: packName(pack.id, pack.name), size: formatSize(pack.size_bytes), connection: report.backend.name })}
+      title={
+        pack.host
+          ? t("models.downloadHostTitle", { pack: packName(pack.id, pack.name), size: formatSize(pack.size_bytes) })
+          : report.backend.kind === "modal"
+            ? t("models.stageTitle", {
+                pack: packName(pack.id, pack.name),
+                size: formatSize(pack.size_bytes),
+                connection: report.backend.name,
+              })
+            : t("models.downloadTitle", {
+                pack: packName(pack.id, pack.name),
+                size: formatSize(pack.size_bytes),
+                connection: report.backend.name,
+              })
+      }
       className="w-16 shrink-0 text-center text-2xs text-accent hover:underline disabled:opacity-40"
     >
       {pack.installed_count ? `${pack.installed_count}/${pack.entry_count}` : t("models.install")}
@@ -198,10 +213,18 @@ function CategoryCell({ packs, report, pending }: { packs: Pack[]; report: PackR
     return <span className="w-16 shrink-0 text-center text-2xs text-ink-faint">{t("models.missingNodes")}</span>;
   }
   if (runs.some((pack) => pack.downloading > 0)) {
-    return <span className="w-16 shrink-0 text-center text-2xs text-ink" title={t("models.installing")}>…</span>;
+    return (
+      <span className="w-16 shrink-0 text-center text-2xs text-ink" title={t("models.installing")}>
+        …
+      </span>
+    );
   }
   if (runs.some((pack) => pack.installed === null)) {
-    return <span className="w-16 shrink-0 text-center text-2xs text-ink-faint" title={t("models.notMeasured")}>–</span>;
+    return (
+      <span className="w-16 shrink-0 text-center text-2xs text-ink-faint" title={t("models.notMeasured")}>
+        –
+      </span>
+    );
   }
   const installed = runs.filter((pack) => pack.installed).length;
   if (installed === runs.length) {
@@ -212,7 +235,10 @@ function CategoryCell({ packs, report, pending }: { packs: Pack[]; report: PackR
     );
   }
   return (
-    <span className="w-16 shrink-0 text-center text-2xs text-ink-dim tabular-nums" title={t("models.categoryCount", { installed, total: runs.length })}>
+    <span
+      className="w-16 shrink-0 text-center text-2xs text-ink-dim tabular-nums"
+      title={t("models.categoryCount", { installed, total: runs.length })}
+    >
       {installed}/{runs.length}
     </span>
   );
@@ -296,34 +322,37 @@ export function ModelPacks({ backends, showTitle = true }: { backends: WeightBac
     in hand.
   */
   const inFlight = useRef<Set<string>>(new Set());
-  const load = useCallback(async (only?: string[]) => {
-    // A connection whose last answer is still on its way is not asked again: a cold Modal probe takes seconds.
-    const targets = backends.filter((backend) => (!only || only.includes(backend.id)) && !inFlight.current.has(backend.id));
-    if (!targets.length) return;
-    for (const backend of targets) inFlight.current.add(backend.id);
-    if (mounted.current) setPending((previous) => new Set([...previous, ...targets.map((backend) => backend.id)]));
-    await Promise.all(
-      targets.map(async (backend) => {
-        try {
-          const report = await callStudioOp<PackReport>("list_model_packs", { backend_id: backend.id });
-          if (mounted.current) setReports((previous) => ({ ...previous, [backend.id]: report }));
-        } catch (err) {
-          if (mounted.current) setError((err as Error).message);
-        } finally {
-          inFlight.current.delete(backend.id);
-          if (mounted.current) {
-            setPending((previous) => {
-              const next = new Set(previous);
-              next.delete(backend.id);
-              return next;
-            });
-            setLoaded(true);
+  const load = useCallback(
+    async (only?: string[]) => {
+      // A connection whose last answer is still on its way is not asked again: a cold Modal probe takes seconds.
+      const targets = backends.filter((backend) => (!only || only.includes(backend.id)) && !inFlight.current.has(backend.id));
+      if (!targets.length) return;
+      for (const backend of targets) inFlight.current.add(backend.id);
+      if (mounted.current) setPending((previous) => new Set([...previous, ...targets.map((backend) => backend.id)]));
+      await Promise.all(
+        targets.map(async (backend) => {
+          try {
+            const report = await callStudioOp<PackReport>("list_model_packs", { backend_id: backend.id });
+            if (mounted.current) setReports((previous) => ({ ...previous, [backend.id]: report }));
+          } catch (err) {
+            if (mounted.current) setError((err as Error).message);
+          } finally {
+            inFlight.current.delete(backend.id);
+            if (mounted.current) {
+              setPending((previous) => {
+                const next = new Set(previous);
+                next.delete(backend.id);
+                return next;
+              });
+              setLoaded(true);
+            }
           }
-        }
-      }),
-    );
+        }),
+      );
+    },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [ids]);
+    [ids],
+  );
 
   useEffect(() => {
     mounted.current = true;
@@ -365,7 +394,8 @@ export function ModelPacks({ backends, showTitle = true }: { backends: WeightBac
   const packs = useMemo(() => {
     const answered = Object.values(reports);
     return (answered[0]?.packs ?? []).filter((pack) =>
-      answered.some((report) => report.packs.find((candidate) => candidate.id === pack.id)?.available !== false));
+      answered.some((report) => report.packs.find((candidate) => candidate.id === pack.id)?.available !== false),
+    );
   }, [reports]);
   const totalBytes = packs.reduce((sum, pack) => sum + pack.size_bytes, 0);
 
@@ -378,7 +408,11 @@ export function ModelPacks({ backends, showTitle = true }: { backends: WeightBac
         "install_model_packs",
         // On Modal the staging is CPU time of unknown cost; this click is the consent the op asks for.
         // No pack named means the ones marked default.
-        { backend_id: backend.id, ...(packId ? { packs: [packId] } : { defaults: true }), ...(backend.kind === "modal" ? { allow_unknown_cost: true } : {}) },
+        {
+          backend_id: backend.id,
+          ...(packId ? { packs: [packId] } : { defaults: true }),
+          ...(backend.kind === "modal" ? { allow_unknown_cost: true } : {}),
+        },
       );
       setNotice(
         result.message ??
@@ -480,7 +514,13 @@ export function ModelPacks({ backends, showTitle = true }: { backends: WeightBac
           <ul className="pb-1.5">
             {pack.nodes.map((repo) => (
               <li key={repo} className="flex items-center gap-2 py-1 pl-5">
-                <a href={`https://github.com/${repo}`} target="_blank" rel="noreferrer" title={repo} className="min-w-0 flex-1 truncate font-mono text-2xs text-ink-dim hover:text-ink hover:underline">
+                <a
+                  href={`https://github.com/${repo}`}
+                  target="_blank"
+                  rel="noreferrer"
+                  title={repo}
+                  className="min-w-0 flex-1 truncate font-mono text-2xs text-ink-dim hover:text-ink hover:underline"
+                >
                   {repo.split("/").pop()}
                 </a>
                 <span className="w-14 shrink-0" />
@@ -494,8 +534,15 @@ export function ModelPacks({ backends, showTitle = true }: { backends: WeightBac
               const name = folder ? entry.directory.split("/").pop()! : entry.filename.split("/").pop()!;
               return (
                 <li key={entry.id} className="flex items-center gap-2 py-1 pl-5">
-                  <a href={entry.url} target="_blank" rel="noreferrer" title={`${entry.directory}/${folder ? "" : entry.filename} · ${entry.license}`} className="min-w-0 flex-1 truncate font-mono text-2xs text-ink-dim hover:text-ink hover:underline">
-                    {name}{folder ? "/" : ""}
+                  <a
+                    href={entry.url}
+                    target="_blank"
+                    rel="noreferrer"
+                    title={`${entry.directory}/${folder ? "" : entry.filename} · ${entry.license}`}
+                    className="min-w-0 flex-1 truncate font-mono text-2xs text-ink-dim hover:text-ink hover:underline"
+                  >
+                    {name}
+                    {folder ? "/" : ""}
                   </a>
                   <span className="w-14 shrink-0 text-right text-2xs text-ink-faint tabular-nums">{formatSize(entry.size_bytes)}</span>
                   {backends.map((backend) => (
@@ -561,11 +608,17 @@ export function ModelPacks({ backends, showTitle = true }: { backends: WeightBac
                       <p className="flex items-baseline gap-1.5">
                         <span className="shrink-0">{t("models.folderLabel", { connection: backend.name })}</span>
                         {folder ? (
-                          <span className="min-w-0 truncate font-mono text-ink-dim" title={folder}>{folder}</span>
+                          <span className="min-w-0 truncate font-mono text-ink-dim" title={folder}>
+                            {folder}
+                          </span>
                         ) : (
                           <span className="min-w-0">{t("models.noFolderShort")}</span>
                         )}
-                        <button type="button" onClick={() => void chooseFolder(backend.id)} className="shrink-0 text-accent hover:underline">
+                        <button
+                          type="button"
+                          onClick={() => void chooseFolder(backend.id)}
+                          className="shrink-0 text-accent hover:underline"
+                        >
                           {folder ? t("models.change") : t("models.chooseIt")}
                         </button>
                       </p>
@@ -576,9 +629,7 @@ export function ModelPacks({ backends, showTitle = true }: { backends: WeightBac
                 {backends.map((backend) => {
                   const runtime = reports[backend.id]?.runtime;
                   if (!runtime) return null;
-                  return (
-                    <ComfyRuntimeRows key={`${backend.id}-runtime`} connection={backend.name} runtime={runtime} />
-                  );
+                  return <ComfyRuntimeRows key={`${backend.id}-runtime`} connection={backend.name} runtime={runtime} />;
                 })}
               </React.Fragment>
             );
@@ -663,9 +714,7 @@ export function ModelPacks({ backends, showTitle = true }: { backends: WeightBac
         if (!report || report.active_downloads === 0 || backend.kind !== "local") return null;
         return (
           <div key={backend.id} className="flex items-center gap-2 text-2xs text-ink-dim">
-            <span>
-              {t("models.downloadingOn", { count: report.active_downloads, connection: backend.name })}
-            </span>
+            <span>{t("models.downloadingOn", { count: report.active_downloads, connection: backend.name })}</span>
             <button type="button" onClick={() => void cancel(backend.id)} className="text-accent hover:underline">
               {t("models.stop")}
             </button>
@@ -683,7 +732,11 @@ export function ModelPacks({ backends, showTitle = true }: { backends: WeightBac
       )}
 
       {notice && <p className="text-2xs text-ink-dim">{notice}</p>}
-      {error && <p role="alert" className="text-2xs text-fail/90">{error}</p>}
+      {error && (
+        <p role="alert" className="text-2xs text-fail/90">
+          {error}
+        </p>
+      )}
     </div>
   );
 }

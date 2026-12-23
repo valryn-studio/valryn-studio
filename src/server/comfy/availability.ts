@@ -50,15 +50,11 @@ function headRequest(url: string, timeoutMs = 6000): Promise<{ status: number }>
       return reject(new Error("Malformed backend URL"));
     }
     const client = target.protocol === "https:" ? https : http;
-    const req = client.request(
-      target,
-      { method: "GET", timeout: timeoutMs, headers: { "User-Agent": "valryn-studio" } },
-      (res) => {
-        // The body is irrelevant; the status line is the whole signal.
-        res.resume();
-        resolve({ status: res.statusCode || 0 });
-      }
-    );
+    const req = client.request(target, { method: "GET", timeout: timeoutMs, headers: { "User-Agent": "valryn-studio" } }, (res) => {
+      // The body is irrelevant; the status line is the whole signal.
+      res.resume();
+      resolve({ status: res.statusCode || 0 });
+    });
     req.on("error", reject);
     req.on("timeout", () => {
       req.destroy();
@@ -77,11 +73,7 @@ export function deriveModalJobControlEdgeUrl(backendUrl: string): string {
  * Infer whether a container is warm from when work last completed. Free, and
  * honest about being an inference — the alternative is a request that wakes it.
  */
-export function inferContainerState(
-  kind: "modal" | "local",
-  lastActivityAt: number | null,
-  now = Date.now()
-): ContainerState {
+export function inferContainerState(kind: "modal" | "local", lastActivityAt: number | null, now = Date.now()): ContainerState {
   if (kind === "local") return "active"; // A local ComfyUI is either up or not.
   if (!lastActivityAt) return "stopped";
   return now - lastActivityAt < MODAL_SCALEDOWN_WINDOW_MS ? "active" : "stopped";
@@ -89,7 +81,7 @@ export function inferContainerState(
 
 export async function checkAvailability(
   backend: { kind: "modal" | "local"; url: string },
-  lastActivityAt: number | null = null
+  lastActivityAt: number | null = null,
 ): Promise<BackendAvailability> {
   if (!backend.url) {
     return { deployed: false, container: "unknown", free: true, reason: "No endpoint configured." };

@@ -1,7 +1,7 @@
 import fs from "fs";
 import path from "path";
 import { getDb } from "../db/connection";
-import { pathWithin } from "../project-fs/paths";
+import { pathWithin, rootUnchanged } from "../project-fs/paths";
 
 /*
   Where media lives, and the one place that answers it.
@@ -70,6 +70,8 @@ export function resolveProjectMediaPath(filePath: string, projectId: string): st
     candidate = path.resolve(projectDir, filePath);
   }
 
+  // A colon below the project folder names an NTFS alternate data stream, never a media file.
+  if (path.relative(projectDir, candidate).includes(":")) return null;
   return realInside(projectDir, candidate) ? candidate : null;
 }
 
@@ -83,12 +85,22 @@ const isInside = (root: string, candidate: string) => pathWithin(root, candidate
 function realInside(root: string, candidate: string): boolean {
   if (!isInside(root, candidate)) return false;
   let realRoot: string;
-  try { realRoot = fs.realpathSync.native(root); } catch { return true; }
+  try {
+    realRoot = fs.realpathSync.native(root);
+  } catch {
+    // A root not made yet holds nothing to follow; one that is there but resolves to nothing is a dangling link.
+    try {
+      fs.lstatSync(root);
+      return false;
+    } catch {
+      return true;
+    }
+  }
   let probe = candidate;
   for (;;) {
     try {
       const real = fs.realpathSync.native(probe);
-      return probe === candidate ? isInside(realRoot, real) : (real === realRoot || isInside(realRoot, real));
+      return probe === candidate ? isInside(realRoot, real) : real === realRoot || isInside(realRoot, real);
     } catch {
       const parent = path.dirname(probe);
       if (parent === probe) return false;
@@ -128,9 +140,7 @@ export function isStoredProjectMediaPath(filePath: string, projectId: string): b
   if (typeof filePath !== "string") return false;
   if (folderRelativePath(filePath, projectId) !== null) return true;
   const normalized = filePath.replace(/\\/g, "/");
-  const prefixMatches =
-    normalized.startsWith(`/data/assets/${projectId}/`) ||
-    normalized.startsWith(`/api/media/${projectId}/`);
+  const prefixMatches = normalized.startsWith(`/data/assets/${projectId}/`) || normalized.startsWith(`/api/media/${projectId}/`);
   if (!prefixMatches || normalized.includes(":") || normalized.includes("\u0000")) return false;
   return !normalized.split("/").includes("..");
 }
@@ -151,8 +161,11 @@ export function storedFolderMediaPath(projectId: string, relative: string): stri
 export function folderRelativePath(filePath: string, projectId: string): string | null {
   if (!filePath || filePath.includes("\0") || filePath.includes("\\")) return null;
   const prefix = `${FOLDER_MEDIA_PREFIX}${projectId}/`;
-  const rest = filePath.startsWith(prefix) ? filePath.slice(prefix.length)
-    : filePath.startsWith(`/api${prefix}`) ? filePath.slice(`/api${prefix}`.length) : null;
+  const rest = filePath.startsWith(prefix)
+    ? filePath.slice(prefix.length)
+    : filePath.startsWith(`/api${prefix}`)
+      ? filePath.slice(`/api${prefix}`.length)
+      : null;
   if (!rest || rest.includes(":")) return null;
   const parts = rest.split("/");
   if (parts.some((part) => !part || part === "." || part === "..")) return null;
@@ -162,8 +175,8 @@ export function folderRelativePath(filePath: string, projectId: string): string 
 function registeredFolderRoot(projectId: string): string | null {
   try {
     // The database layer imports this module too; getDb is only called here, never at load.
-    const row = getDb().prepare("SELECT absolute_path FROM project_roots WHERE project_id = ?")
-      .get(projectId) as { absolute_path: string } | undefined;
+    const row = getDb().prepare("SELECT absolute_path FROM project_roots WHERE project_id = ?").get(projectId) as
+      { absolute_path: string } | undefined;
     return row?.absolute_path ?? null;
   } catch {
     return null;
@@ -177,7 +190,12 @@ function resolveFolderMediaPath(filePath: string, projectId: string): string | n
   const root = registeredFolderRoot(projectId);
   if (!root) return null;
   let realRoot: string;
-  try { realRoot = fs.realpathSync.native(root); } catch { return null; }
+  try {
+    realRoot = fs.realpathSync.native(root);
+  } catch {
+    return null;
+  }
+  if (!rootUnchanged(root, realRoot)) return null;
   const candidate = path.resolve(realRoot, ...relative.split("/"));
   if (!isInside(realRoot, candidate)) return null;
   try {

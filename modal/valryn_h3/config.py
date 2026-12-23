@@ -99,17 +99,16 @@ AUK_NODE_COMMIT = "370b4d922157289d33ca19dbd566c741e67146c0"
 AUK_PACKAGES = "x_transformers==2.31.10 qwen-omni-utils==0.0.9 audioread==3.1.0 omegaconf==2.3.1 torchdiffeq==0.2.5"
 
 # Pinned ComfyUI commit
-# ComfyUI 0.39.1 (the bundled Local pin is in config/models.json): Qwen Image 2.1 nodes,
-# the int8 convrot H3 VAE, and comfy-kitchen attention (ModelAttentionBackend),
-# which its requirements.txt installs (comfy-kitchen 0.2.37).
+# ComfyUI 0.48.0 and 20 commits (the bundled Local pin is in config/models.json),
+# the commit ACE was tested on with Local: ACE Music v1 Flash's core nodes
+# (AceMusicFlashGenerateABC, TextEncodeAceMusicFlash,
+# EmptyAceMusicFlashLatentAudio), Qwen Image 2.1, the int8 convrot H3 VAE, and
+# comfy-kitchen attention (ModelAttentionBackend), which its requirements.txt
+# installs (comfy-kitchen 0.2.43, comfy-aimdo 0.6.2), on the PyTorch pinned in
+# runtime.py, as Local runs it.
 #
-# Taken from 0.38.0 for the lower peak H3 VRAM in 0.39.0 and the Qwen Image 2.1
-# int8/int4 cache crash fixed in 0.38.1, which the stills path runs into. The
-# 0.39.0 LynnReal light H3 VAE is deliberately NOT adopted: the official
-# template still loads the int8 convrot VAE this app names.
-#
-# 0.39.1 keeps `transformers>=4.50.3` with no ceiling, so the
+# It keeps `transformers>=4.50.3` with no ceiling, so the
 # QWEN_TTS_TRANSFORMERS pin above still satisfies it and Qwen3-TTS still shares
 # the environment. That ceiling is the thing to re-check on the next bump: the
 # node breaks on transformers 5.
-COMFY_COMMIT = "de0125d9aefc225ec1a6f787a3a806730b772678"
+COMFY_COMMIT = "35415aed11de69d5aee991790e29648e3dabfacd"

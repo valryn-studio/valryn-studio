@@ -2,8 +2,8 @@ import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import Database from "better-sqlite3";
 import { migrate } from "../src/server/db/migrate";
 import { createProject, writeProjectMedia } from "./helpers/project";
-import { createScene } from "../src/server/db/accessors/scenes";
-import { createShot, updateShot } from "../src/server/db/accessors/shots";
+import { createScene } from "../src/server/project/scenes";
+import { createShot, updateShot } from "../src/server/project/shots";
 
 let db: Database.Database;
 
@@ -36,7 +36,7 @@ describe("Frame anchors are project-scoped at the moment generate is pressed", (
     db = new Database(":memory:");
     migrate(db);
     db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('generation_provider', ?)").run(
-      JSON.stringify({ connection_id: "local-default" })
+      JSON.stringify({ connection_id: "local-default" }),
     );
     db.prepare("UPDATE backends SET last_status = 'connected' WHERE id = 'local-default'").run();
     const project = createProject({ name: "Film" }, db);

@@ -1,0 +1,20 @@
+# Code only: documents, data and vendored files keep their own layout.
+*.md
+*.json
+*.css
+*.html
+*.yml
+.next*/
+.test-*/
+bundled/
+beam/
+data/
+guide/
+modal/
+motion/
+packs/
+release/
+temp/
+templates/
+tests/fixtures/
+next-env.d.ts

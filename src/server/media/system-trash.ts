@@ -57,23 +57,34 @@ export function moveManyToSystemTrash(filePaths: string[], reasons?: Map<string,
           stdio: ["pipe", "pipe", "ignore"],
           encoding: "utf8",
           env: { ...process.env, VALRYN_LOCKS_CS: LOCKS_CS },
-        }
+        },
       );
     } else if (process.platform === "darwin") {
       // Paths are arguments to the script, never part of its text, so no name can end a string in it.
-      execFileSync("osascript", [
-        "-e", "on run argv",
-        "-e", "set targets to {}",
-        "-e", "repeat with p in argv",
-        "-e", "set end of targets to POSIX file (contents of p)",
-        "-e", "end repeat",
-        "-e", 'tell application "Finder" to delete targets',
-        "-e", "end run",
-        ...present,
-      ], {
-        timeout: 60_000,
-        stdio: ["ignore", "ignore", "pipe"],
-      });
+      execFileSync(
+        "osascript",
+        [
+          "-e",
+          "on run argv",
+          "-e",
+          "set targets to {}",
+          "-e",
+          "repeat with p in argv",
+          "-e",
+          "set end of targets to POSIX file (contents of p)",
+          "-e",
+          "end repeat",
+          "-e",
+          'tell application "Finder" to delete targets',
+          "-e",
+          "end run",
+          ...present,
+        ],
+        {
+          timeout: 60_000,
+          stdio: ["ignore", "ignore", "pipe"],
+        },
+      );
     } else {
       execFileSync("gio", ["trash", ...present], { timeout: 60_000, stdio: ["ignore", "ignore", "pipe"] });
     }
@@ -89,7 +100,8 @@ export function moveManyToSystemTrash(filePaths: string[], reasons?: Map<string,
     const told = new Map<string, string>();
     for (const line of stdout.split(/\r?\n/)) {
       const [file, message] = line.trim().split(" ");
-      if (file && message) told.set(path.resolve(Buffer.from(file, "base64").toString("utf8")), Buffer.from(message, "base64").toString("utf8"));
+      if (file && message)
+        told.set(path.resolve(Buffer.from(file, "base64").toString("utf8")), Buffer.from(message, "base64").toString("utf8"));
     }
     for (const survivor of survivors) {
       const reason = told.get(survivor) ?? failure;

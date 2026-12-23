@@ -33,9 +33,7 @@ export function formatShotIdentifier(position: ShotPosition): string {
 }
 
 /** The same label for a take, which reads the original filename or `Unassigned` until it belongs to a shot. */
-export function formatTakeIdentifier(
-  take: ShotPosition & { shot_id?: string | null; original_filename?: string | null }
-): string {
+export function formatTakeIdentifier(take: ShotPosition & { shot_id?: string | null; original_filename?: string | null }): string {
   if (!take.shot_id) return take.original_filename || t("media.unassigned");
   return formatShotIdentifier(take);
 }

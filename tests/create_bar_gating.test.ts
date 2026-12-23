@@ -9,7 +9,7 @@ import {
   type ProviderEntry,
 } from "@/components/workspace/create-bar/gating";
 import { activeAssetFor, destinationLabel, draftAssetPrompt, draftShotPrompt } from "@/components/workspace/create-bar/model";
-import { DEFAULT_DURATION_S } from "@/src/server/comfy/dims";
+import { DEFAULT_DURATION_S } from "@/src/media/dims";
 import { REFERENCE_SLOTS } from "@/src/prompt/shot-mode";
 
 const providers: ProviderEntry[] = [
@@ -45,7 +45,14 @@ describe("providerRouting", () => {
 });
 
 describe("barLayout", () => {
-  const base = { activeTab: "scenes", mode: "shot" as const, isAudioMode: false, generatorKind: "frames" as const, docked: false, referenceCount: 0 };
+  const base = {
+    activeTab: "scenes",
+    mode: "shot" as const,
+    isAudioMode: false,
+    generatorKind: "frames" as const,
+    docked: false,
+    referenceCount: 0,
+  };
 
   it("shows Frames' slots or References' row, never both", () => {
     expect(barLayout(base)).toMatchObject({ isVideoMode: true, showFrameSlots: true, showReferenceRow: false });
@@ -53,9 +60,19 @@ describe("barLayout", () => {
   });
 
   it("shows the reference row for stills and nothing of either for audio", () => {
-    expect(barLayout({ ...base, mode: "face" })).toMatchObject({ isImageMode: true, isAssetMode: true, showReferenceRow: true, showFrameSlots: false });
+    expect(barLayout({ ...base, mode: "face" })).toMatchObject({
+      isImageMode: true,
+      isAssetMode: true,
+      showReferenceRow: true,
+      showFrameSlots: false,
+    });
     expect(barLayout({ ...base, mode: "media" }).isAssetMode).toBe(false);
-    expect(barLayout({ ...base, isAudioMode: true })).toMatchObject({ isVideoMode: false, isImageMode: false, showReferenceRow: false, showFrameSlots: false });
+    expect(barLayout({ ...base, isAudioMode: true })).toMatchObject({
+      isVideoMode: false,
+      isImageMode: false,
+      showReferenceRow: false,
+      showFrameSlots: false,
+    });
   });
 
   it("docks on the media libraries or when asked, and is summoned on Scenes", () => {
@@ -88,7 +105,13 @@ describe("tabDefaults", () => {
 
 describe("generatorModeForAsset", () => {
   it("makes a character's sheet, a location or object still, else a Media still", () => {
-    expect(["character", "location", "object", "prop", null].map(generatorModeForAsset)).toEqual(["face", "location", "object", "media", "media"]);
+    expect(["character", "location", "object", "prop", null].map(generatorModeForAsset)).toEqual([
+      "face",
+      "location",
+      "object",
+      "media",
+      "media",
+    ]);
   });
 });
 
@@ -101,7 +124,9 @@ describe("modelChipLabel and promptPlaceholderKey", () => {
     expect(promptPlaceholderKey({ isAudioMode: true, audioKind: "music", activeTab: "videos" })).toBe("createBar.placeholder.music");
     expect(promptPlaceholderKey({ isAudioMode: true, audioKind: "sfx", activeTab: "audio" })).toBe("createBar.placeholder.sfx");
     expect(promptPlaceholderKey({ isAudioMode: false, audioKind: "speech", activeTab: "videos" })).toBe("createBar.placeholder.video");
-    expect(promptPlaceholderKey({ isAudioMode: false, audioKind: "speech", activeTab: "characters" })).toBe("createBar.placeholder.default");
+    expect(promptPlaceholderKey({ isAudioMode: false, audioKind: "speech", activeTab: "characters" })).toBe(
+      "createBar.placeholder.default",
+    );
   });
 });
 
@@ -120,7 +145,15 @@ describe("activeAssetFor", () => {
 });
 
 describe("destinationLabel", () => {
-  const base = { isAudioMode: false, audioKind: "speech" as const, audioShot: null, speaker: null, mode: "shot" as const, activeAsset: null, selectedShot: null };
+  const base = {
+    isAudioMode: false,
+    audioKind: "speech" as const,
+    audioShot: null,
+    speaker: null,
+    mode: "shot" as const,
+    activeAsset: null,
+    selectedShot: null,
+  };
 
   it("names the shot, the asset's reference, or nothing for Media", () => {
     expect(destinationLabel({ ...base, selectedShot: { scene_number: 2, shot_number: 3 } })).toBe("Scene 2 - Shot 3");
@@ -131,7 +164,9 @@ describe("destinationLabel", () => {
   it("files audio in Voices, the track's shot, or the speaker's folder", () => {
     const audio = { ...base, isAudioMode: true };
     expect(destinationLabel({ ...audio, audioKind: "voice", audioShot: { scene_number: 1, shot_number: 1 } })).toBe("Voices");
-    expect(destinationLabel({ ...audio, audioShot: { scene_number: 1, shot_number: 4 }, speaker: { name: "Anna" } })).toBe("Scene 1 - Shot 4");
+    expect(destinationLabel({ ...audio, audioShot: { scene_number: 1, shot_number: 4 }, speaker: { name: "Anna" } })).toBe(
+      "Scene 1 - Shot 4",
+    );
     expect(destinationLabel({ ...audio, speaker: { name: "Anna" } })).toBe("Anna");
     expect(destinationLabel({ ...audio, audioKind: "music", speaker: { name: "Anna" } })).toBeNull();
   });
@@ -152,7 +187,9 @@ describe("drafts", () => {
     const asset = { kind: "character", name: "Anna", description: "a tall woman" };
     expect(draftAssetPrompt(asset, "cinematic")).toContain("a tall woman");
     expect(draftAssetPrompt({ ...asset, reference_prompt: "my words", reference_prompt_source: "authored" }, "cinematic")).toBe("my words");
-    expect(draftAssetPrompt({ ...asset, reference_prompt: "old draft", reference_prompt_source: "drafted" }, "cinematic")).not.toBe("old draft");
+    expect(draftAssetPrompt({ ...asset, reference_prompt: "old draft", reference_prompt_source: "drafted" }, "cinematic")).not.toBe(
+      "old draft",
+    );
     expect(draftAssetPrompt({ ...asset, kind: "media" }, "cinematic")).toBeNull();
   });
 });

@@ -8,13 +8,31 @@ import { trimToSeconds } from "../src/server/media/trim";
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "valryn-trim-"));
 afterAll(() => fs.rmSync(dir, { recursive: true, force: true }));
 
-const duration = (file: string) => Number(execFileSync("ffprobe", ["-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", file]).toString());
+const duration = (file: string) =>
+  Number(execFileSync("ffprobe", ["-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", file]).toString());
 
 /** A take as H3 delivers it: 124 frames at 24 fps (5.17 s) with sound. */
 function take(name: string, seconds: number): string {
   const file = path.join(dir, name);
-  execFileSync("ffmpeg", ["-v", "error", "-y", "-f", "lavfi", "-i", `testsrc=size=64x64:rate=24:duration=${seconds}`,
-    "-f", "lavfi", "-i", `sine=frequency=440:duration=${seconds}`, "-c:v", "libx264", "-c:a", "aac", "-shortest", file]);
+  execFileSync("ffmpeg", [
+    "-v",
+    "error",
+    "-y",
+    "-f",
+    "lavfi",
+    "-i",
+    `testsrc=size=64x64:rate=24:duration=${seconds}`,
+    "-f",
+    "lavfi",
+    "-i",
+    `sine=frequency=440:duration=${seconds}`,
+    "-c:v",
+    "libx264",
+    "-c:a",
+    "aac",
+    "-shortest",
+    file,
+  ]);
   return file;
 }
 

@@ -21,7 +21,7 @@ const base: CreateBarPriceInput = {
   referenceCount: 3,
   attachedReferences: 3,
   batchCount: 2,
-  turbo: false, stillsModel: null,
+  turbo: false,
   videoWorkflow: null,
   imageWorkflow: null,
   falImageResolution: "1080p",
@@ -41,6 +41,13 @@ describe("measuredEstimateKey", () => {
     expect(query(measuredEstimateKey(base)).get("references")).toBe("0");
     expect(query(measuredEstimateKey({ ...base, generatorKind: "references" })).get("references")).toBe("3");
     expect(query(measuredEstimateKey({ ...base, isVideoMode: false })).get("references")).toBe("3");
+  });
+
+  it("names the music engine, so ACE and YuE2 are each priced from their own runs", () => {
+    const music = { ...base, provider: "modal", isAudioMode: true, isVideoMode: false, audioKind: "music" as const };
+    expect(query(measuredEstimateKey({ ...music, musicEngine: "ace" })).get("engine")).toBe("ace");
+    expect(query(measuredEstimateKey({ ...music, musicEngine: "yue2" })).get("engine")).toBe("yue2");
+    expect(query(measuredEstimateKey({ ...music, audioKind: "sfx", musicEngine: "ace" })).has("engine")).toBe(false);
   });
 
   it("names Turbo only when it is on", () => {
@@ -101,10 +108,22 @@ describe("createBarPrices", () => {
     expect(createBarPrices(audio, null, null).musicPromptOnly).toBe(false);
   });
 
-  it("prices Send from the measured estimate, Local as free, and an unmeasured provider as unavailable", () => {
+  it("prices Send from the measured estimate, Local as free, FAL from its rates, and an unknown provider as unavailable", () => {
     expect(createBarPrices(base, key, { key: key!, usd: 0.25 }).sendPrice).toBe("~$0.500 (x2)");
-    expect(createBarPrices({ ...base, provider: "local" }, null, null).sendPrice).toBe("$0.00 · Local");
-    expect(createBarPrices(base, key, { key: key!, usd: null }).sendPrice).toBe(createBarPrices(base, key, { key: key!, usd: null }).generatePrice);
-    expect(createBarPrices({ ...base, provider: "fal" }, null, null).sendPrice).toBe("Estimate unavailable");
+    expect(createBarPrices({ ...base, provider: "local" }, null, null).sendPrice).toBe("Free");
+    expect(createBarPrices(base, key, { key: key!, usd: null }).sendPrice).toBe(
+      createBarPrices(base, key, { key: key!, usd: null }).generatePrice,
+    );
+    expect(createBarPrices({ ...base, provider: "fal" }, null, null).sendPrice).toBe("~$0.50 (x2)");
+    const hub = { ...base, provider: "runninghub" as const };
+    const hubKey = measuredEstimateKey(hub);
+    expect(createBarPrices(hub, hubKey, { key: hubKey!, usd: 0.015 }).sendPrice).toBe("~$0.030 (x2)");
+    expect(createBarPrices({ ...base, provider: "beam" as never }, null, null).sendPrice).toBe("Estimate unavailable");
+  });
+
+  it("states the price beside Send alone, never in the settings pill as well", () => {
+    for (const isVideoMode of [true, false])
+      expect(createBarPrices({ ...base, provider: "fal", isVideoMode }, null, null).settingsPill).not.toContain("$");
+    expect(createBarPrices({ ...base, provider: "fal", isAudioMode: true, isVideoMode: false }, null, null).audioPill).not.toContain("$");
   });
 });

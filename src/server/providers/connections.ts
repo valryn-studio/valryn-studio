@@ -87,16 +87,17 @@ export function listProviders(db?: Database.Database): ProviderInfo[] {
 
   // 1. FAL.AI
   const falKey = resolveFalApiKey(targetDb);
-  const falBackend = getBackendByKind("fal", targetDb) || getBackend("fal-default", targetDb) || {
-    id: "fal-default",
-    name: "FAL.AI",
-    kind: "fal",
-    url: "https://fal.ai",
-    is_active: 0,
-    last_status: null,
-    last_seen_at: null,
-    last_error: null,
-  };
+  const falBackend = getBackendByKind("fal", targetDb) ||
+    getBackend("fal-default", targetDb) || {
+      id: "fal-default",
+      name: "FAL.AI",
+      kind: "fal",
+      url: "https://fal.ai",
+      is_active: 0,
+      last_status: null,
+      last_seen_at: null,
+      last_error: null,
+    };
 
   let falStatus: ProviderStatus = "not_tested";
   let falDetail = "Not tested";
@@ -156,16 +157,17 @@ export function listProviders(db?: Database.Database): ProviderInfo[] {
 
   // 3. Modal
   const modalConfigured = isModalConfigured(targetDb);
-  const modalBackend = getBackendByKind("modal", targetDb) || getBackend("modal-default", targetDb) || {
-    id: "modal-default",
-    name: "Modal",
-    kind: "modal",
-    url: "https://valryn-studio.modal.run",
-    is_active: 0,
-    last_status: null,
-    last_seen_at: null,
-    last_error: null,
-  };
+  const modalBackend = getBackendByKind("modal", targetDb) ||
+    getBackend("modal-default", targetDb) || {
+      id: "modal-default",
+      name: "Modal",
+      kind: "modal",
+      url: "https://valryn-studio.modal.run",
+      is_active: 0,
+      last_status: null,
+      last_seen_at: null,
+      last_error: null,
+    };
 
   let modalStatus: ProviderStatus = "not_tested";
   let modalDetail = "Not tested";

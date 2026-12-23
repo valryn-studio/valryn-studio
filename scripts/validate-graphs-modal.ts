@@ -17,14 +17,29 @@ import { buildQwenImageGraph } from "../src/server/comfy/graphs/qwen_image";
 const objectInfo = JSON.parse(fs.readFileSync(process.argv[2], "utf-8"));
 
 const graphs: Array<[string, Record<string, any>]> = [
-  ["Ref2VA", buildH3Ref2VAGraph({
-    prompt: "test", duration_s: 5,
-    imageReferences: [{ filename: "a.png", role: "face", labelIndex: 1 }],
-  })],
+  [
+    "Ref2VA",
+    buildH3Ref2VAGraph({
+      prompt: "test",
+      duration_s: 5,
+      imageReferences: [{ filename: "a.png", role: "face", labelIndex: 1 }],
+    }),
+  ],
   ["T2VA", buildH3BaseGraph({ prompt: "test", mode: "T2VA", duration_s: 5, width: 864, height: 480 })],
   ["I2VA", buildH3BaseGraph({ prompt: "test", mode: "I2VA", duration_s: 5, width: 864, height: 480, startFrameFilename: "a.png" })],
   ["L2VA", buildH3BaseGraph({ prompt: "test", mode: "L2VA", duration_s: 5, width: 864, height: 480, endFrameFilename: "b.png" })],
-  ["FL2VA", buildH3BaseGraph({ prompt: "test", mode: "FL2VA", duration_s: 5, width: 864, height: 480, startFrameFilename: "a.png", endFrameFilename: "b.png" })],
+  [
+    "FL2VA",
+    buildH3BaseGraph({
+      prompt: "test",
+      mode: "FL2VA",
+      duration_s: 5,
+      width: 864,
+      height: 480,
+      startFrameFilename: "a.png",
+      endFrameFilename: "b.png",
+    }),
+  ],
   ["Qwen Image", buildQwenImageGraph({ prompt: "test", width: 1344, height: 768, referenceImages: ["a.png"] })],
 ];
 

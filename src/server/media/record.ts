@@ -7,7 +7,7 @@ import { getDb } from "../db/connection";
 import { resolveProjectMediaPath, storedFolderMediaPath } from "./paths";
 import type { SidecarFile } from "../project-fs/format";
 import { projectModel } from "../project-fs/model";
-import { reviewPassed } from "./review";
+import { reviewPassed } from "../../media/review";
 
 /*
   What one piece of media was made from, for the inspector panel.
@@ -33,6 +33,17 @@ export interface MediaRecordRef {
   status: "ok" | "missing" | "changed";
 }
 
+export interface MediaUsedByItem {
+  path: string;
+  media_id: string | null;
+  kind: "take" | "board" | "still" | "audio" | "video";
+  label: string;
+  scene_id: string | null;
+  shot_id: string | null;
+  asset_id: string | null;
+  asset_kind: "character" | "location" | "object" | null;
+}
+
 export interface MediaRecord {
   id: string;
   kind: MediaRecordKind;
@@ -54,6 +65,8 @@ export interface MediaRecord {
   references: MediaRecordRef[];
   /** The film agent's review (review_media), as its sidecar keeps it, with whether it passed; null before one. */
   review: (NonNullable<SidecarFile["review"]> & { passed: boolean }) | null;
+  /** Downstream files in the project that depend on this media (leaf-first). */
+  used_by?: MediaUsedByItem[];
 }
 
 const VIDEO_EXT = /\.(mp4|mov|webm|mkv)$/i;
@@ -65,25 +78,36 @@ function kindOfPath(filePath: string): MediaRecordKind {
   return "image";
 }
 
-
 function parseJson(text: unknown): any {
   if (typeof text !== "string" || !text) return null;
-  try { return JSON.parse(text); } catch { return null; }
+  try {
+    return JSON.parse(text);
+  } catch {
+    return null;
+  }
 }
 
 function str(value: unknown): string | null {
   return typeof value === "string" && value.length > 0 ? value : null;
 }
 
-interface RefInput { file_path: string; fingerprint?: string | null; name?: string | null }
+interface RefInput {
+  file_path: string;
+  fingerprint?: string | null;
+  name?: string | null;
+}
 
 /** `verify: false` only checks the file is there; hashing every reference of a whole board is the inspector's job, one at a time. */
-interface RecordOptions { verify?: boolean }
+interface RecordOptions {
+  verify?: boolean;
+}
 
 async function resolveRef(db: Database.Database, projectId: string, input: RefInput, options: RecordOptions): Promise<MediaRecordRef> {
   const model = projectModel(projectId, db);
   const found = model?.images.find((item) => item.file_path === input.file_path);
-  const image = found ? { id: found.id, name: found.name, asset_name: model!.assets.find((asset) => asset.id === found.asset_id)?.name ?? null } : undefined;
+  const image = found
+    ? { id: found.id, name: found.name, asset_name: model!.assets.find((asset) => asset.id === found.asset_id)?.name ?? null }
+    : undefined;
   const generation = image ? undefined : model?.generations.find((item) => item.file_path === input.file_path);
 
   let status: MediaRecordRef["status"] = "missing";
@@ -138,7 +162,6 @@ function jobInputs(params: any): { start: RefInput | null; end: RefInput | null;
   return { start, end, refs };
 }
 
-
 interface MediaRow {
   id: string;
   kind: MediaRecordKind;
@@ -155,25 +178,95 @@ interface MediaRow {
   seed: number | null;
 }
 
-function findMedia(db: Database.Database, projectId: string, mediaId: string): (MediaRow & { sidecar: SidecarFile | null }) | null {
+function resolveUsedBy(db: Database.Database, projectId: string, blockedBy: string[] | undefined): MediaUsedByItem[] {
+  if (!blockedBy?.length) return [];
+  const model = projectModel(projectId, db);
+  if (!model) return [];
+  const shotById = new Map(model.shots.map((s) => [s.id, s]));
+  const assetById = new Map(model.assets.map((a) => [a.id, a]));
+  const items: MediaUsedByItem[] = [];
+  for (const relPath of blockedBy) {
+    const img = model.images.find((i) => i.path === relPath);
+    if (img) {
+      const asset = img.asset_id ? assetById.get(img.asset_id) : undefined;
+      const shot = asset?.shot_id ? shotById.get(asset.shot_id) : model.shots.find((s) => relPath.startsWith(`${s.folder}/`));
+      const isBoard = relPath.includes("/storyboards/") || Boolean(shot && !asset?.kind);
+      items.push({
+        path: relPath,
+        media_id: img.id,
+        kind: isBoard ? "board" : "still",
+        label: img.name || path.posix.basename(relPath),
+        scene_id: shot?.scene_id ?? null,
+        shot_id: shot?.id ?? null,
+        asset_id: asset && (asset.kind === "character" || asset.kind === "location" || asset.kind === "object") ? asset.id : null,
+        asset_kind: asset && (asset.kind === "character" || asset.kind === "location" || asset.kind === "object") ? asset.kind : null,
+      });
+      continue;
+    }
+    const gen = model.generations.find((g) => g.path === relPath);
+    if (gen) {
+      const shot = gen.shot_id ? shotById.get(gen.shot_id) : undefined;
+      const asset = gen.asset_id ? assetById.get(gen.asset_id) : undefined;
+      items.push({
+        path: relPath,
+        media_id: gen.id,
+        kind: gen.media_kind === "audio" ? "audio" : shot ? "take" : "video",
+        label: gen.name || path.posix.basename(relPath),
+        scene_id: shot?.scene_id ?? gen.scene_id ?? null,
+        shot_id: shot?.id ?? null,
+        asset_id: asset && (asset.kind === "character" || asset.kind === "location" || asset.kind === "object") ? asset.id : null,
+        asset_kind: asset && (asset.kind === "character" || asset.kind === "location" || asset.kind === "object") ? asset.kind : null,
+      });
+    }
+  }
+  return items;
+}
+
+function findMedia(
+  db: Database.Database,
+  projectId: string,
+  mediaId: string,
+): (MediaRow & { sidecar: SidecarFile | null; blocked_by?: string[] }) | null {
   const model = projectModel(projectId, db);
   const image = model?.images.find((item) => item.id === mediaId);
   if (image) {
     return {
-      id: image.id, kind: "image", name: image.name, file_path: image.file_path, created_at: image.created_at,
-      width: image.width ?? null, height: image.height ?? null, duration_s: null,
-      job_id: image.source_job_id ?? null, uploaded: image.source !== "generation",
-      prompt: image.prompt ?? null, model: null, seed: image.seed ?? null, sidecar: image.sidecar,
+      id: image.id,
+      kind: "image",
+      name: image.name,
+      file_path: image.file_path,
+      created_at: image.created_at,
+      width: image.width ?? null,
+      height: image.height ?? null,
+      duration_s: null,
+      job_id: image.source_job_id ?? null,
+      uploaded: image.source !== "generation",
+      prompt: image.prompt ?? null,
+      model: null,
+      seed: image.seed ?? null,
+      sidecar: image.sidecar,
+      blocked_by: image.blocked_by,
     };
   }
   const generation = model?.generations.find((item) => item.id === mediaId);
   if (!generation) return null;
   const promptJson = parseJson(generation.prompt_json);
   return {
-    id: generation.id, kind: generation.media_kind, name: generation.name, file_path: generation.file_path,
-    created_at: generation.created_at, width: generation.width ?? null, height: generation.height ?? null,
-    duration_s: generation.duration_s ?? null, job_id: generation.job_id ?? null, uploaded: !generation.job_id,
-    prompt: str(promptJson?.text), model: generation.model_id ?? null, seed: generation.seed ?? null, sidecar: generation.sidecar,
+    id: generation.id,
+    kind: generation.media_kind,
+    name: generation.name,
+    file_path: generation.file_path,
+    created_at: generation.created_at,
+    width: generation.width ?? null,
+    height: generation.height ?? null,
+    duration_s: generation.duration_s ?? null,
+    job_id: generation.job_id ?? null,
+    uploaded: !generation.job_id,
+    prompt: str(promptJson?.text),
+    model: generation.model_id ?? null,
+    seed: generation.seed ?? null,
+    sidecar: generation.sidecar,
+    blocked_by: generation.blocked_by,
   };
 }
 
@@ -181,29 +274,46 @@ export async function getMediaRecord(
   projectId: string,
   mediaId: string,
   db: Database.Database = getDb(),
-  options: RecordOptions = {}
+  options: RecordOptions = {},
 ): Promise<MediaRecord | null> {
   const row = findMedia(db, projectId, mediaId);
   if (!row) return null;
 
   const job = row.job_id
-    ? db.prepare("SELECT params_json, remote_id, cost_usd, cost_basis FROM jobs WHERE id = ? AND project_id = ?")
+    ? (db
+        .prepare("SELECT params_json, remote_id, cost_usd, cost_basis FROM jobs WHERE id = ? AND project_id = ?")
         .get(row.job_id, projectId) as
-        { params_json: string; remote_id: string | null; cost_usd: number | null; cost_basis: string | null } | undefined
+        { params_json: string; remote_id: string | null; cost_usd: number | null; cost_basis: string | null } | undefined)
     : undefined;
   const params = parseJson(job?.params_json);
   const sidecar = row.sidecar;
 
   const base = {
-    id: row.id, kind: row.kind, name: row.name, file_path: row.file_path, created_at: row.created_at,
-    width: row.width, height: row.height, duration_s: row.duration_s,
+    id: row.id,
+    kind: row.kind,
+    name: row.name,
+    file_path: row.file_path,
+    created_at: row.created_at,
+    width: row.width,
+    height: row.height,
+    duration_s: row.duration_s,
   };
   const review = sidecar?.review ? { ...sidecar.review, passed: reviewPassed(sidecar.review.score) } : null;
+  const used_by = resolveUsedBy(db, projectId, row.blocked_by);
   const uploaded = sidecar ? sidecar.origin !== "valryn" : row.uploaded;
   if (uploaded) {
     return {
-      ...base, origin: "uploaded", prompt: null, provider: null, model: null, seed: null, request_id: null,
-      frames: { start: null, end: null }, references: [], review,
+      ...base,
+      origin: "uploaded",
+      prompt: null,
+      provider: null,
+      model: null,
+      seed: null,
+      request_id: null,
+      frames: { start: null, end: null },
+      references: [],
+      review,
+      ...(used_by.length ? { used_by } : {}),
     };
   }
 
@@ -215,15 +325,14 @@ export async function getMediaRecord(
     // The sidecar is the record; the job, when it survives, only says which of its files were frames.
     const framePaths = new Set([start?.file_path, end?.file_path].filter(Boolean) as string[]);
     const fromSidecar = (sidecar.references ?? []).map((ref) => ({
-      file_path: storedFolderMediaPath(projectId, ref.path), fingerprint: ref.sha256,
+      file_path: storedFolderMediaPath(projectId, ref.path),
+      fingerprint: ref.sha256,
     }));
     const byPath = new Map(fromSidecar.map((ref) => [ref.file_path, ref]));
-    start = start ? byPath.get(start.file_path) ?? null : null;
-    end = end ? byPath.get(end.file_path) ?? null : null;
+    start = start ? (byPath.get(start.file_path) ?? null) : null;
+    end = end ? (byPath.get(end.file_path) ?? null) : null;
     const names = new Map(inputs.refs.map((ref) => [ref.file_path, ref.name]));
-    refs = fromSidecar
-      .filter((ref) => !framePaths.has(ref.file_path))
-      .map((ref) => ({ ...ref, name: names.get(ref.file_path) ?? null }));
+    refs = fromSidecar.filter((ref) => !framePaths.has(ref.file_path)).map((ref) => ({ ...ref, name: names.get(ref.file_path) ?? null }));
   }
 
   const provider = str(sidecar?.provider) ?? str(params?.routing?.provider);
@@ -250,6 +359,7 @@ export async function getMediaRecord(
     },
     references: await Promise.all(refs.map((ref) => resolveRef(db, projectId, ref, options))),
     review,
+    ...(used_by.length ? { used_by } : {}),
   };
 }
 
@@ -265,16 +375,14 @@ export const MAX_INPUT_IDS = 200;
 export async function getMediaInputs(
   projectId: string,
   mediaIds: string[],
-  db: Database.Database = getDb()
+  db: Database.Database = getDb(),
 ): Promise<Record<string, MediaRecordRef[]>> {
   if (mediaIds.length > MAX_INPUT_IDS) throw new Error(`At most ${MAX_INPUT_IDS} media ids per request.`);
   const inputs: Record<string, MediaRecordRef[]> = {};
   for (const id of new Set(mediaIds)) {
     const record = await getMediaRecord(projectId, id, db, { verify: false });
     if (!record) continue;
-    inputs[id] = [record.frames.start, record.frames.end, ...record.references].filter(
-      (ref): ref is MediaRecordRef => ref !== null
-    );
+    inputs[id] = [record.frames.start, record.frames.end, ...record.references].filter((ref): ref is MediaRecordRef => ref !== null);
   }
   return inputs;
 }

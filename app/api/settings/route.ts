@@ -3,10 +3,7 @@ import { redactProviderMessage } from "@/src/server/providers/redact";
 import { getDb } from "@/src/server/db/connection";
 import { getAllSettings, setSetting } from "@/src/server/db/accessors/settings";
 import { isModalApiToken, MODAL_TOKEN_KIND_HINT } from "@/src/server/comfy/client";
-import {
-  listProviders,
-  getRememberedProvider,
-} from "@/src/server/providers/routing";
+import { listProviders, getRememberedProvider } from "@/src/server/providers/routing";
 import { API_ORIGIN } from "@/src/server/project-fs/scaffold";
 
 /** Keys the UI is allowed to write. Anything else is app-managed. */

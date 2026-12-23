@@ -9,14 +9,31 @@ function fakeGl() {
   const made: string[] = [];
   const deleted: string[] = [];
   let n = 0;
-  const thing = (kind: string) => () => { const id = `${kind}-${++n}`; made.push(id); return id; };
-  const gl: any = new Proxy({
-    createShader: thing("shader"), createProgram: thing("program"), createBuffer: thing("buffer"), createTexture: thing("texture"),
-    deleteShader: (id: string) => deleted.push(id), deleteProgram: (id: string) => deleted.push(id),
-    deleteBuffer: (id: string) => deleted.push(id), deleteTexture: (id: string) => deleted.push(id),
-    getShaderParameter: () => true, getUniformLocation: () => ({}), getAttribLocation: () => 0,
-    canvas: { clientWidth: 4, clientHeight: 4, width: 4, height: 4 },
-  }, { get: (target, key) => (key in target ? (target as any)[key] : typeof key === "string" && /^[A-Z_0-9]+$/.test(key) ? 1 : () => undefined) });
+  const thing = (kind: string) => () => {
+    const id = `${kind}-${++n}`;
+    made.push(id);
+    return id;
+  };
+  const gl: any = new Proxy(
+    {
+      createShader: thing("shader"),
+      createProgram: thing("program"),
+      createBuffer: thing("buffer"),
+      createTexture: thing("texture"),
+      deleteShader: (id: string) => deleted.push(id),
+      deleteProgram: (id: string) => deleted.push(id),
+      deleteBuffer: (id: string) => deleted.push(id),
+      deleteTexture: (id: string) => deleted.push(id),
+      getShaderParameter: () => true,
+      getUniformLocation: () => ({}),
+      getAttribLocation: () => 0,
+      canvas: { clientWidth: 4, clientHeight: 4, width: 4, height: 4 },
+    },
+    {
+      get: (target, key) =>
+        key in target ? (target as any)[key] : typeof key === "string" && /^[A-Z_0-9]+$/.test(key) ? 1 : () => undefined,
+    },
+  );
   const canvas = { getContext: () => gl } as unknown as HTMLCanvasElement;
   return { canvas, made, deleted };
 }
@@ -34,7 +51,15 @@ test("dispose frees every shader, buffer, texture and program the grade made", (
 
 test("a LUT that arrives after the player closed makes no texture", async () => {
   let answer!: (value: Response) => void;
-  vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>((resolve) => { answer = resolve; })));
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(
+      () =>
+        new Promise<Response>((resolve) => {
+          answer = resolve;
+        }),
+    ),
+  );
   vi.stubGlobal("devicePixelRatio", 1);
   class HTMLVideoElementStub {}
   vi.stubGlobal("HTMLVideoElement", HTMLVideoElementStub);

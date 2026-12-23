@@ -31,10 +31,12 @@ export function AddReferenceButton({
       className="p-1.5 rounded-full hover:bg-surface-2 text-ink-dim hover:text-ink disabled:opacity-30 disabled:hover:bg-transparent transition-colors flex items-center justify-center"
       title={
         forTake
-          ? hasTake ? t("createBar.replaceTake") : t("createBar.addTake")
+          ? hasTake
+            ? t("createBar.replaceTake")
+            : t("createBar.addTake")
           : full
-          ? t("createBar.referenceLimit", { count: REFERENCE_SLOTS })
-          : t("createBar.addReferences")
+            ? t("createBar.referenceLimit", { count: REFERENCE_SLOTS })
+            : t("createBar.addReferences")
       }
     >
       <Icon.add size={17} strokeWidth={ICON_STROKE} />

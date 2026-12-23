@@ -1,11 +1,11 @@
-import type { Project } from '../db/accessors/projects';
-import type { ShotMode } from '../db/accessors/shots';
-import type Database from 'better-sqlite3';
-import { getDb } from '../db/connection';
-import { resolveShotInputs, type ShotResolvedInputs } from '../prompt/snapshot';
-import type { CharacterFile, LocationFile, ObjectFile, SceneFile, ShotFile } from './format';
-import { allMedia, findMedia, projectRecord, shotMode, stillOwner } from './model';
-import { effectiveFavorite, findScannedShot, type ProjectMedia, type ScannedEntity, type ScannedProject } from './scan';
+import type { Project } from "../db/accessors/projects";
+import type { ShotMode } from "../project/shots";
+import type Database from "better-sqlite3";
+import { getDb } from "../db/connection";
+import { resolveShotInputs, type ShotResolvedInputs } from "../prompt/snapshot";
+import type { CharacterFile, LocationFile, ObjectFile, SceneFile, ShotFile } from "./format";
+import { allMedia, findMedia, projectRecord, shotMode, stillOwner } from "./model";
+import { effectiveFavorite, findScannedShot, type ProjectMedia, type ScannedEntity, type ScannedProject } from "./scan";
 
 /*
   A project folder read into the shapes the prompt composer and graph builders
@@ -13,7 +13,7 @@ import { effectiveFavorite, findScannedShot, type ProjectMedia, type ScannedEnti
   not state, except the defaults the folder format itself documents.
 */
 
-export type FolderAssetKind = 'character' | 'location' | 'object';
+export type FolderAssetKind = "character" | "location" | "object";
 export interface FolderAsset {
   kind: FolderAssetKind;
   entity: ScannedEntity<CharacterFile | LocationFile | ObjectFile>;
@@ -30,15 +30,15 @@ export interface FolderShot {
 
 /** The app-side record of a folder project, as the composer expects it. */
 export function folderProjectRecord(scan: ScannedProject): Project {
-  if (!scan.project) throw new Error('Project folder has no valid valryn.json.');
+  if (!scan.project) throw new Error("Project folder has no valid valryn.json.");
   return projectRecord(scan.project, null) as Project;
 }
 
 export function listFolderAssets(scan: ScannedProject): FolderAsset[] {
   return [
-    ...scan.characters.map((entity) => ({ kind: 'character' as const, entity })),
-    ...scan.locations.map((entity) => ({ kind: 'location' as const, entity })),
-    ...scan.objects.map((entity) => ({ kind: 'object' as const, entity })),
+    ...scan.characters.map((entity) => ({ kind: "character" as const, entity })),
+    ...scan.locations.map((entity) => ({ kind: "location" as const, entity })),
+    ...scan.objects.map((entity) => ({ kind: "object" as const, entity })),
   ];
 }
 
@@ -50,12 +50,13 @@ export function listFolderAssets(scan: ScannedProject): FolderAsset[] {
 export function findFolderAsset(scan: ScannedProject, key: string): FolderAsset | null {
   const lowered = key.trim().toLocaleLowerCase();
   const assets = listFolderAssets(scan);
-  const exact = assets.find(({ entity }) =>
-    entity.data.id === key || entity.path === key || entity.data.name.toLocaleLowerCase() === lowered);
+  const exact = assets.find(
+    ({ entity }) => entity.data.id === key || entity.path === key || entity.data.name.toLocaleLowerCase() === lowered,
+  );
   if (exact) return exact;
-  const bare = key.trim().replace(/\/+$/, '');
-  if (!bare || bare.includes('/')) return null;
-  const byFolder = assets.filter(({ entity }) => entity.path.split('/').pop() === bare);
+  const bare = key.trim().replace(/\/+$/, "");
+  if (!bare || bare.includes("/")) return null;
+  const byFolder = assets.filter(({ entity }) => entity.path.split("/").pop() === bare);
   return byFolder.length === 1 ? byFolder[0] : null;
 }
 
@@ -101,43 +102,47 @@ export interface FolderConditioning {
 export function folderConditioning(scan: ScannedProject, found: FolderShot): FolderConditioning {
   const { shot } = found;
   const conditioning = shot.data.conditioning;
-  const castNames = [
-    ...(shot.data.cast?.characters ?? []),
-    ...(shot.data.cast?.locations ?? []),
-    ...(shot.data.cast?.objects ?? []),
-  ];
+  const castNames = [...(shot.data.cast?.characters ?? []), ...(shot.data.cast?.locations ?? []), ...(shot.data.cast?.objects ?? [])];
   const castAssets = castNames.map((name) => findFolderAsset(scan, name)).filter((item): item is FolderAsset => !!item);
   const unknownCast = castNames.filter((name) => !findFolderAsset(scan, name));
   if (unknownCast.length) {
-    return { mode: 'T2VA', start: null, end: null, assets: [], files: [], waiting: `Unknown cast: ${unknownCast.join(', ')}.` };
+    return { mode: "T2VA", start: null, end: null, assets: [], files: [], waiting: `Unknown cast: ${unknownCast.join(", ")}.` };
   }
 
-  if (conditioning?.mode === 'start' || conditioning?.mode === 'start_end') {
+  if (conditioning?.mode === "start" || conditioning?.mode === "start_end") {
     const start = findEntityMedia(scan, shot.path, conditioning.start);
-    const end = conditioning.mode === 'start_end' ? findEntityMedia(scan, shot.path, conditioning.end) : null;
-    const missing = [
-      !start ? conditioning.start : null,
-      conditioning.mode === 'start_end' && !end ? conditioning.end : null,
-    ].filter(Boolean);
+    const end = conditioning.mode === "start_end" ? findEntityMedia(scan, shot.path, conditioning.end) : null;
+    const missing = [!start ? conditioning.start : null, conditioning.mode === "start_end" && !end ? conditioning.end : null].filter(
+      Boolean,
+    );
     return {
-      mode: conditioning.mode === 'start' ? 'I2VA' : 'FL2VA',
-      start, end, assets: castAssets, files: [],
-      waiting: missing.length ? `Conditioning file not found: ${missing.join(', ')}.` : null,
+      mode: conditioning.mode === "start" ? "I2VA" : "FL2VA",
+      start,
+      end,
+      assets: castAssets,
+      files: [],
+      waiting: missing.length ? `Conditioning file not found: ${missing.join(", ")}.` : null,
     };
   }
 
-  if (shotMode(shot.data, castNames.length > 0) === 'T2VA') {
-    return { mode: 'T2VA', start: null, end: null, assets: [], files: [], waiting: null };
+  if (shotMode(shot.data, castNames.length > 0) === "T2VA") {
+    return { mode: "T2VA", start: null, end: null, assets: [], files: [], waiting: null };
   }
-  const entries = conditioning?.mode === 'references' ? conditioning.references : castNames;
+  const entries = conditioning?.mode === "references" ? conditioning.references : castNames;
   const assets: FolderAsset[] = [];
   const byName = new Set<FolderAsset>();
   const files: ProjectMedia[] = [];
   const missing: string[] = [];
-  const addAsset = (asset: FolderAsset) => { if (!assets.includes(asset)) assets.push(asset); };
+  const addAsset = (asset: FolderAsset) => {
+    if (!assets.includes(asset)) assets.push(asset);
+  };
   for (const entry of entries) {
     const asset = findFolderAsset(scan, entry);
-    if (asset) { addAsset(asset); byName.add(asset); continue; }
+    if (asset) {
+      addAsset(asset);
+      byName.add(asset);
+      continue;
+    }
     const file = findEntityMedia(scan, shot.path, entry);
     const owner = file ? stillOwner(scan, file) : null;
     if (owner) addAsset(findFolderAsset(scan, owner.data.id)!);
@@ -148,10 +153,13 @@ export function folderConditioning(scan: ScannedProject, found: FolderShot): Fol
   const withoutStills = [...byName]
     .filter(({ entity }) => !(entity.data as CharacterFile).is_voice_only && !effectiveFavorite(entity))
     .map(({ entity }) => entity.data.name);
-  const waiting = missing.length ? `Reference not found: ${missing.join(', ')}.`
-    : withoutStills.length ? `No still yet for ${withoutStills.join(', ')}.` : null;
-  if (!assets.length && !files.length) return { mode: 'T2VA', start: null, end: null, assets: [], files: [], waiting };
-  return { mode: 'Ref2VA', start: null, end: null, assets, files, waiting };
+  const waiting = missing.length
+    ? `Reference not found: ${missing.join(", ")}.`
+    : withoutStills.length
+      ? `No still yet for ${withoutStills.join(", ")}.`
+      : null;
+  if (!assets.length && !files.length) return { mode: "T2VA", start: null, end: null, assets: [], files: [], waiting };
+  return { mode: "Ref2VA", start: null, end: null, assets, files, waiting };
 }
 
 /**
@@ -170,14 +178,21 @@ export function buildFolderShotInputs(
   if (conditioning.waiting) throw Object.assign(new Error(conditioning.waiting), { status: 409, waiting: true });
   // The frame is the record's: an agent's draft or final preset is applied there.
   const inputs = resolveShotInputs(found.shot.data.id, {
-    prompt: options.prompt, seed: options.seed, duration_s: options.duration_s, video_quality: scan.project?.video_quality,
-    projectId: scan.project?.id, db,
+    prompt: options.prompt,
+    seed: options.seed,
+    duration_s: options.duration_s,
+    video_quality: scan.project?.video_quality,
+    projectId: scan.project?.id,
+    db,
   });
   return { inputs, conditioning };
 }
 
 /** The favorite still of each non-voice asset, in character, location, object order. */
-export function folderCastStills(scan: ScannedProject, found: FolderShot): {
+export function folderCastStills(
+  scan: ScannedProject,
+  found: FolderShot,
+): {
   references: Array<{ asset: FolderAsset; still: ProjectMedia }>;
   missing: string[];
 } {
@@ -190,7 +205,10 @@ export function folderCastStills(scan: ScannedProject, found: FolderShot): {
   const missing: string[] = [];
   for (const name of names) {
     const asset = findFolderAsset(scan, name);
-    if (!asset) { missing.push(name); continue; }
+    if (!asset) {
+      missing.push(name);
+      continue;
+    }
     if ((asset.entity.data as CharacterFile).is_voice_only) continue;
     const still = effectiveFavorite(asset.entity);
     if (!still) missing.push(asset.entity.data.name);

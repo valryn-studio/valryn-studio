@@ -8,34 +8,35 @@
  *   npm run release -- --ffmpeg D:\ffmpeg\bin --chrome C:\cache\puppeteer
  *
  * Layout (`release/Valryn_Studio/`):
- *   start.bat          the launcher (pure ASCII)
- *   server.js          Next's standalone server, with only the node_modules it reaches
- *   node/node.exe      the Node that ran this script, so native modules match its ABI
- *   ffmpeg/            ffmpeg.exe and ffprobe.exe (a GPL build: Valryn encodes with libx264)
- *   chrome/            chrome-headless-shell for motion graphics
- *   deep-filter/       DeepFilterNet's executable (the Voice clean-up pack)
+ *   start.bat               the launcher (pure ASCII)
+ *   server.js               Next's standalone server, with only the node_modules it reaches
+ *   bundled/
+ *     node/node.exe         the Node that ran this script, so native modules match its ABI
+ *     ffmpeg/               ffmpeg.exe and ffprobe.exe (a GPL build: Valryn encodes with libx264)
+ *     chrome/               chrome-headless-shell for motion graphics
+ *     deep-filter/          DeepFilterNet's executable (the Voice clean-up pack)
+ *     yt-dlp/               yt-dlp's executable and the notices of what is built into it
  *   config/ guide/ motion/ voices/ templates/ modal/ ...   what the server reads at runtime
- *   yt-dlp/            yt-dlp's executable and the notices of what is built into it
- *   licenses/          the GPL, which FFmpeg's build and yt-dlp's are under
- *   data/              not shipped: the server creates it on first run
+ *   licenses/               the GPL, which FFmpeg's build and yt-dlp's are under
+ *   packs/                  not shipped: downloaded on demand (whisper, faces, comfyui)
+ *   data/                   not shipped: the server creates it on first run
  *
  * Every tool is copied from this machine, never downloaded here: the Node
- * that runs this script, FFmpeg from `--ffmpeg` (else the folder holding
- * `ffmpeg.exe` on PATH), Chrome from `--chrome` (else Puppeteer's cache, which
- * `npm ci` fills), `deep-filter/` from the checkout (Settings > Providers >
- * Local installs it), and `yt-dlp/` from the checkout (`npm run
- * fetch:ytdlp` fills it), or the folder `--yt-dlp` names. The CI workflow
- * fetches them on a clean runner.
+ * that runs this script, FFmpeg from `--ffmpeg` (else `bundled/ffmpeg/`, else
+ * `PATH`), Chrome from `--chrome` (else `bundled/chrome/`, else Puppeteer's
+ * cache), `bundled/deep-filter/` from the checkout (`npm run setup:bundled` or
+ * Settings > Providers > Local installs it), and `bundled/yt-dlp/` from the
+ * checkout (`npm run setup:bundled` or `npm run fetch:ytdlp` fills it), or the
+ * folder `--yt-dlp` names. The CI workflow fetches them on a clean runner.
  */
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import {
-  cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync,
-} from "node:fs";
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { builtinModules } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { bundledToolPath } from "../src/server/install-layout.mjs";
 import { YTDLP_FILES } from "./fetch-ytdlp.mjs";
 import { buildInto } from "./next-build.mjs";
 
@@ -57,6 +58,7 @@ export const RUNTIME_PATHS = [
   "scripts/motion-render.mjs",
   "scripts/motion-fence.mjs",
   "scripts/auk-enhance.py",
+  "scripts/faces.py",
   "scripts/choose-folder.ps1",
   "scripts/open-when-ready.bat",
   "modal",
@@ -79,9 +81,18 @@ export const RUNTIME_PATHS = [
  * Tool caches (pytest, mypy, ruff, Next's build and image cache) are leftovers
  * from running things in this checkout, and a stale image cache would be served.
  */
-const NEVER = [/\.nft\.json$/, /^public(\/|$)/, /^data(\/|$)/, /(^|\/)\.venv(\/|$)/, /(^|\/)\.uv-[^/]+(\/|$)/, /(^|\/)__pycache__(\/|$)/,
-  /(^|\/)\.(pytest|mypy|ruff)_cache(\/|$)/, new RegExp(`^${DIST.replace(".", "\\.")}/cache(/|$)`),
-  /\.(key|db|db-wal|db-shm|pem|env)$/i, /(^|\/)\.env/];
+const NEVER = [
+  /\.nft\.json$/,
+  /^public(\/|$)/,
+  /^data(\/|$)/,
+  /(^|\/)\.venv(\/|$)/,
+  /(^|\/)\.uv-[^/]+(\/|$)/,
+  /(^|\/)__pycache__(\/|$)/,
+  /(^|\/)\.(pytest|mypy|ruff)_cache(\/|$)/,
+  new RegExp(`^${DIST.replace(".", "\\.")}/cache(/|$)`),
+  /\.(key|db|db-wal|db-shm|pem|env)$/i,
+  /(^|\/)\.env/,
+];
 
 /** The top level of Next's standalone output that the release keeps. Anything else it traced is dropped. */
 const STANDALONE_KEEP = new Set(["server.js", "package.json", "node_modules", DIST]);
@@ -91,7 +102,10 @@ const FFMPEG_ENCODERS = ["libx264", "libvpx-vp9", "libopus", "libmp3lame"];
 const FFMPEG_FILTERS = ["subtitles", "drawtext", "loudnorm"];
 
 const log = (line) => console.log(`[release] ${line}`);
-const fail = (line) => { console.error(`[release] ${line}`); process.exit(1); };
+const fail = (line) => {
+  console.error(`[release] ${line}`);
+  process.exit(1);
+};
 const posix = (p) => p.split(path.sep).join("/");
 const shipped = (rel) => !NEVER.some((pattern) => pattern.test(posix(rel)));
 
@@ -116,8 +130,9 @@ function findOnPath(executable) {
 }
 
 function ffmpegFolder() {
-  const folder = arg("ffmpeg") ?? findOnPath("ffmpeg.exe");
-  if (!folder) fail("No FFmpeg found. Pass --ffmpeg <folder holding ffmpeg.exe and ffprobe.exe>.");
+  const localBundled = bundledToolPath(ROOT, "ffmpeg");
+  const folder = arg("ffmpeg") ?? (existsSync(path.join(localBundled, "ffmpeg.exe")) ? localBundled : findOnPath("ffmpeg.exe"));
+  if (!folder) fail("No FFmpeg found. Run `npm run setup:bundled` or pass --ffmpeg <folder holding ffmpeg.exe and ffprobe.exe>.");
   for (const tool of ["ffmpeg.exe", "ffprobe.exe"]) {
     if (!existsSync(path.join(folder, tool))) fail(`${tool} is missing from ${folder}.`);
   }
@@ -133,9 +148,10 @@ function ffmpegFolder() {
 }
 
 /** The folder yt-dlp ships from, and its version: the executable must run, and its notices must be beside it. */
-export function ytDlpFolder(folder = path.join(ROOT, "yt-dlp")) {
+export function ytDlpFolder(folder = bundledToolPath(ROOT, "yt-dlp")) {
   for (const name of YTDLP_FILES) {
-    if (!existsSync(path.join(folder, name))) throw new Error(`${name} is missing from ${folder}. Run: npm run fetch:ytdlp`);
+    if (!existsSync(path.join(folder, name)))
+      throw new Error(`${name} is missing from ${folder}. Run: npm run setup:bundled (or npm run fetch:ytdlp)`);
   }
   const version = execFileSync(path.join(folder, "yt-dlp.exe"), ["--ignore-config", "--version"], { encoding: "utf8" }).trim();
   const made = /^(\d{4})\.(\d{2})\.(\d{2})/.exec(version);
@@ -144,16 +160,20 @@ export function ytDlpFolder(folder = path.join(ROOT, "yt-dlp")) {
   return { folder, version, days };
 }
 
-/** Newest chrome-headless-shell build in a Puppeteer cache, as `@puppeteer/browsers` lays it out. */
+/** Newest chrome-headless-shell build in `bundled/chrome/` or a Puppeteer cache, as `@puppeteer/browsers` lays it out. */
 function chromeBuild() {
-  const cache = arg("chrome") ?? process.env.PUPPETEER_CACHE_DIR ?? path.join(os.homedir(), ".cache", "puppeteer");
-  const base = path.join(cache, "chrome-headless-shell");
-  const builds = existsSync(base) ? readdirSync(base).filter((name) => name.startsWith("win64-")) : [];
-  const newest = builds.sort((a, b) => b.localeCompare(a, undefined, { numeric: true }))[0];
-  if (!newest || !existsSync(path.join(base, newest, "chrome-headless-shell-win64", "chrome-headless-shell.exe"))) {
-    fail(`No chrome-headless-shell in ${base}. Run: npx puppeteer browsers install chrome-headless-shell`);
+  const candidates = arg("chrome")
+    ? [arg("chrome")]
+    : [bundledToolPath(ROOT, "chrome"), process.env.PUPPETEER_CACHE_DIR ?? path.join(os.homedir(), ".cache", "puppeteer")];
+  for (const cache of candidates) {
+    const base = path.join(cache, "chrome-headless-shell");
+    const builds = existsSync(base) ? readdirSync(base).filter((name) => name.startsWith("win64-")) : [];
+    const newest = builds.sort((a, b) => b.localeCompare(a, undefined, { numeric: true }))[0];
+    if (newest && existsSync(path.join(base, newest, "chrome-headless-shell-win64", "chrome-headless-shell.exe"))) {
+      return { source: path.join(base, newest), build: newest };
+    }
   }
-  return { source: path.join(base, newest), build: newest };
+  fail("No chrome-headless-shell found in bundled/chrome/ or Puppeteer cache. Run: npm run setup:bundled");
 }
 
 /*
@@ -176,7 +196,10 @@ export function bareImports(packageDir) {
   const names = new Set();
   const walk = (dir) => {
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
-      if (entry.isDirectory()) { if (entry.name !== "node_modules") walk(path.join(dir, entry.name)); continue; }
+      if (entry.isDirectory()) {
+        if (entry.name !== "node_modules") walk(path.join(dir, entry.name));
+        continue;
+      }
       if (!/\.(c|m)?js$/.test(entry.name)) continue;
       const text = readFileSync(path.join(dir, entry.name), "utf8");
       for (const match of text.matchAll(/(?:\bfrom\s*|\bimport\s*\(\s*|\brequire\s*\(\s*)["']([^"'.\/][^"']*)["']/g)) {
@@ -207,13 +230,16 @@ export function packageClosure(roots, root = ROOT) {
     let location = null;
     for (;;) {
       const candidate = path.join(dir, "node_modules", name);
-      if (existsSync(path.join(candidate, "package.json"))) { location = candidate; break; }
+      if (existsSync(path.join(candidate, "package.json"))) {
+        location = candidate;
+        break;
+      }
       if (path.resolve(dir) === path.resolve(root)) break;
       dir = path.dirname(dir);
     }
     if (!location || seen.has(location)) return;
     seen.add(location);
-    if (path.dirname(location) === top || path.dirname(path.dirname(location)) === top && name.startsWith("@")) found.add(name);
+    if (path.dirname(location) === top || (path.dirname(path.dirname(location)) === top && name.startsWith("@"))) found.add(name);
     const manifest = JSON.parse(readFileSync(path.join(location, "package.json"), "utf8"));
     const declared = Object.keys({ ...manifest.dependencies, ...manifest.optionalDependencies });
     for (const dep of new Set([...declared, ...bareImports(location)])) visit(dep, location);
@@ -259,17 +285,30 @@ async function main() {
   const pkg = JSON.parse(readFileSync(path.join(ROOT, "package.json"), "utf8"));
   let commit = "unknown";
   try {
-    commit = execFileSync("git", ["rev-parse", "--short", "HEAD"], { cwd: ROOT, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
-  } catch { /* A source zip without git. */ }
+    commit = execFileSync("git", ["rev-parse", "--short", "HEAD"], {
+      cwd: ROOT,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+    }).trim();
+  } catch {
+    /* A source zip without git. */
+  }
 
   // Check the tools first: a missing one should not cost a build.
   const ffmpeg = ffmpegFolder();
   const chrome = chromeBuild();
-  const deepFilter = path.join(ROOT, "deep-filter", "deep-filter.exe");
-  if (!existsSync(deepFilter)) fail("deep-filter/deep-filter.exe is missing. Install DeepFilterNet clean-up in Settings > Providers > Local first.");
+  const deepFilter = bundledToolPath(ROOT, "deep-filter", "deep-filter.exe");
+  if (!existsSync(deepFilter))
+    fail(
+      "bundled/deep-filter/deep-filter.exe is missing. Run `npm run setup:bundled` or install DeepFilterNet clean-up in Settings > Providers > Local first.",
+    );
 
   let ytDlp;
-  try { ytDlp = ytDlpFolder(arg("yt-dlp")); } catch (error) { fail(error.message); }
+  try {
+    ytDlp = ytDlpFolder(arg("yt-dlp"));
+  } catch (error) {
+    fail(error.message);
+  }
   // Video sites change; past this yt-dlp itself asks to be updated.
   if (ytDlp.days > 90) log(`yt-dlp ${ytDlp.version} is ${ytDlp.days} days old. Run: npm run fetch:ytdlp`);
 
@@ -280,7 +319,10 @@ async function main() {
     if (code !== 0) fail(`next build exited with ${code}.`);
   }
   const standalone = path.join(ROOT, DIST, "standalone");
-  if (!existsSync(path.join(standalone, "server.js"))) fail(`${standalone} has no server.js: the last build was not a release build. Run without --skip-build; a zipped release removes its build.`);
+  if (!existsSync(path.join(standalone, "server.js")))
+    fail(
+      `${standalone} has no server.js: the last build was not a release build. Run without --skip-build; a zipped release removes its build.`,
+    );
 
   log(`Assembling ${OUT}`);
   rmSync(OUT, { recursive: true, force: true });
@@ -308,15 +350,15 @@ async function main() {
   }
   log(`Shipped whole: ${whole.length} packages for HyperFrames and GSAP.`);
 
-  mkdirSync(path.join(OUT, "node"), { recursive: true });
-  cpSync(process.execPath, path.join(OUT, "node", "node.exe"));
-  mkdirSync(path.join(OUT, "ffmpeg"), { recursive: true });
-  for (const tool of ["ffmpeg.exe", "ffprobe.exe"]) cpSync(path.join(ffmpeg, tool), path.join(OUT, "ffmpeg", tool));
-  copyInto(chrome.source, path.join(OUT, "chrome", "chrome-headless-shell", chrome.build));
-  mkdirSync(path.join(OUT, "deep-filter"), { recursive: true });
-  cpSync(deepFilter, path.join(OUT, "deep-filter", "deep-filter.exe"));
-  mkdirSync(path.join(OUT, "yt-dlp"), { recursive: true });
-  for (const name of YTDLP_FILES) cpSync(path.join(ytDlp.folder, name), path.join(OUT, "yt-dlp", name));
+  mkdirSync(bundledToolPath(OUT, "node"), { recursive: true });
+  cpSync(process.execPath, bundledToolPath(OUT, "node", "node.exe"));
+  mkdirSync(bundledToolPath(OUT, "ffmpeg"), { recursive: true });
+  for (const tool of ["ffmpeg.exe", "ffprobe.exe"]) cpSync(path.join(ffmpeg, tool), bundledToolPath(OUT, "ffmpeg", tool));
+  copyInto(chrome.source, bundledToolPath(OUT, "chrome", "chrome-headless-shell", chrome.build));
+  mkdirSync(bundledToolPath(OUT, "deep-filter"), { recursive: true });
+  cpSync(deepFilter, bundledToolPath(OUT, "deep-filter", "deep-filter.exe"));
+  mkdirSync(bundledToolPath(OUT, "yt-dlp"), { recursive: true });
+  for (const name of YTDLP_FILES) cpSync(path.join(ytDlp.folder, name), bundledToolPath(OUT, "yt-dlp", name));
   mkdirSync(path.join(OUT, "licenses"), { recursive: true });
   cpSync(path.join(ROOT, "scripts", "release", "GPL-3.0.txt"), path.join(OUT, "licenses", "GPL-3.0.txt"));
 

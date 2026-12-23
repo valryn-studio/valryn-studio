@@ -29,7 +29,10 @@ export function Dialog({
     <div
       className={overlayClassName}
       // A click on this scrim belongs to this dialog alone, never to a drawer it opened over.
-      onClick={(event) => { event.stopPropagation(); if (closeOnScrim) onClose(); }}
+      onClick={(event) => {
+        event.stopPropagation();
+        if (closeOnScrim) onClose();
+      }}
     >
       <div
         ref={dialogRef}

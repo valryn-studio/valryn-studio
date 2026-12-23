@@ -1,18 +1,18 @@
 import { existsSync, readdirSync } from 'node:fs';
 import path from 'node:path';
-import { installRoot } from '../install-root';
+import { bundledFile } from '../media/install-paths';
 
 /*
   The headless Chrome a motion render runs in.
 
   HyperFrames looks for chrome-headless-shell in the user's home cache
   (`~/.cache/puppeteer`, filled by `npm ci`). The portable release carries its
-  own copy in `<installRoot>/chrome/`, laid out as `@puppeteer/browsers`
+  own copy in `<installRoot>/bundled/chrome/`, laid out as `@puppeteer/browsers`
   installs it (`chrome-headless-shell/<platform>-<build>/chrome-headless-shell-<platform>/`),
   so an unzipped install renders without anything in the home folder.
 
   Resolution, like FFmpeg's (`media/ffmpeg.ts`): `VALRYN_CHROME`, returned as
-  given; then the newest build under `<installRoot>/chrome/`; then null, which
+  given; then the newest build under `<installRoot>/bundled/chrome/`; then null, which
   leaves HyperFrames to its own home-cache lookup (a source checkout).
 */
 
@@ -40,7 +40,7 @@ const byBuildDescending = (a: string, b: string): number => {
 export function motionBrowserPath(): string | null {
   const configured = process.env.VALRYN_CHROME?.trim();
   if (configured) return configured;
-  const base = path.join(installRoot(), 'chrome', 'chrome-headless-shell');
+  const base = bundledFile('chrome', 'chrome-headless-shell');
   for (const build of subfolders(base).sort(byBuildDescending)) {
     for (const platform of subfolders(path.join(base, build))) {
       const candidate = path.join(base, build, platform, EXECUTABLE);

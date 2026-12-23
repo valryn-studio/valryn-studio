@@ -2,9 +2,9 @@ import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import Database from "better-sqlite3";
 import { migrate } from "../src/server/db/migrate";
 import { addUnassignedVideo, createProject, generationOf, imageOf, stageFile, writeProjectMedia } from "./helpers/project";
-import { createScene } from "../src/server/db/accessors/scenes";
-import { createAsset, createAssetImage } from "../src/server/db/accessors/assets";
-import { createShot, getShot } from "../src/server/db/accessors/shots";
+import { createScene } from "../src/server/project/scenes";
+import { createAsset, createAssetImage } from "../src/server/project/assets";
+import { createShot, getShot } from "../src/server/project/shots";
 
 /**
  * A route scoped by /api/projects/[id] must actually use that id.
@@ -25,9 +25,7 @@ vi.mock("../src/server/db/connection", () => ({
 
 // Imported after the mock so the routes resolve to the in-memory database.
 const { PATCH: patchVideos } = await import("../app/api/projects/[id]/videos/route");
-const { POST: attachAsset, DELETE: detachAsset } = await import(
-  "../app/api/projects/[id]/shots/[shotId]/assets/route"
-);
+const { POST: attachAsset, DELETE: detachAsset } = await import("../app/api/projects/[id]/shots/[shotId]/assets/route");
 
 function seedFilm(name: string) {
   const project = createProject({ name }, db);
@@ -59,7 +57,7 @@ describe("takes cannot be assigned across projects", () => {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ mediaId: theirTake, shotId: mine.shotId }),
       }),
-      { params: Promise.resolve({ id: mine.projectId }) }
+      { params: Promise.resolve({ id: mine.projectId }) },
     );
 
     expect(res.status).toBe(404);
@@ -77,7 +75,7 @@ describe("takes cannot be assigned across projects", () => {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ mediaId: myTake, shotId: theirs.shotId }),
       }),
-      { params: Promise.resolve({ id: mine.projectId }) }
+      { params: Promise.resolve({ id: mine.projectId }) },
     );
 
     expect(res.status).toBe(404);
@@ -94,7 +92,7 @@ describe("takes cannot be assigned across projects", () => {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ mediaId: myTake, shotId: mine.shotId }),
       }),
-      { params: Promise.resolve({ id: mine.projectId }) }
+      { params: Promise.resolve({ id: mine.projectId }) },
     );
 
     expect(res.status).toBe(200);
@@ -112,7 +110,7 @@ describe("takes cannot be assigned across projects", () => {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ mediaId: still, shotId: mine.shotId }),
       }),
-      { params: Promise.resolve({ id: mine.projectId }) }
+      { params: Promise.resolve({ id: mine.projectId }) },
     );
 
     // A still is not a take: it is not among the project's videos at all.
@@ -132,10 +130,7 @@ describe("references cannot be attached across projects", () => {
   it("refuses an asset from another project", async () => {
     const mine = seedFilm("Mine");
     const theirs = seedFilm("Theirs");
-    const theirAsset = createAsset(
-      { project_id: theirs.projectId, kind: "character", name: "Elaine" },
-      db
-    );
+    const theirAsset = createAsset({ project_id: theirs.projectId, kind: "character", name: "Elaine" }, db);
 
     const res = await attachAsset(
       new Request("http://localhost/x", {
@@ -143,7 +138,7 @@ describe("references cannot be attached across projects", () => {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ asset_id: theirAsset.id }),
       }),
-      { params: Promise.resolve({ id: mine.projectId, shotId: mine.shotId }) }
+      { params: Promise.resolve({ id: mine.projectId, shotId: mine.shotId }) },
     );
 
     expect(res.status).toBe(404);
@@ -154,10 +149,7 @@ describe("references cannot be attached across projects", () => {
     const mine = seedFilm("Mine");
     const elaine = createAsset({ project_id: mine.projectId, kind: "character", name: "Elaine" }, db);
     const vault = createAsset({ project_id: mine.projectId, kind: "location", name: "The Vault" }, db);
-    const vaultPlate = createAssetImage(
-      { asset_id: vault.id, role: "view", file_path: stageFile(mine.projectId, "v.jpg") },
-      db
-    );
+    const vaultPlate = createAssetImage({ asset_id: vault.id, role: "view", file_path: stageFile(mine.projectId, "v.jpg") }, db);
 
     const res = await attachAsset(
       new Request("http://localhost/x", {
@@ -165,7 +157,7 @@ describe("references cannot be attached across projects", () => {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ asset_id: elaine.id, asset_image_id: vaultPlate.id }),
       }),
-      { params: Promise.resolve({ id: mine.projectId, shotId: mine.shotId }) }
+      { params: Promise.resolve({ id: mine.projectId, shotId: mine.shotId }) },
     );
 
     expect(res.status).toBe(400);
@@ -175,10 +167,7 @@ describe("references cannot be attached across projects", () => {
   it("attaches and detaches a still inside its own project", async () => {
     const mine = seedFilm("Mine");
     const elaine = createAsset({ project_id: mine.projectId, kind: "character", name: "Elaine" }, db);
-    const portrait = createAssetImage(
-      { asset_id: elaine.id, role: "face", file_path: stageFile(mine.projectId, "f.jpg") },
-      db
-    );
+    const portrait = createAssetImage({ asset_id: elaine.id, role: "face", file_path: stageFile(mine.projectId, "f.jpg") }, db);
 
     const attached = await attachAsset(
       new Request("http://localhost/x", {
@@ -186,17 +175,14 @@ describe("references cannot be attached across projects", () => {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ asset_id: elaine.id, asset_image_id: portrait.id }),
       }),
-      { params: Promise.resolve({ id: mine.projectId, shotId: mine.shotId }) }
+      { params: Promise.resolve({ id: mine.projectId, shotId: mine.shotId }) },
     );
     expect(attached.status).toBe(200);
     expect(getShot(mine.shotId, db)!.attached_assets).toHaveLength(1);
 
     const detached = await detachAsset(
-      new Request(
-        `http://localhost/x?assetId=${elaine.id}&assetImageId=${portrait.id}`,
-        { method: "DELETE" }
-      ),
-      { params: Promise.resolve({ id: mine.projectId, shotId: mine.shotId }) }
+      new Request(`http://localhost/x?assetId=${elaine.id}&assetImageId=${portrait.id}`, { method: "DELETE" }),
+      { params: Promise.resolve({ id: mine.projectId, shotId: mine.shotId }) },
     );
     expect(detached.status).toBe(200);
     expect(getShot(mine.shotId, db)!.attached_assets).toHaveLength(0);
@@ -226,17 +212,14 @@ describe("only an unassigned image can be assigned", () => {
   const patch = (projectId: string, body: unknown) =>
     patchImages(
       new Request("http://localhost/x", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }),
-      { params: Promise.resolve({ id: projectId }) }
+      { params: Promise.resolve({ id: projectId }) },
     );
 
   it("refuses an image that already belongs to another asset", async () => {
     const { projectId } = seedFilm("Mine");
     const vault = createAsset({ project_id: projectId, kind: "location", name: "The Vault" }, db);
     const shelf = createAsset({ project_id: projectId, kind: "location", name: "The Shelf" }, db);
-    const plate = createAssetImage(
-      { asset_id: vault.id, role: "view", file_path: stageFile(projectId, "v.jpg") },
-      db
-    );
+    const plate = createAssetImage({ asset_id: vault.id, role: "view", file_path: stageFile(projectId, "v.jpg") }, db);
 
     const res = await patch(projectId, { imageId: plate.id, assetId: shelf.id });
 
@@ -248,14 +231,8 @@ describe("only an unassigned image can be assigned", () => {
   it("assigns an unassigned image without evicting the folder's existing image", async () => {
     const { projectId } = seedFilm("Mine");
     const vault = createAsset({ project_id: projectId, kind: "location", name: "The Vault" }, db);
-    const held = createAssetImage(
-      { asset_id: vault.id, role: "view", file_path: stageFile(projectId, "old.jpg") },
-      db
-    );
-    const loose = createAssetImage(
-      { project_id: projectId, asset_id: null, role: "view", file_path: stageFile(projectId, "new.jpg") },
-      db
-    );
+    const held = createAssetImage({ asset_id: vault.id, role: "view", file_path: stageFile(projectId, "old.jpg") }, db);
+    const loose = createAssetImage({ project_id: projectId, asset_id: null, role: "view", file_path: stageFile(projectId, "new.jpg") }, db);
 
     const res = await patch(projectId, { imageId: loose.id, assetId: vault.id });
     expect(res.status).toBe(200);
@@ -267,14 +244,8 @@ describe("only an unassigned image can be assigned", () => {
   it("keeps the existing image and its framing when another is filed", async () => {
     const { projectId } = seedFilm("Mine");
     const elaine = createAsset({ project_id: projectId, kind: "character", name: "Elaine" }, db);
-    const portrait = createAssetImage(
-      { asset_id: elaine.id, role: "face", file_path: stageFile(projectId, "p1.jpg") },
-      db
-    );
-    const loose = createAssetImage(
-      { project_id: projectId, asset_id: null, role: "face", file_path: stageFile(projectId, "p2.jpg") },
-      db
-    );
+    const portrait = createAssetImage({ asset_id: elaine.id, role: "face", file_path: stageFile(projectId, "p1.jpg") }, db);
+    const loose = createAssetImage({ project_id: projectId, asset_id: null, role: "face", file_path: stageFile(projectId, "p2.jpg") }, db);
 
     await patch(projectId, { imageId: loose.id, assetId: elaine.id, role: "face" });
 
@@ -286,10 +257,7 @@ describe("only an unassigned image can be assigned", () => {
   it("lets an image be re-framed within the asset that already owns it", async () => {
     const { projectId } = seedFilm("Mine");
     const elaine = createAsset({ project_id: projectId, kind: "character", name: "Elaine" }, db);
-    const img = createAssetImage(
-      { asset_id: elaine.id, role: "face", file_path: stageFile(projectId, "p.jpg") },
-      db
-    );
+    const img = createAssetImage({ asset_id: elaine.id, role: "face", file_path: stageFile(projectId, "p.jpg") }, db);
 
     // Not a move, so not refused.
     const res = await patch(projectId, { imageId: img.id, assetId: elaine.id, role: "body" });
@@ -301,10 +269,7 @@ describe("only an unassigned image can be assigned", () => {
   it("refuses to unassign, because there is no unassign", async () => {
     const { projectId } = seedFilm("Mine");
     const vault = createAsset({ project_id: projectId, kind: "location", name: "The Vault" }, db);
-    const plate = createAssetImage(
-      { asset_id: vault.id, role: "view", file_path: stageFile(projectId, "v.jpg") },
-      db
-    );
+    const plate = createAssetImage({ asset_id: vault.id, role: "view", file_path: stageFile(projectId, "v.jpg") }, db);
 
     const res = await patch(projectId, { imageId: plate.id, assetId: null });
     expect(res.status).toBe(400);
@@ -324,18 +289,21 @@ describe("image mutations stay inside the URL project", () => {
   const patch = (projectId: string, body: unknown) =>
     patchImages(
       new Request("http://localhost/x", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }),
-      { params: Promise.resolve({ id: projectId }) }
+      { params: Promise.resolve({ id: projectId }) },
     );
 
   it("cannot favorite another project's image", async () => {
     const mine = seedFilm("Mine");
     const theirs = seedFilm("Theirs");
     const asset = createAsset({ project_id: theirs.projectId, kind: "location", name: "Elsewhere" }, db);
-    const image = createAssetImage({
-      asset_id: asset.id,
-      file_path: stageFile(theirs.projectId, "elsewhere.jpg"),
-      is_favorite: false,
-    }, db);
+    const image = createAssetImage(
+      {
+        asset_id: asset.id,
+        file_path: stageFile(theirs.projectId, "elsewhere.jpg"),
+        is_favorite: false,
+      },
+      db,
+    );
     // A second still takes the favorite, so the first is not it.
     const other = createAssetImage({ asset_id: asset.id, file_path: stageFile(theirs.projectId, "other.jpg"), is_favorite: true }, db);
 
@@ -350,10 +318,13 @@ describe("image mutations stay inside the URL project", () => {
     const mine = seedFilm("Mine");
     const theirs = seedFilm("Theirs");
     const destination = createAsset({ project_id: mine.projectId, kind: "location", name: "Mine" }, db);
-    const image = createAssetImage({
-      project_id: theirs.projectId,
-      file_path: stageFile(theirs.projectId, "loose.jpg"),
-    }, db);
+    const image = createAssetImage(
+      {
+        project_id: theirs.projectId,
+        file_path: stageFile(theirs.projectId, "loose.jpg"),
+      },
+      db,
+    );
 
     const response = await patch(mine.projectId, { imageId: image.id, assetId: destination.id });
     expect(response.status).toBe(404);
@@ -372,7 +343,7 @@ describe("only an unassigned take can be assigned", () => {
   const assign = (projectId: string, body: unknown) =>
     patchVideos(
       new Request("http://localhost/x", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }),
-      { params: Promise.resolve({ id: projectId }) }
+      { params: Promise.resolve({ id: projectId }) },
     );
 
   it("refuses a take that already belongs to another shot", async () => {

@@ -16,20 +16,38 @@ describe("the portable release", () => {
   it("refuses app state, secrets and the Modal virtualenv, and passes the app's own files", () => {
     scratch = mkdtempSync(path.join(os.tmpdir(), "valryn-release-"));
     const files = [
-      "server.js", "config/models.json", "node_modules/next/package.json", "modal/app.py",
-      "data/valryn.db", "data/runninghub.key", "modal/.venv/Lib/site.py", "config/secret.pem", ".env",
+      "server.js",
+      "config/models.json",
+      "node_modules/next/package.json",
+      "modal/app.py",
+      "data/valryn.db",
+      "data/runninghub.key",
+      "modal/.venv/Lib/site.py",
+      "config/secret.pem",
+      ".env",
       ".next-build/server/app/api/ops/route.js.nft.json",
       "public/deny.txt",
-      "modal/.pytest_cache/v/cache/nodeids", "modal/.ruff_cache/x", ".next-build/cache/images/k/a.webp", ".next-build/static/chunks/a.js",
+      "modal/.pytest_cache/v/cache/nodeids",
+      "modal/.ruff_cache/x",
+      ".next-build/cache/images/k/a.webp",
+      ".next-build/static/chunks/a.js",
     ];
     for (const rel of files) {
       mkdirSync(path.dirname(path.join(scratch, rel)), { recursive: true });
       writeFileSync(path.join(scratch, rel), "");
     }
-    expect((forbiddenFiles(scratch) as string[]).sort()).toEqual(
-      [".env", ".next-build/cache/images/k/a.webp", ".next-build/server/app/api/ops/route.js.nft.json", "config/secret.pem", "data/runninghub.key", "data/valryn.db",
-        "modal/.pytest_cache/v/cache/nodeids", "modal/.ruff_cache/x", "modal/.venv/Lib/site.py", "public/deny.txt"],
-    );
+    expect((forbiddenFiles(scratch) as string[]).sort()).toEqual([
+      ".env",
+      ".next-build/cache/images/k/a.webp",
+      ".next-build/server/app/api/ops/route.js.nft.json",
+      "config/secret.pem",
+      "data/runninghub.key",
+      "data/valryn.db",
+      "modal/.pytest_cache/v/cache/nodeids",
+      "modal/.ruff_cache/x",
+      "modal/.venv/Lib/site.py",
+      "public/deny.txt",
+    ]);
   });
 
   it("ships every install folder the server reads at runtime", () => {
@@ -41,12 +59,13 @@ describe("the portable release", () => {
       the server creates. A new runtime folder that is in neither list fails
       here instead of in someone's unzipped copy.
     */
-    const elsewhere = new Set(["data", "ffmpeg", "deep-filter", "whisper", "node_modules", "chrome", "yt-dlp"]);
+    const elsewhere = new Set(["data", "bundled", "packs", "node_modules"]);
     const shipped = new Set((RUNTIME_PATHS as string[]).map((rel) => rel.split("/")[0]));
-    const walk = (dir: string): string[] => readdirSync(dir).flatMap((name) => {
-      const full = path.join(dir, name);
-      return statSync(full).isDirectory() ? walk(full) : /\.tsx?$/.test(name) ? [full] : [];
-    });
+    const walk = (dir: string): string[] =>
+      readdirSync(dir).flatMap((name) => {
+        const full = path.join(dir, name);
+        return statSync(full).isDirectory() ? walk(full) : /\.tsx?$/.test(name) ? [full] : [];
+      });
     const read = new Set<string>();
     const scripts = new Set<string>();
     for (const file of [...walk(path.join(ROOT, "src")), ...walk(path.join(ROOT, "app"))]) {
@@ -71,7 +90,7 @@ describe("the portable release", () => {
     expect(() => ytDlpFolder(scratch)).toThrow(/THIRD_PARTY_LICENSES\.txt is missing/);
     // The zip's own list names it, and the GPL its build is under ships whole.
     const listed = readFileSync(path.join(ROOT, "scripts", "release", "THIRD_PARTY.txt"), "utf8");
-    expect(listed).toContain("yt-dlp\\yt-dlp.exe");
+    expect(listed).toContain("bundled\\yt-dlp\\yt-dlp.exe");
     expect(readFileSync(path.join(ROOT, "scripts", "release", "GPL-3.0.txt"), "utf8")).toContain("END OF TERMS AND CONDITIONS");
   });
 
@@ -81,7 +100,10 @@ describe("the portable release", () => {
       mkdirSync(path.join(scratch!, dir), { recursive: true });
       writeFileSync(path.join(scratch!, dir, "package.json"), JSON.stringify(manifest));
     };
-    pkg("node_modules/@hf/producer", { dependencies: { "puppeteer-core": "1", ws: "2" }, optionalDependencies: { "@img/other-platform": "1", "@img/win": "1" } });
+    pkg("node_modules/@hf/producer", {
+      dependencies: { "puppeteer-core": "1", ws: "2" },
+      optionalDependencies: { "@img/other-platform": "1", "@img/win": "1" },
+    });
     pkg("node_modules/puppeteer-core", { dependencies: { "devtools-protocol": "1", ws: "1" } });
     pkg("node_modules/devtools-protocol", {});
     pkg("node_modules/ws", {});
@@ -92,20 +114,29 @@ describe("the portable release", () => {
     pkg("node_modules/unrelated", {});
     // Imported by name without being declared (HyperFrames' producer and esbuild); builtins and relative paths are not packages.
     mkdirSync(path.join(scratch, "node_modules/@hf/producer/dist"));
-    writeFileSync(path.join(scratch, "node_modules/@hf/producer/dist/index.js"),
-      'import { build } from "esbuild";\nimport fs from "node:fs";\nimport path from "path";\nimport x from "./local.js";\nconst y = await import("@scope/lazy/sub");\n');
+    writeFileSync(
+      path.join(scratch, "node_modules/@hf/producer/dist/index.js"),
+      'import { build } from "esbuild";\nimport fs from "node:fs";\nimport path from "path";\nimport x from "./local.js";\nconst y = await import("@scope/lazy/sub");\n',
+    );
     pkg("node_modules/esbuild", {});
     pkg("node_modules/@scope/lazy", {});
-    expect(packageClosure(["@hf/producer"], scratch)).toEqual(
-      ["@hf/producer", "@img/win", "@scope/lazy", "devtools-protocol", "esbuild", "mitt", "puppeteer-core", "ws"],
-    );
+    expect(packageClosure(["@hf/producer"], scratch)).toEqual([
+      "@hf/producer",
+      "@img/win",
+      "@scope/lazy",
+      "devtools-protocol",
+      "esbuild",
+      "mitt",
+      "puppeteer-core",
+      "ws",
+    ]);
   });
 
   it("launches from a pure ASCII start.bat that serves the standalone server on loopback", () => {
     const bytes = readFileSync(path.join(ROOT, "scripts", "release", "start.bat"));
     expect(bytes.every((byte) => byte <= 0x7f)).toBe(true);
     const text = bytes.toString("utf8");
-    expect(text).toContain('"node\\node.exe" server.js');
+    expect(text).toContain('"bundled\\node\\node.exe" server.js');
     expect(text).toContain('set "HOSTNAME=127.0.0.1"');
   });
 });

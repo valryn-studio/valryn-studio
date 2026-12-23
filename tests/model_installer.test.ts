@@ -40,10 +40,14 @@ const localBackend = () => (db.prepare("SELECT id FROM backends WHERE kind = 'lo
 /** A download that holds the first weight until released, and finishes every other at once. */
 function gatedDownload() {
   let release!: () => void;
-  const gate = new Promise<void>((resolve) => { release = resolve; });
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
   let calls = 0;
   let started!: () => void;
-  const running = new Promise<void>((resolve) => { started = resolve; });
+  const running = new Promise<void>((resolve) => {
+    started = resolve;
+  });
   const download: typeof downloadEntry = async () => {
     if (calls++ === 0) {
       started();
@@ -81,11 +85,18 @@ describe("the weight installer", () => {
     const row = queueDownload({ model_id: first.id, backend_id: localBackend(), pack: first.pack, bytes_total: first.size_bytes }, db);
     db.prepare("UPDATE model_downloads SET status = 'running' WHERE id = ?").run(row.id);
     // The parent process is alive: it stands for the other server.
-    db.prepare("INSERT INTO settings (key, value) VALUES (?, ?)").run(INSTALLER_LEASE_KEY,
-      JSON.stringify({ pid: process.ppid, heartbeat_ms: Date.now(), started_at: new Date().toISOString() }));
+    db.prepare("INSERT INTO settings (key, value) VALUES (?, ?)").run(
+      INSTALLER_LEASE_KEY,
+      JSON.stringify({ pid: process.ppid, heartbeat_ms: Date.now(), started_at: new Date().toISOString() }),
+    );
 
     let fetched = false;
-    await startInstaller(db, { download: async () => { fetched = true; return { skipped: false }; } });
+    await startInstaller(db, {
+      download: async () => {
+        fetched = true;
+        return { skipped: false };
+      },
+    });
     expect(fetched).toBe(false);
     expect(status(row.id)).toBe("running");
   });

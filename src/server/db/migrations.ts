@@ -21,6 +21,23 @@ export interface Migration {
 
 export const MIGRATIONS: Migration[] = [
   { version: 1, description: "Baseline: the 0.2.0 schema.", up: () => {} },
+  { version: 2, description: "Jobs: the face_check and face_fix job types.", up: (db, schemaSql) => rebuildTable(db, schemaSql, "jobs") },
+  {
+    version: 3,
+    description: "Activity: cost events indexed by job.",
+    up: (db) => {
+      db.exec("CREATE INDEX IF NOT EXISTS idx_activity_events_job_cost ON activity_events(job_id, id DESC) WHERE cost_json IS NOT NULL");
+    },
+  },
+  {
+    version: 4,
+    description: "Jobs: indexed by age, and canceled jobs still owing a cancel.",
+    up: (db) => {
+      db.exec(`CREATE INDEX IF NOT EXISTS idx_jobs_created ON jobs(created_at);
+        CREATE INDEX IF NOT EXISTS idx_jobs_project_created ON jobs(project_id, created_at);
+        CREATE INDEX IF NOT EXISTS idx_jobs_canceled_remote ON jobs(status) WHERE status = 'canceled' AND remote_id IS NOT NULL;`);
+    },
+  },
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS[MIGRATIONS.length - 1].version;
@@ -44,7 +61,10 @@ export function rebuildTable(db: Database.Database, schemaSql: string, table: st
   db.exec(`DROP TABLE IF EXISTS ${temp}`);
   db.exec(create);
   const columns = (name: string) => (db.prepare(`PRAGMA table_info(${name})`).all() as { name: string }[]).map((c) => c.name);
-  const shared = columns(table).filter((c) => columns(temp).includes(c)).map((c) => `"${c}"`).join(", ");
+  const shared = columns(table)
+    .filter((c) => columns(temp).includes(c))
+    .map((c) => `"${c}"`)
+    .join(", ");
   db.exec(`INSERT INTO ${temp} (${shared}) SELECT ${shared} FROM ${table}`);
   db.exec(`DROP TABLE ${table}`);
   db.exec(`ALTER TABLE ${temp} RENAME TO ${table}`);

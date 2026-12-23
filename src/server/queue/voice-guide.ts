@@ -10,10 +10,15 @@ import { characterVoiceId } from "./speech-voice";
  * guides as it is: it was cut for the mouth to follow, and a sung or mumbled
  * vocal is in no character's voice and need not read as its line.
  */
-export function speechMatchesShot(db: Database.Database, projectId: string, shotId: string, audio: {
-  prompt_json: string | null;
-  prompt_mode?: string | null;
-}): boolean {
+export function speechMatchesShot(
+  db: Database.Database,
+  projectId: string,
+  shotId: string,
+  audio: {
+    prompt_json: string | null;
+    prompt_mode?: string | null;
+  },
+): boolean {
   if (audio.prompt_mode === "excerpt") return true;
   const model = projectModel(projectId, db);
   const shot = model?.shots.find((item) => item.id === shotId);
@@ -27,7 +32,9 @@ export function speechMatchesShot(db: Database.Database, projectId: string, shot
     conditioned on its storyboard alone still has its speaker on screen.
   */
   const cast = new Set((shot.data.cast?.characters ?? []).map((name) => name.toLocaleLowerCase()));
-  const actor = model.assets.find((asset) => asset.kind === "character" && cast.has(asset.name.toLocaleLowerCase()) && asset.name === dialogue[0].speaker);
+  const actor = model.assets.find(
+    (asset) => asset.kind === "character" && cast.has(asset.name.toLocaleLowerCase()) && asset.name === dialogue[0].speaker,
+  );
   const voice = characterVoiceId(actor);
   return Boolean(speech.voice_id && speech.voice_id === voice);
 }

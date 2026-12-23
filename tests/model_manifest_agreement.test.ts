@@ -52,8 +52,7 @@ describe("Every checkpoint a graph dispatches is in the manifest", () => {
 
   it("finds a weight file in every builder, so an empty sweep cannot pass", () => {
     expect(dispatchedFilenames(buildH3BaseGraph({ prompt: "x" })).length).toBeGreaterThan(0);
-    expect(dispatchedFilenames(buildH3Ref2VAGraph({ prompt: "x", imageReferences: [] })).length)
-      .toBeGreaterThan(0);
+    expect(dispatchedFilenames(buildH3Ref2VAGraph({ prompt: "x", imageReferences: [] })).length).toBeGreaterThan(0);
     expect(dispatchedFilenames(buildQwenImageGraph({ prompt: "x", width: 1024, height: 1024 })).length).toBeGreaterThan(0);
     expect(allDispatched).toContain("minimax_h3_fl2va_pruned_int8_convrot.safetensors");
     expect(allDispatched).toContain("hunyuanvideo_foley_fp8_e4m3fn.safetensors");
@@ -79,15 +78,15 @@ describe("Every checkpoint a graph dispatches is in the manifest", () => {
       buildQwenTtsGraph({ mode: "design", text: "x", description: "x", seed: 1 }),
       buildQwenTtsGraph({ mode: "clone", text: "x", referenceAudioPath: "a.wav", referenceText: "x", seed: 1 }),
     ];
-    const kinds = graphs.map((graph) => graph["30"].class_type === "FB_Qwen3TTSVoiceDesign" ? "VoiceDesign" : "Base");
+    const kinds = graphs.map((graph) => (graph["30"].class_type === "FB_Qwen3TTSVoiceDesign" ? "VoiceDesign" : "Base"));
     expect(kinds).toEqual(["VoiceDesign", "Base"]);
     const manifest = JSON.parse(fs.readFileSync(path.join(root, "config/models.json"), "utf-8")).models;
 
     const folders = graphs.map((graph, i) => {
       const size = graph["30"].inputs.model_choice as string;
       const match = manifest.find(
-        (m: any) => m.kind === "folder" && m.directory.startsWith("qwen-tts/")
-          && m.directory.includes(size) && m.directory.endsWith(`-${kinds[i]}`)
+        (m: any) =>
+          m.kind === "folder" && m.directory.startsWith("qwen-tts/") && m.directory.includes(size) && m.directory.endsWith(`-${kinds[i]}`),
       );
       expect(match, `${size} ${kinds[i]}`).toMatchObject({ pack: "speech", kind: "folder" });
       return match.directory as string;

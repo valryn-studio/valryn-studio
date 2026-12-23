@@ -1,8 +1,8 @@
-import type Database from 'better-sqlite3';
-import { checkLine, type LineCheck, type Transcript } from '../media/transcript';
-import { editProject } from './edit';
-import { allMedia, mediaId } from './model';
-import type { ProjectMedia, ScannedProject } from './scan';
+import type Database from "better-sqlite3";
+import { checkLine, type LineCheck, type Transcript } from "../media/transcript";
+import { editProject } from "./edit";
+import { allMedia, mediaId } from "./model";
+import type { ProjectMedia, ScannedProject } from "./scan";
 
 /*
   A media file's transcript lives in its own sidecar (`transcript`), so the
@@ -39,13 +39,16 @@ export function shotLineCheck(scan: ScannedProject, media: ProjectMedia, transcr
   const shot = scan.scenes.flatMap((scene) => scene.shots).find((entry) => media.path.startsWith(`${entry.path}/`));
   if (!shot) return null;
   const role = media.sidecar?.role;
-  const spoken = media.kind === 'video' ? media.path.startsWith(`${shot.path}/takes/`) : media.kind === 'audio' && (role === 'speech' || role === 'clean' || !role);
+  const spoken =
+    media.kind === "video"
+      ? media.path.startsWith(`${shot.path}/takes/`)
+      : media.kind === "audio" && (role === "speech" || role === "clean" || !role);
   if (!spoken) return null;
   return checkLine(shot.data.dialogue ?? [], transcript);
 }
 
 /** Whether a transcript times its words on the file's own clock (made since they were), or only its segments. */
-export const hasWordTimes = (transcript: Pick<Transcript, 'has_speech' | 'segments' | 'words_on_file_clock'>) =>
+export const hasWordTimes = (transcript: Pick<Transcript, "has_speech" | "segments" | "words_on_file_clock">) =>
   !transcript.has_speech || (!!transcript.words_on_file_clock && transcript.segments.some((segment) => segment.words?.length));
 
 /**
@@ -53,7 +56,7 @@ export const hasWordTimes = (transcript: Pick<Transcript, 'has_speech' | 'segmen
  * asked or none was heard. One recognized in another language (detected
  * wrongly on a short line, say) is recognized again with the language forced.
  */
-export const heardInLanguage = (transcript: Pick<Transcript, 'language'>, language: string | null | undefined) =>
+export const heardInLanguage = (transcript: Pick<Transcript, "language">, language: string | null | undefined) =>
   !language || !transcript.language || transcript.language === language;
 
 /**
@@ -65,6 +68,8 @@ export const heardInLanguage = (transcript: Pick<Transcript, 'language'>, langua
 export function transcriptReport(scan: ScannedProject, media: ProjectMedia, transcript: Transcript, options: { words?: boolean } = {}) {
   const check = shotLineCheck(scan, media, transcript);
   const timed = hasWordTimes(transcript);
-  const segments = transcript.segments.map(({ words, ...segment }) => (options.words && timed && words?.length ? { ...segment, words } : segment));
+  const segments = transcript.segments.map(({ words, ...segment }) =>
+    options.words && timed && words?.length ? { ...segment, words } : segment,
+  );
   return { path: media.path, ...transcript, segments, word_times: timed, ...(check ? { check } : {}) };
 }

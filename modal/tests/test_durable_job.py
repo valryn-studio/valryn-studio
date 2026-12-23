@@ -10,7 +10,7 @@ from unittest import mock
 
 from valryn_h3 import durable_job
 from valryn_h3.durable_job import cancel_prompt, persist_outputs, rewrite_staged_names, stage_inputs, validate_graph, validate_job_id
-from modal_app import _claim_and_spawn_job, _job_state, _release_job
+from modal_app import _claim_and_spawn_job, _decode_job_request, _job_state, _release_job
 
 
 class Store:
@@ -94,6 +94,20 @@ class DurableJobBoundaryTests(unittest.TestCase):
         graph = {str(index): {"class_type": "Node", "inputs": {}} for index in range(513)}
         with self.assertRaisesRegex(ValueError, "512"):
             validate_graph(graph, set())
+
+    def test_a_bad_graph_is_refused_before_a_gpu_is_started(self):
+        job_id = "3d594650-3436-4cdd-9264-e095a7637f6b"
+        load = lambda name: {"1": {"class_type": "LoadImage", "inputs": {"image": name}}}
+        for graph in ({}, {"1": {"class_type": "LoadImageMask", "inputs": {"image": "a.png"}}}, load("other.png")):
+            with self.subTest(graph=graph), self.assertRaises(ValueError):
+                _decode_job_request({"job_id": job_id, "graph": graph, "inputs": {"a.png": "YQ=="}})
+        self.assertEqual(_decode_job_request({"job_id": job_id, "graph": load("a.png"), "inputs": {"a.png": "YQ=="}})[2], {"a.png": b"a"})
+
+    def test_decoding_a_request_drops_each_files_text(self):
+        payload = {"job_id": "3d594650-3436-4cdd-9264-e095a7637f6b", "inputs": {"a.png": "YQ=="},
+                   "graph": {"1": {"class_type": "LoadImage", "inputs": {"image": "a.png"}}}}
+        self.assertEqual(_decode_job_request(payload)[2], {"a.png": b"a"})
+        self.assertEqual(payload["inputs"], {})
 
     def test_job_ids_must_be_canonical_uuids(self):
         valid = "3d594650-3436-4cdd-9264-e095a7637f6b"

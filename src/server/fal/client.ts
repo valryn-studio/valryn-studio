@@ -4,10 +4,10 @@ import path from "path";
 import Database from "better-sqlite3";
 import { fal } from "@fal-ai/client";
 import { getSetting } from "../db/accessors/settings";
-import { resolveFalImageDimensions } from "../comfy/dims";
-import { FAL_ENDPOINTS, FAL_H3_REFERENCE_VIDEO_FIXTURE } from "../providers/fixtures";
+import { resolveFalImageDimensions } from "../../media/dims";
+import { FAL_ENDPOINTS, FAL_H3_REFERENCE_VIDEO_FIXTURE } from "../../providers/fixtures";
 import { buildFalWorkflowInput } from "../workflows/plugins";
-import { falH3ResolutionParam } from "../cost";
+import { falH3ResolutionParam } from "../../providers/fal-cost";
 
 /**
  * Retrieve the FAL_KEY from the database settings or process environment.
@@ -21,9 +21,17 @@ export function resolveFalApiKey(db?: Database.Database): string | null {
 }
 
 const UPLOAD_TYPES: Record<string, string> = {
-  ".png": "image/png", ".webp": "image/webp", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
-  ".mp4": "video/mp4", ".mov": "video/quicktime", ".webm": "video/webm",
-  ".mp3": "audio/mpeg", ".wav": "audio/wav", ".m4a": "audio/mp4", ".flac": "audio/flac",
+  ".png": "image/png",
+  ".webp": "image/webp",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".mp4": "video/mp4",
+  ".mov": "video/quicktime",
+  ".webm": "video/webm",
+  ".mp3": "audio/mpeg",
+  ".wav": "audio/wav",
+  ".m4a": "audio/mp4",
+  ".flac": "audio/flac",
 };
 
 /**
@@ -57,8 +65,12 @@ function resultVideoUrl(data: any): string | undefined {
 
 /** The prompt FAL actually rendered, when it expanded the one it was sent. */
 function expandedPromptOf(data: any, sent?: string): string | undefined {
-  return data?.expanded_prompt || data?.actual_prompt || data?.revised_prompt
-    || (sent !== undefined && data?.prompt && data.prompt !== sent ? data.prompt : undefined);
+  return (
+    data?.expanded_prompt ||
+    data?.actual_prompt ||
+    data?.revised_prompt ||
+    (sent !== undefined && data?.prompt && data.prompt !== sent ? data.prompt : undefined)
+  );
 }
 
 export interface FalProgressCallback {
@@ -66,31 +78,45 @@ export interface FalProgressCallback {
 }
 
 export async function generateAudioWithFal(options: {
-  kind: 'music' | 'sfx'; endpoint: string; prompt: string; lyrics?: string; durationS: number; seed: number;
-  sourceVideoPath?: string; falKey: string; beforeSubmit?: () => void; onRequestEnqueued?: (id: string) => void; onProgress?: FalProgressCallback;
+  kind: "music" | "sfx";
+  endpoint: string;
+  prompt: string;
+  lyrics?: string;
+  durationS: number;
+  seed: number;
+  sourceVideoPath?: string;
+  falKey: string;
+  beforeSubmit?: () => void;
+  onRequestEnqueued?: (id: string) => void;
+  onProgress?: FalProgressCallback;
 }): Promise<{ audioUrl?: string; videoUrl?: string }> {
-  const expected = options.kind === 'music' ? FAL_ENDPOINTS.audioMusic : options.sourceVideoPath ? FAL_ENDPOINTS.audioSyncSfx : FAL_ENDPOINTS.audioSfx;
-  if (options.endpoint !== expected) throw new Error('Audio endpoint disagrees with the immutable routing.');
+  const expected =
+    options.kind === "music" ? FAL_ENDPOINTS.audioMusic : options.sourceVideoPath ? FAL_ENDPOINTS.audioSyncSfx : FAL_ENDPOINTS.audioSfx;
+  if (options.endpoint !== expected) throw new Error("Audio endpoint disagrees with the immutable routing.");
   fal.config({ credentials: options.falKey });
   let input: Record<string, any>;
-  if (options.kind === 'music') {
+  if (options.kind === "music") {
     // Lyria 3.5 reads length, structure and any lyrics from the prompt; it has no other input (intake refuses lyrics for it).
     input = { prompt: options.prompt };
   } else if (options.sourceVideoPath) {
     // Hunyuan Video Foley renders the whole take; the worker trims the audio to the requested length.
-    input = { video_url: await uploadToFal(options.sourceVideoPath, 'source'), text_prompt: options.prompt, seed: options.seed };
+    input = { video_url: await uploadToFal(options.sourceVideoPath, "source"), text_prompt: options.prompt, seed: options.seed };
   } else {
     input = { prompt: options.prompt, duration: options.durationS, seed: options.seed };
   }
   options.beforeSubmit?.();
-  const result = await fal.subscribe(expected, { input, logs: true,
+  const result = await fal.subscribe(expected, {
+    input,
+    logs: true,
     onEnqueue: (id) => options.onRequestEnqueued?.(id),
-    onQueueUpdate: (update) => { if (update.status === 'IN_PROGRESS') options.onProgress?.('Generating audio…', 0.5); },
+    onQueueUpdate: (update) => {
+      if (update.status === "IN_PROGRESS") options.onProgress?.("Generating audio…", 0.5);
+    },
   });
   const data = result.data as any;
   const audioUrl = data?.audio?.url as string | undefined;
   const videoUrl = data?.video?.url as string | undefined;
-  if (!audioUrl && !videoUrl) throw new Error('FAL did not return audio or a synchronized video.');
+  if (!audioUrl && !videoUrl) throw new Error("FAL did not return audio or a synchronized video.");
   return { audioUrl, videoUrl };
 }
 
@@ -187,12 +213,12 @@ export async function designVoiceWithFal(options: {
 /**
  * Test if a FAL.ai API key is valid by reading the pricing endpoint.
  *
- * GET https://api.fal.ai/v1/models/pricing?endpoint_id=openai/gpt-image-2.5/sunburst/edit
+ * GET https://api.fal.ai/v1/models/pricing for the image edit endpoint
  * returns 200 without writing files or spending any credits.
  */
 export async function testFalApiKey(falKey: string): Promise<{ valid: boolean; error?: string }> {
   try {
-    const res = await fetch("https://api.fal.ai/v1/models/pricing?endpoint_id=openai/gpt-image-2.5/sunburst/edit", {
+    const res = await fetch(`https://api.fal.ai/v1/models/pricing?endpoint_id=${FAL_ENDPOINTS.imageEdit}`, {
       method: "GET",
       headers: {
         Authorization: `Key ${falKey}`,
@@ -233,12 +259,10 @@ export interface FalImageGenerateOptions {
 
 /**
  * Generate an image using FAL.AI endpoints:
- * - OpenAI GPT Image 2.5 Sunburst text-to-image (zero references): openai/gpt-image-2.5/sunburst/text-to-image
- * - OpenAI GPT Image 2.5 Sunburst edit (one or more references): openai/gpt-image-2.5/sunburst/edit
+ * - OpenAI GPT Image 2.6 Sunburst text-to-image (zero references): openai/gpt-image-2.6/sunburst/text-to-image
+ * - OpenAI GPT Image 2.6 Sunburst edit (one or more references): openai/gpt-image-2.6/sunburst/edit
  */
-export async function generateImageWithFal(
-  options: FalImageGenerateOptions
-): Promise<string> {
+export async function generateImageWithFal(options: FalImageGenerateOptions): Promise<string> {
   const {
     modelId,
     prompt,
@@ -279,8 +303,10 @@ export async function generateImageWithFal(
 
   input.quality = quality === "low" || quality === "medium" || quality === "high" ? quality : "high";
   input.image_size = resolveFalImageDimensions(aspectRatio, resolution);
+  // FAL's default is high reasoning; low is what Valryn's stills were tested and priced at.
+  input.reasoning_effort = "low";
 
-  onProgress?.("Starting GPT Image 2.5 Sunburst generation on FAL.ai...", 0.25);
+  onProgress?.("Starting GPT Image 2.6 Sunburst generation on FAL.ai...", 0.25);
 
   const result = await fal.subscribe(endpoint, {
     input,
@@ -341,9 +367,7 @@ export interface FalReferenceVideoGenerateOptions {
  * Generate a video using MiniMax H3 Reference-to-Video on FAL.ai:
  * minimax/h3/reference-to-video
  */
-export async function generateReferenceVideoWithFal(
-  options: FalReferenceVideoGenerateOptions
-): Promise<string & FalVideoResult> {
+export async function generateReferenceVideoWithFal(options: FalReferenceVideoGenerateOptions): Promise<string & FalVideoResult> {
   const {
     prompt,
     duration = 5,
@@ -454,9 +478,7 @@ export interface FalVideoGenerateOptions {
  * Generate a MiniMax H3 video from frames (image-to-video) or from text alone
  * (text-to-video), whichever endpoint the routing snapshot captured.
  */
-export async function generateVideoWithFal(
-  options: FalVideoGenerateOptions
-): Promise<string & FalVideoResult> {
+export async function generateVideoWithFal(options: FalVideoGenerateOptions): Promise<string & FalVideoResult> {
   if (options.referenceVideoPaths?.length || options.referenceAudioPaths?.length) {
     throw new Error("Frame-based video generation on FAL does not support video or audio references.");
   }
@@ -626,11 +648,7 @@ export function isAuthFalError(error: any): boolean {
   if (/\b(401|403)\b/.test(message)) {
     return true;
   }
-  if (
-    /unauthorized|forbidden|invalid api key|bad api key|unauthenticated|authentication failure|not authorized/i.test(
-      message
-    )
-  ) {
+  if (/unauthorized|forbidden|invalid api key|bad api key|unauthenticated|authentication failure|not authorized/i.test(message)) {
     return true;
   }
 
@@ -677,9 +695,7 @@ export function isTerminalFalError(error: any): boolean {
 
   // Transient network/transport/server errors must never be classified as terminal
   if (
-    /ECONNRESET|ECONNREFUSED|ENOTFOUND|ETIMEDOUT|EPIPE|EAI_AGAIN|fetch failed|socket hang up|AbortError|TimeoutError/i.test(
-      message
-    ) ||
+    /ECONNRESET|ECONNREFUSED|ENOTFOUND|ETIMEDOUT|EPIPE|EAI_AGAIN|fetch failed|socket hang up|AbortError|TimeoutError/i.test(message) ||
     /\b(500|502|503|504|429|408)\b/.test(message)
   ) {
     return false;
@@ -687,9 +703,7 @@ export function isTerminalFalError(error: any): boolean {
 
   if (
     /\b(422|400|404|405)\b/.test(message) ||
-    /unprocessable|validation error|bad request|not found|invalid argument|content moderation|safety policy/i.test(
-      message
-    )
+    /unprocessable|validation error|bad request|not found|invalid argument|content moderation|safety policy/i.test(message)
   ) {
     return true;
   }
@@ -700,11 +714,7 @@ export function isTerminalFalError(error: any): boolean {
 /**
  * Check and recover a previously enqueued FAL request without resubmitting.
  */
-export async function recoverFalJob(
-  endpoint: string,
-  requestId: string,
-  falKey: string
-): Promise<FalRecoverResult> {
+export async function recoverFalJob(endpoint: string, requestId: string, falKey: string): Promise<FalRecoverResult> {
   fal.config({
     credentials: falKey,
   });
@@ -777,17 +787,19 @@ export async function recoverFalJob(
 /**
  * Cancel a running or queued request on FAL.ai.
  */
-export async function cancelFalJob(
-  endpoint: string,
-  requestId: string,
-  falKey: string
-): Promise<void> {
+export async function cancelFalJob(endpoint: string, requestId: string, falKey: string): Promise<void> {
   fal.config({
     credentials: falKey,
   });
-  await fal.queue.cancel(endpoint, {
-    requestId,
-  });
+  try {
+    await fal.queue.cancel(endpoint, {
+      requestId,
+    });
+  } catch (error: any) {
+    // FAL answers 400 ALREADY_COMPLETED or 404 NOT_FOUND when nothing is left to cancel: settled, not an outage to retry.
+    const status = error?.status ?? error?.statusCode ?? error?.response?.status;
+    if (status !== 400 && status !== 404) throw error;
+  }
 }
 
 /** Stream a remote media URL to a local file, bounded and cancellable. */
@@ -847,10 +859,7 @@ export async function getFalBilling(falKey: string, forceRefresh = false): Promi
     }
 
     const json = await res.json();
-    const balance =
-      json?.credits && typeof json.credits.current_balance === "number"
-        ? json.credits.current_balance
-        : null;
+    const balance = json?.credits && typeof json.credits.current_balance === "number" ? json.credits.current_balance : null;
 
     const data: FalBillingInfo = {
       current_balance: balance,
@@ -864,4 +873,3 @@ export async function getFalBilling(falKey: string, forceRefresh = false): Promi
     return null;
   }
 }
-

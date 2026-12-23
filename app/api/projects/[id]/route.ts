@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { getProject, updateProject } from "@/src/server/db/accessors/projects";
+import { routeError } from "@/src/server/route-error";
 
 export async function GET(_request: Request, { params }: { params: Promise<{ id: string }> }) {
   try {
@@ -7,8 +8,8 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
     const project = getProject(id);
     if (!project) return NextResponse.json({ error: "Project not found" }, { status: 404 });
     return NextResponse.json({ project });
-  } catch (error: any) {
-    return NextResponse.json({ error: error.message }, { status: error.status || 500 });
+  } catch (error) {
+    return routeError(error);
   }
 }
 
@@ -21,7 +22,10 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
       const current = getProject(id);
       if (!current) return NextResponse.json({ error: "Project not found" }, { status: 404 });
       if ((current.script_text ?? "") !== body.expected_script) {
-        return NextResponse.json({ error: "script.md changed on disk since it was opened. Reload the page to see the new version before saving." }, { status: 409 });
+        return NextResponse.json(
+          { error: "script.md changed on disk since it was opened. Reload the page to see the new version before saving." },
+          { status: 409 },
+        );
       }
     }
 
@@ -35,13 +39,15 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
       audio_music: body.audio_music,
       audio_sfx: body.audio_sfx,
       narrator: body.narrator,
+      music_engine: body.music_engine,
+      image_engine: body.image_engine,
+      video_engine: body.video_engine,
       script_text: body.script_text,
     });
 
     if (!project) return NextResponse.json({ error: "Project not found" }, { status: 404 });
     return NextResponse.json({ project });
-  } catch (error: any) {
-    return NextResponse.json({ error: error.message }, { status: error.status || 500 });
+  } catch (error) {
+    return routeError(error);
   }
 }
-

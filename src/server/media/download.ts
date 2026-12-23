@@ -56,14 +56,18 @@ async function transfer(url: string, sink: Writable, options: DownloadOptions = 
       }
       break;
     }
-    if (!response.ok) throw new Error(`Media download failed (HTTP ${response.status}).`);
+    // `downloadStatus`, not `status`: a CDN's answer about a file is not the provider's about the request or its key.
+    if (!response.ok)
+      throw Object.assign(new Error(`Media download failed (HTTP ${response.status}).`), { downloadStatus: response.status });
     if (Number(response.headers.get("content-length")) > maxBytes) throw new Error("Media exceeds the download size limit.");
     if (!response.body) throw new Error("Media response is empty.");
     let received = 0;
-    const limit = new Transform({ transform(chunk, _encoding, callback) {
-      received += chunk.length;
-      callback(received > maxBytes ? new Error("Media exceeds the download size limit.") : null, chunk);
-    }});
+    const limit = new Transform({
+      transform(chunk, _encoding, callback) {
+        received += chunk.length;
+        callback(received > maxBytes ? new Error("Media exceeds the download size limit.") : null, chunk);
+      },
+    });
     await pipeline(Readable.fromWeb(response.body as any), limit, sink, { signal: controller.signal });
     if (!received) throw new Error("Media response is empty.");
   } finally {

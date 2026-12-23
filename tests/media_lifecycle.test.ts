@@ -4,8 +4,8 @@ import fs from "fs";
 import path from "path";
 import { migrate } from "../src/server/db/migrate";
 import { createProject, generationOf, imageOf, projectRoot, writeProjectMedia } from "./helpers/project";
-import { createScene } from "../src/server/db/accessors/scenes";
-import { createShot, getShot, setPinnedTake } from "../src/server/db/accessors/shots";
+import { createScene } from "../src/server/project/scenes";
+import { createShot, getShot, setPinnedTake } from "../src/server/project/shots";
 import { projectModel } from "../src/server/project-fs/model";
 
 /**

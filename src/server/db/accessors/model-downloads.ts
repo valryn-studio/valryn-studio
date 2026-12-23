@@ -1,6 +1,7 @@
 import Database from "better-sqlite3";
 import { randomUUID } from "node:crypto";
 import { getDb } from "../connection";
+import { redactSecrets } from "../../providers/redact";
 
 /*
   The weight install queue, for a local ComfyUI whose models folder Valryn
@@ -31,8 +32,7 @@ export interface ModelDownload {
   error: string | null;
 }
 
-const COLS =
-  "id, model_id, backend_id, pack, status, bytes_done, bytes_total, sha256_ok, created_at, started_at, finished_at, error";
+const COLS = "id, model_id, backend_id, pack, status, bytes_done, bytes_total, sha256_ok, created_at, started_at, finished_at, error";
 
 /**
  * Queue one weight, or report that it is already queued or running.
@@ -120,11 +120,7 @@ export function nextQueuedDownload(db?: Database.Database): ModelDownload | null
  * outcome — but passing one because nothing was measured would be a lie, so
  * the caller only calls this when it has measured.
  */
-export function reconcileRemoteDownloads(
-  backendId: string,
-  presentIds: ReadonlySet<string>,
-  db?: Database.Database,
-): number {
+export function reconcileRemoteDownloads(backendId: string, presentIds: ReadonlySet<string>, db?: Database.Database): number {
   const targetDb = db || getDb();
   const live = targetDb
     .prepare("SELECT id, model_id FROM model_downloads WHERE backend_id = ? AND status IN ('queued','running')")
@@ -161,19 +157,18 @@ export const REMOTE_STAGING_TIMEOUT_S = 6 * 60 * 60 + 15 * 60;
 
 export function countActiveDownloads(backendId?: string | null, db?: Database.Database): number {
   const targetDb = db || getDb();
-  const row = backendId !== undefined
-    ? targetDb
-        .prepare("SELECT COUNT(*) AS n FROM model_downloads WHERE backend_id IS ? AND status IN ('queued','running')")
-        .get(backendId)
-    : targetDb.prepare("SELECT COUNT(*) AS n FROM model_downloads WHERE status IN ('queued','running')").get();
+  const row =
+    backendId !== undefined
+      ? targetDb
+          .prepare("SELECT COUNT(*) AS n FROM model_downloads WHERE backend_id IS ? AND status IN ('queued','running')")
+          .get(backendId)
+      : targetDb.prepare("SELECT COUNT(*) AS n FROM model_downloads WHERE status IN ('queued','running')").get();
   return (row as { n: number }).n;
 }
 
 export function markDownloadRunning(id: string, db?: Database.Database): void {
   const targetDb = db || getDb();
-  targetDb
-    .prepare("UPDATE model_downloads SET status = 'running', started_at = datetime('now'), error = NULL WHERE id = ?")
-    .run(id);
+  targetDb.prepare("UPDATE model_downloads SET status = 'running', started_at = datetime('now'), error = NULL WHERE id = ?").run(id);
 }
 
 /** Record progress. Deliberately not a status change: a paused transfer is still running. */
@@ -191,7 +186,12 @@ export function recordDownloadProgress(id: string, bytesDone: number, db?: Datab
  */
 export function finishDownload(
   id: string,
-  outcome: { status: Extract<DownloadStatus, "done" | "failed" | "canceled">; error?: string | null; sha256_ok?: boolean | null; bytes_done?: number },
+  outcome: {
+    status: Extract<DownloadStatus, "done" | "failed" | "canceled">;
+    error?: string | null;
+    sha256_ok?: boolean | null;
+    bytes_done?: number;
+  },
   db?: Database.Database,
 ): void {
   const targetDb = db || getDb();
@@ -205,7 +205,8 @@ export function finishDownload(
     )
     .run(
       outcome.status,
-      outcome.error ?? null,
+      // A CLI's or host's own words, which may echo a credential.
+      outcome.error ? redactSecrets(outcome.error) : null,
       outcome.sha256_ok === undefined || outcome.sha256_ok === null ? null : outcome.sha256_ok ? 1 : 0,
       outcome.bytes_done ?? null,
       id,
@@ -220,10 +221,7 @@ export function finishDownload(
  * the whole weight. Nothing already `done` is touched — this cancels a
  * download, it does not delete a weight.
  */
-export function cancelDownloads(
-  filter: { backend_id: string | null; id?: string; pack?: string },
-  db?: Database.Database,
-): number {
+export function cancelDownloads(filter: { backend_id: string | null; id?: string; pack?: string }, db?: Database.Database): number {
   const targetDb = db || getDb();
   const clauses = ["backend_id IS ?", "status IN ('queued','running')"];
   const params: unknown[] = [filter.backend_id];
@@ -236,9 +234,7 @@ export function cancelDownloads(
     params.push(filter.pack);
   }
   const result = targetDb
-    .prepare(
-      `UPDATE model_downloads SET status = 'canceled', finished_at = datetime('now') WHERE ${clauses.join(" AND ")}`,
-    )
+    .prepare(`UPDATE model_downloads SET status = 'canceled', finished_at = datetime('now') WHERE ${clauses.join(" AND ")}`)
     .run(...params);
   return result.changes;
 }
@@ -256,7 +252,9 @@ export function cancelDownloads(
 export function requeueInterruptedDownloads(db?: Database.Database): number {
   const targetDb = db || getDb();
   return targetDb
-    .prepare(`UPDATE model_downloads SET status = 'queued', started_at = NULL
-      WHERE status = 'running' AND (backend_id IS NULL OR backend_id IN (SELECT id FROM backends WHERE kind = 'local'))`)
+    .prepare(
+      `UPDATE model_downloads SET status = 'queued', started_at = NULL
+      WHERE status = 'running' AND (backend_id IS NULL OR backend_id IN (SELECT id FROM backends WHERE kind = 'local'))`,
+    )
     .run().changes;
 }

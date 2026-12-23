@@ -26,7 +26,14 @@ vi.mock("../src/server/models/installer", async (original) => ({
 
 import { migrate } from "../src/server/db/migrate";
 import { hostEntries, loadManifest, nodeArchiveUrl, type NodeEntry, type PortableEntry } from "../src/server/comfy/manifest";
-import { NODE_MARKER, WeightIntegrityError, downloadPortableEntry, hostEntryInstalled, installNodeEntry, nodeMarker } from "../src/server/models/download";
+import {
+  NODE_MARKER,
+  WeightIntegrityError,
+  downloadPortableEntry,
+  hostEntryInstalled,
+  installNodeEntry,
+  nodeMarker,
+} from "../src/server/models/download";
 import { bundledPaths, bundledStatus, startBundled, stopBundled, type BundledDeps } from "../src/server/comfy/bundled";
 import { installModelPacks } from "../src/server/ops/models";
 import { listDownloads } from "../src/server/db/accessors/model-downloads";
@@ -58,10 +65,13 @@ function zipOf(files: Record<string, string>): Promise<Buffer> {
 
 function serve(body: Buffer, length = true) {
   const urls: string[] = [];
-  vi.stubGlobal("fetch", vi.fn(async (input: unknown) => {
-    urls.push(String(input));
-    return new Response(new Uint8Array(body), { status: 200, headers: length ? { "content-length": String(body.length) } : {} });
-  }));
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: unknown) => {
+      urls.push(String(input));
+      return new Response(new Uint8Array(body), { status: 200, headers: length ? { "content-length": String(body.length) } : {} });
+    }),
+  );
   return urls;
 }
 
@@ -80,10 +90,21 @@ const PORTABLE_FILES = {
 
 function portableEntry(body: Buffer, overrides: Partial<PortableEntry> = {}): PortableEntry {
   return {
-    id: "comfyui-portable-win32-x64", pack: "comfyui", kind: "portable", role: "Program", type: "program", directory: "comfyui",
-    repo: "Comfy-Org/ComfyUI", revision: "v0.0.0", repo_path: "portable.zip", size_bytes: body.length,
-    sha256: createHash("sha256").update(body).digest("hex"), key_file: "ComfyUI_windows_portable/python_embeded/python.exe",
-    platform: "win32-x64", license: "GPL-3.0", license_type: "open",
+    id: "comfyui-portable-win32-x64",
+    pack: "comfyui",
+    kind: "portable",
+    role: "Program",
+    type: "program",
+    directory: "packs/comfyui",
+    repo: "Comfy-Org/ComfyUI",
+    revision: "v0.0.0",
+    repo_path: "portable.zip",
+    size_bytes: body.length,
+    sha256: createHash("sha256").update(body).digest("hex"),
+    key_file: "ComfyUI_windows_portable/python_embeded/python.exe",
+    platform: "win32-x64",
+    license: "GPL-3.0",
+    license_type: "open",
     ...overrides,
   };
 }
@@ -96,7 +117,13 @@ describe("the comfyui pack in config/models.json", () => {
     const portable = entries.filter((entry) => entry.kind === "portable");
     expect(portable).toHaveLength(1);
     const nodes = entries.filter((entry): entry is NodeEntry => entry.kind === "node");
-    expect(nodes.map((node) => node.repo).sort()).toEqual(["Comfy-Org/Nvidia_RTX_Nodes_ComfyUI", "PedroMarinhoDev/ComfyUI-Drama3", "flybirdxx/ComfyUI-Qwen-TTS", "phazei/ComfyUI-HunyuanVideo-Foley", "saganaki22/ComfyUI-Breeze-TTS-2"]);
+    expect(nodes.map((node) => node.repo).sort()).toEqual([
+      "Comfy-Org/Nvidia_RTX_Nodes_ComfyUI",
+      "PedroMarinhoDev/ComfyUI-Drama3",
+      "flybirdxx/ComfyUI-Qwen-TTS",
+      "phazei/ComfyUI-HunyuanVideo-Foley",
+      "saganaki22/ComfyUI-Breeze-TTS-2",
+    ]);
     for (const node of nodes) {
       expect(node.needs).toBe(portable[0].id);
       // Inside the bundled ComfyUI's own custom_nodes, where it loads them from.
@@ -108,9 +135,15 @@ describe("the comfyui pack in config/models.json", () => {
     // What each node imports beyond ComfyUI's own packages travels with it too.
     // The portable build has none of these, so a ComfyUI that already had them
     // from another install proves nothing.
-    const installs = (repo: string) => nodes.find((node) => node.repo === repo)!.pip.flat().map((arg) => arg.split("==")[0]);
+    const installs = (repo: string) =>
+      nodes
+        .find((node) => node.repo === repo)!
+        .pip.flat()
+        .map((arg) => arg.split("==")[0]);
     expect(installs("phazei/ComfyUI-HunyuanVideo-Foley")).toEqual(expect.arrayContaining(["diffusers", "timm", "omegaconf", "loguru"]));
-    expect(installs("flybirdxx/ComfyUI-Qwen-TTS")).toEqual(expect.arrayContaining(["qwen-tts", "librosa", "soundfile", "sox", "onnxruntime", "accelerate"]));
+    expect(installs("flybirdxx/ComfyUI-Qwen-TTS")).toEqual(
+      expect.arrayContaining(["qwen-tts", "librosa", "soundfile", "sox", "onnxruntime", "accelerate"]),
+    );
     expect(installs("saganaki22/ComfyUI-Breeze-TTS-2")).toEqual(expect.arrayContaining(["accelerate", "soundfile"]));
   });
 });
@@ -122,8 +155,10 @@ describe.skipIf(!windows)("installing the portable build", () => {
     const entry = portableEntry(body);
     expect(await hostEntryInstalled(entry, scratch)).toBe(false);
     expect(await downloadPortableEntry(entry, scratch)).toEqual({ skipped: false });
-    expect(readFileSync(path.join(scratch, "comfyui", "ComfyUI_windows_portable", "ComfyUI", "main.py"), "utf8")).toBe("print('comfy')");
-    expect(readdirSync(path.join(scratch, "comfyui"))).toEqual(["ComfyUI_windows_portable"]);
+    expect(readFileSync(path.join(scratch, "packs", "comfyui", "ComfyUI_windows_portable", "ComfyUI", "main.py"), "utf8")).toBe(
+      "print('comfy')",
+    );
+    expect(readdirSync(path.join(scratch, "packs", "comfyui"))).toEqual(["ComfyUI_windows_portable"]);
     expect(await hostEntryInstalled(entry, scratch)).toBe(true);
     // Installed, so asking again fetches nothing.
     const urls = serve(body);
@@ -134,30 +169,120 @@ describe.skipIf(!windows)("installing the portable build", () => {
   it("unpacks nothing from an archive whose sha256 is not the pinned one", async () => {
     const body = await zipOf(PORTABLE_FILES);
     serve(body);
-    await expect(downloadPortableEntry(portableEntry(body, { sha256: "0".repeat(64) }), scratch)).rejects.toBeInstanceOf(WeightIntegrityError);
-    expect(readdirSync(path.join(scratch, "comfyui"))).toEqual([]);
+    await expect(downloadPortableEntry(portableEntry(body, { sha256: "0".repeat(64) }), scratch)).rejects.toBeInstanceOf(
+      WeightIntegrityError,
+    );
+    expect(readdirSync(path.join(scratch, "packs", "comfyui"))).toEqual([]);
   });
 
   it("never overwrites a folder in the way that it did not put there", async () => {
     const body = await zipOf(PORTABLE_FILES);
     serve(body);
-    const mine = touch(scratch, "comfyui", "ComfyUI_windows_portable", "ComfyUI", "my-notes.txt");
+    const mine = touch(scratch, "packs", "comfyui", "ComfyUI_windows_portable", "ComfyUI", "my-notes.txt");
     await expect(downloadPortableEntry(portableEntry(body), scratch)).rejects.toThrow(/already there/);
     expect(existsSync(mine)).toBe(true);
-    expect(existsSync(path.join(scratch, "comfyui", "ComfyUI_windows_portable", "ComfyUI", "main.py"))).toBe(false);
+    expect(existsSync(path.join(scratch, "packs", "comfyui", "ComfyUI_windows_portable", "ComfyUI", "main.py"))).toBe(false);
+  });
+
+  it("upgrades an older portable install when its pin changes, preserves models, user data, and custom_nodes, invalidates Valryn node markers, and trashes the previous install", async () => {
+    const v1Body = await zipOf({ ...PORTABLE_FILES, "ComfyUI_windows_portable/ComfyUI/main.py": "print('v1')" });
+    serve(v1Body);
+    const v1 = portableEntry(v1Body, { revision: "v0.40.0" });
+    expect(await downloadPortableEntry(v1, scratch)).toEqual({ skipped: false });
+    const weight = touch(scratch, "packs", "comfyui", "ComfyUI_windows_portable", "ComfyUI", "models", "checkpoints", "my.safetensors");
+    const prefs = touch(scratch, "packs", "comfyui", "ComfyUI_windows_portable", "ComfyUI", "user", "default", "comfy.settings.json");
+    const userNode = touch(scratch, "packs", "comfyui", "ComfyUI_windows_portable", "ComfyUI", "custom_nodes", "MyOwnNode", "__init__.py");
+    const valrynNodeMarker = touch(
+      scratch,
+      "packs",
+      "comfyui",
+      "ComfyUI_windows_portable",
+      "ComfyUI",
+      "custom_nodes",
+      "ComfyUI-Qwen-TTS",
+      NODE_MARKER,
+    );
+    writeFileSync(valrynNodeMarker, "abc123\n");
+
+    const v2Body = await zipOf({ ...PORTABLE_FILES, "ComfyUI_windows_portable/ComfyUI/main.py": "print('v2')" });
+    const v2 = portableEntry(v2Body, { revision: "v0.49.0" });
+    expect(await hostEntryInstalled(v2, scratch)).toBe(false);
+    serve(v2Body);
+    const trashed: string[] = [];
+    expect(
+      await downloadPortableEntry(v2, scratch, {
+        trash: (paths) => {
+          trashed.push(...paths);
+          return [];
+        },
+      }),
+    ).toEqual({ skipped: false });
+    expect(await hostEntryInstalled(v2, scratch)).toBe(true);
+    expect(readFileSync(path.join(scratch, "packs", "comfyui", "ComfyUI_windows_portable", "ComfyUI", "main.py"), "utf8")).toBe(
+      "print('v2')",
+    );
+    expect(existsSync(weight)).toBe(true);
+    expect(existsSync(prefs)).toBe(true);
+    // Both user custom_nodes and Valryn custom_nodes are preserved; Valryn's node marker is invalidated for pip reinstall.
+    expect(existsSync(userNode)).toBe(true);
+    expect(readFileSync(valrynNodeMarker, "utf8").trim()).toBe("portable-upgrade");
+    // The old runtime was sent to OS Trash, never permanently unlinked.
+    expect(trashed).toHaveLength(1);
+    expect(existsSync(path.join(trashed[0], "ComfyUI", "main.py"))).toBe(true);
+  });
+
+  it("restores the old install with all models and custom_nodes intact if the swap rename fails", async () => {
+    const v1Body = await zipOf({ ...PORTABLE_FILES, "ComfyUI_windows_portable/ComfyUI/main.py": "print('v1')" });
+    serve(v1Body);
+    const v1 = portableEntry(v1Body, { revision: "v0.40.0" });
+    expect(await downloadPortableEntry(v1, scratch)).toEqual({ skipped: false });
+    const weight = touch(scratch, "packs", "comfyui", "ComfyUI_windows_portable", "ComfyUI", "models", "checkpoints", "huge.safetensors");
+    const userNode = touch(scratch, "packs", "comfyui", "ComfyUI_windows_portable", "ComfyUI", "custom_nodes", "MyOwnNode", "__init__.py");
+
+    const v2Body = await zipOf({ ...PORTABLE_FILES, "ComfyUI_windows_portable/ComfyUI/main.py": "print('v2')" });
+    const v2 = portableEntry(v2Body, { revision: "v0.49.0" });
+    serve(v2Body);
+
+    // Simulate Windows Defender locking the freshly unpacked folder on the second rename (newDir -> oldDir).
+    let renames = 0;
+    await expect(
+      downloadPortableEntry(v2, scratch, {
+        rename: async (from, to) => {
+          renames += 1;
+          if (renames === 2) throw Object.assign(new Error("EBUSY: resource busy or locked"), { code: "EBUSY" });
+          await import("node:fs/promises").then((fs) => fs.rename(from, to));
+        },
+      }),
+    ).rejects.toThrow(/EBUSY/);
+
+    // Old install, models, and custom_nodes must all be 100% intact.
+    expect(readFileSync(path.join(scratch, "packs", "comfyui", "ComfyUI_windows_portable", "ComfyUI", "main.py"), "utf8")).toBe(
+      "print('v1')",
+    );
+    expect(existsSync(weight)).toBe(true);
+    expect(existsSync(userNode)).toBe(true);
   });
 });
 
 describe.skipIf(!windows)("installing a custom node", () => {
-  const node = () => hostEntries("comfyui").find((entry): entry is NodeEntry => entry.kind === "node" && entry.repo === "flybirdxx/ComfyUI-Qwen-TTS")!;
-  const python = () => path.join(scratch, "comfyui", "ComfyUI_windows_portable", "python_embeded", "python.exe");
+  const node = () =>
+    hostEntries("comfyui").find((entry): entry is NodeEntry => entry.kind === "node" && entry.repo === "flybirdxx/ComfyUI-Qwen-TTS")!;
+  const python = () => path.join(scratch, "packs", "comfyui", "ComfyUI_windows_portable", "python_embeded", "python.exe");
   /** The decoder file the manifest patches, as the pinned commit has it around the patched text. */
-  const decoder = (entry: NodeEntry, eol = "\n") => entry.patches.map((patch) => `# before\n${patch.find}\n# after\n`).join("").replace(/\n/g, eol);
-  const nodeZip = (entry: NodeEntry, files: Record<string, string> = Object.fromEntries(entry.patches.map((patch) => [patch.file, decoder(entry)]))) => zipOf({
-    [`ComfyUI-Qwen-TTS-${entry.revision}/__init__.py`]: "NODE_CLASS_MAPPINGS = {}",
-    [`ComfyUI-Qwen-TTS-${entry.revision}/nodes/speak.py`]: "pass",
-    ...Object.fromEntries(Object.entries(files).map(([name, text]) => [`ComfyUI-Qwen-TTS-${entry.revision}/${name}`, text])),
-  });
+  const decoder = (entry: NodeEntry, eol = "\n") =>
+    entry.patches
+      .map((patch) => `# before\n${patch.find}\n# after\n`)
+      .join("")
+      .replace(/\n/g, eol);
+  const nodeZip = (
+    entry: NodeEntry,
+    files: Record<string, string> = Object.fromEntries(entry.patches.map((patch) => [patch.file, decoder(entry)])),
+  ) =>
+    zipOf({
+      [`ComfyUI-Qwen-TTS-${entry.revision}/__init__.py`]: "NODE_CLASS_MAPPINGS = {}",
+      [`ComfyUI-Qwen-TTS-${entry.revision}/nodes/speak.py`]: "pass",
+      ...Object.fromEntries(Object.entries(files).map(([name, text]) => [`ComfyUI-Qwen-TTS-${entry.revision}/${name}`, text])),
+    });
 
   it("unpacks the pinned commit into custom_nodes, runs each pip step with the bundled Python, then writes its marker", async () => {
     const entry = node();
@@ -165,7 +290,11 @@ describe.skipIf(!windows)("installing a custom node", () => {
     // GitHub sends no length for a commit's zip.
     const urls = serve(await nodeZip(entry), false);
     const runs: Array<{ program: string; args: string[]; cwd: string }> = [];
-    const result = await installNodeEntry(entry, scratch, { run: async (program, args, { cwd }) => { runs.push({ program, args, cwd }); } });
+    const result = await installNodeEntry(entry, scratch, {
+      run: async (program, args, { cwd }) => {
+        runs.push({ program, args, cwd });
+      },
+    });
     expect(result).toEqual({ skipped: false });
     expect(urls).toEqual([nodeArchiveUrl(entry)]);
     const target = path.join(scratch, ...entry.directory.split("/"));
@@ -183,7 +312,7 @@ describe.skipIf(!windows)("installing a custom node", () => {
     expect(entry.patches.map((patch) => patch.replace).join("")).toContain("left_context_size=150");
     expect(entry.patches.map((patch) => patch.replace).join("")).toContain("self.left_pad = 0");
     for (const eol of ["\n", "\r\n"]) {
-      rmSync(path.join(scratch, "comfyui"), { recursive: true, force: true });
+      rmSync(path.join(scratch, "packs", "comfyui"), { recursive: true, force: true });
       touch(python());
       serve(await nodeZip(entry, Object.fromEntries(entry.patches.map((patch) => [patch.file, decoder(entry, eol)]))), false);
       await installNodeEntry(entry, scratch, { run: async () => {} });
@@ -215,7 +344,13 @@ describe.skipIf(!windows)("installing a custom node", () => {
     const entry = node();
     touch(python());
     serve(await nodeZip(entry), false);
-    await expect(installNodeEntry(entry, scratch, { run: async () => { throw new Error("pip exited with 1"); } })).rejects.toThrow("pip exited with 1");
+    await expect(
+      installNodeEntry(entry, scratch, {
+        run: async () => {
+          throw new Error("pip exited with 1");
+        },
+      }),
+    ).rejects.toThrow("pip exited with 1");
     expect(await hostEntryInstalled(entry, scratch)).toBe(false);
     // Its own half-installed copy is replaced on the next try, not refused as the user's.
     writeFileSync(path.join(scratch, ...entry.directory.split("/"), NODE_MARKER), "an older commit\n");
@@ -243,7 +378,9 @@ describe.skipIf(!windows)("starting and stopping it", () => {
   let spawned: Array<{ program: string; args: string[]; cwd?: string }>;
   let killed: number[];
   const deps = (): BundledDeps => ({
-    root: scratch, dataDir: data, port: 18188,
+    root: scratch,
+    dataDir: data,
+    port: 18188,
     spawn: (program, args, options) => {
       spawned.push({ program, args, cwd: options.cwd as string });
       alive.add(4242);
@@ -251,7 +388,11 @@ describe.skipIf(!windows)("starting and stopping it", () => {
     },
     probe: async () => answering,
     owns: async (pid) => alive.has(pid),
-    kill: async (pid) => { killed.push(pid); alive.delete(pid); answering = false; },
+    kill: async (pid) => {
+      killed.push(pid);
+      alive.delete(pid);
+      answering = false;
+    },
   });
 
   beforeEach(() => {
@@ -268,7 +409,13 @@ describe.skipIf(!windows)("starting and stopping it", () => {
     touch(paths.main);
     mkdirSync(data, { recursive: true });
     writeFileSync(path.join(data, "comfyui.json"), JSON.stringify({ pid: 777, port: 18188, started_at: "2026-11-01T00:00:00.000Z" }));
-    const reused: BundledDeps = { ...deps(), owns: async (pid, python) => { expect(python).toBe(paths.python); return false; } };
+    const reused: BundledDeps = {
+      ...deps(),
+      owns: async (pid, python) => {
+        expect(python).toBe(paths.python);
+        return false;
+      },
+    };
     expect(await bundledStatus(reused)).toMatchObject({ state: "stopped", pid: null });
     await stopBundled(reused);
     expect(killed).toEqual([]);
@@ -302,11 +449,22 @@ describe.skipIf(!windows)("starting and stopping it", () => {
 
     const started = await startBundled(deps());
     expect(started).toMatchObject({ state: "starting", pid: 4242, url: "http://127.0.0.1:18188", models_dir: paths.modelsDir });
-    expect(spawned).toEqual([{
-      program: paths.python,
-      args: ["-s", path.join("ComfyUI", "main.py"), "--windows-standalone-build", "--listen", "127.0.0.1", "--port", "18188", "--disable-auto-launch"],
-      cwd: paths.home,
-    }]);
+    expect(spawned).toEqual([
+      {
+        program: paths.python,
+        args: [
+          "-s",
+          path.join("ComfyUI", "main.py"),
+          "--windows-standalone-build",
+          "--listen",
+          "127.0.0.1",
+          "--port",
+          "18188",
+          "--disable-auto-launch",
+        ],
+        cwd: paths.home,
+      },
+    ]);
     // Starting again while it starts does not start a second one.
     await startBundled(deps());
     expect(spawned).toHaveLength(1);
@@ -336,8 +494,10 @@ describe("install_model_packs", () => {
   beforeEach(() => {
     db = new Database(":memory:");
     migrate(db);
-    db.prepare(`INSERT INTO backends (id, name, kind, url, is_active, last_status, last_seen_at, models_dir)
-      VALUES ('test-local', 'Local', 'local', 'http://127.0.0.1:8188', 0, 'connected', datetime('now'), ?)`).run(path.join(scratch, "models"));
+    db.prepare(
+      `INSERT INTO backends (id, name, kind, url, is_active, last_status, last_seen_at, models_dir)
+      VALUES ('test-local', 'Local', 'local', 'http://127.0.0.1:8188', 0, 'connected', datetime('now'), ?)`,
+    ).run(path.join(scratch, "models"));
   });
   afterEach(() => db.close());
 

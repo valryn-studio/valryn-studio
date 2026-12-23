@@ -20,7 +20,11 @@ const cacheRoot = process.env.VALRYN_CACHE_DIR
 
 /** Where this voice's FAL speaker embedding is (or will be) cached. */
 export function falEmbeddingPath(voice: Pick<ResolvedVoice, "fingerprint" | "transcript">): string {
-  const key = crypto.createHash("sha256").update(JSON.stringify([voice.fingerprint, voice.transcript])).digest("hex").slice(0, 32);
+  const key = crypto
+    .createHash("sha256")
+    .update(JSON.stringify([voice.fingerprint, voice.transcript]))
+    .digest("hex")
+    .slice(0, 32);
   return path.join(cacheRoot, `${key}.safetensors`);
 }
 

@@ -24,11 +24,9 @@ const STORED_MEDIA_PREFIX = /^\/data\/assets/;
  * file is deleted and recreated or overwritten at the same path.
  */
 export function mediaRequestUrl(storedPath: string, version?: string | number | null): string {
-  const base = storedPath.startsWith('/project-media/')
-    ? `/api${storedPath}`
-    : `/api/media${storedPath.replace(STORED_MEDIA_PREFIX, "")}`;
+  const base = storedPath.startsWith("/project-media/") ? `/api${storedPath}` : `/api/media${storedPath.replace(STORED_MEDIA_PREFIX, "")}`;
   if (version === undefined || version === null || version === "") return base;
-  return `${base}${base.includes('?') ? '&' : '?'}v=${encodeURIComponent(String(version))}`;
+  return `${base}${base.includes("?") ? "&" : "?"}v=${encodeURIComponent(String(version))}`;
 }
 
 /**
@@ -43,9 +41,9 @@ export function mediaRequestUrl(storedPath: string, version?: string | number | 
  * the inputs that matter.
  */
 export function mediaThumbRequestUrl(storedPath: string): string {
-  if (storedPath.startsWith('/project-media/')) {
+  if (storedPath.startsWith("/project-media/")) {
     const url = mediaRequestUrl(storedPath);
-    return url.includes('?') ? `${url}&thumbnail=1` : `${url}?thumbnail=1`;
+    return url.includes("?") ? `${url}&thumbnail=1` : `${url}?thumbnail=1`;
   }
   return mediaRequestUrl(storedPath.replace(/\.[^/.\\]+$/, "_thumb.jpg"));
 }
@@ -60,6 +58,6 @@ export function mediaThumbRequestUrl(storedPath: string): string {
  * `mediaRequestUrl`, which is always the original.
  */
 export function stillPreviewUrl(storedPath: string): string {
-  if (!storedPath.startsWith('/project-media/') || !/\.(png|jpe?g|webp)$/i.test(storedPath)) return mediaRequestUrl(storedPath);
+  if (!storedPath.startsWith("/project-media/") || !/\.(png|jpe?g|webp)$/i.test(storedPath)) return mediaRequestUrl(storedPath);
   return `${mediaRequestUrl(storedPath)}?thumbnail=1`;
 }

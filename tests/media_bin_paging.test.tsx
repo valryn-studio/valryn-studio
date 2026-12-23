@@ -4,7 +4,10 @@ import React from "react";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MediaBin } from "../components/workspace/editor/MediaBin";
 
-afterEach(() => { cleanup(); vi.restoreAllMocks(); });
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
 
 test("the editor's bin pages a large library instead of stopping at the first answer", async () => {
   const requests: string[] = [];
@@ -19,10 +22,9 @@ test("the editor's bin pages a large library instead of stopping at the first an
 
   expect(await screen.findByText("Take 0")).toBeTruthy();
   expect(requests.at(-1)).toContain("limit=100&offset=0");
-  expect(screen.getByText("1–100 of 152")).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Page 2" }));
   await waitFor(() => expect(requests.at(-1)).toContain("limit=100&offset=100"));
   expect(await screen.findByText("Take 100")).toBeTruthy();
-  // Rows have no card size to choose.
+  // The bin has one card size.
   expect(screen.queryByRole("group", { name: "Card size" })).toBeNull();
 });

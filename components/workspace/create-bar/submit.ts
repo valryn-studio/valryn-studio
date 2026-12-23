@@ -14,7 +14,7 @@ import type { AttachedReference } from "./model";
 import type { AudioCreateKind } from "./AudioSettingsPopover";
 import type { VoiceLanguage } from "./audio";
 import type { ProviderKind } from "./gating";
-import type { SpeechEngine, StillsModel } from "@/src/server/providers/fixtures";
+import type { MusicEngine, SpeechEngine } from "@/src/providers/fixtures";
 import { t } from "@/src/i18n";
 
 type StepResult<T = {}> = ({ error: null } & T) | { error: string };
@@ -36,6 +36,8 @@ export function audioGenerationRequest(opts: {
   provider?: ProviderKind;
   /** The engine speech and voice design use; qwen sends none. */
   speechEngine: SpeechEngine;
+  /** The music engine the chip shows on a ComfyUI provider; omitted on FAL, where music is Lyria 3.5. */
+  musicEngine?: MusicEngine;
   speakerId: string | null;
   /** The shot a track lands in. */
   shotId: string | null;
@@ -78,12 +80,18 @@ export function audioGenerationRequest(opts: {
   return {
     op: opts.kind === "music" ? "generate_music" : "generate_sfx",
     input: {
-      prompt: opts.prompt, ...(opts.promptOnly ? {} : { duration_s: opts.durationS }),
+      prompt: opts.prompt,
+      ...(opts.promptOnly ? {} : { duration_s: opts.durationS }),
       ...(opts.provider ? { provider: opts.provider } : {}),
+      ...(opts.kind === "music" && opts.musicEngine ? { engine: opts.musicEngine } : {}),
       ...(opts.seed === "" || opts.promptOnly ? {} : { seed: Number(opts.seed) }),
-      ...(opts.promptOnly ? {} : opts.kind === "music"
-        ? { instrumental: opts.instrumental, ...(opts.instrumental ? {} : { lyrics: opts.lyrics }) }
-        : (opts.sourceTakeId ? { source_take_id: opts.sourceTakeId } : {})),
+      ...(opts.promptOnly
+        ? {}
+        : opts.kind === "music"
+          ? { instrumental: opts.instrumental, ...(opts.instrumental ? {} : { lyrics: opts.lyrics }) }
+          : opts.sourceTakeId
+            ? { source_take_id: opts.sourceTakeId }
+            : {}),
       ...(opts.shotId ? { shot_id: opts.shotId } : {}),
     },
   };
@@ -235,12 +243,13 @@ export async function queueShotVideo(opts: {
   guideAudioId?: string | null;
   /** A video workflow plugin id; null renders with the built-in model. */
   workflow?: string | null;
-  /** MiniMax H3 with the Turbo LoRAs (not on FAL). */
+  /** MiniMax H3 with the Turbo LoRAs, or at full steps (false); omitted, the project's video_engine. Not on FAL. */
   turbo?: boolean;
   /** This render on another provider than the selected one; omitted uses the selected. */
   provider?: "local" | "modal" | "fal" | "runninghub";
 }): Promise<StepResult> {
-  const references = opts.generatorKind === "references" ? opts.attachedRefs.map((r) => r.filePath).filter((path): path is string => !!path) : [];
+  const references =
+    opts.generatorKind === "references" ? opts.attachedRefs.map((r) => r.filePath).filter((path): path is string => !!path) : [];
   try {
     await queueGeneration(opts.projectId, "generate_videos", {
       shots: [opts.shotId],
@@ -252,7 +261,8 @@ export async function queueShotVideo(opts: {
       // The bar names its guide audio, or none: a take from the bar never picks one up unseen.
       guide_speech: opts.guideAudioId ?? null,
       ...(opts.workflow ? { workflow: opts.workflow } : {}),
-      ...(opts.turbo ? { turbo: true } : {}),
+      // The bar sends the model it shows, so the project's default never renders something the chip did not name.
+      ...(opts.turbo !== undefined ? { turbo: opts.turbo } : {}),
       ...(opts.provider ? { provider: opts.provider } : {}),
     });
   } catch (error) {
@@ -270,10 +280,8 @@ export async function queueImage(opts: {
   imageQuality: string;
   fal?: { quality: "low" | "medium" | "high"; resolution: "1080p" | "2K" };
   attachedRefs: AttachedReference[];
-  /** Qwen Image 2.1 Turbo (not on FAL). */
+  /** Qwen Image 2.1 Turbo, or at full steps (false); omitted, the project's image_engine. Not on FAL. */
   turbo?: boolean;
-  /** A stills model picked in place of the provider's own (not on FAL). */
-  model?: StillsModel | null;
   /** A still workflow plugin id; null renders with the built-in model. */
   workflow?: string | null;
   /** This render on another provider than the selected one; omitted uses the selected. */
@@ -302,8 +310,8 @@ export async function queueImage(opts: {
       */
       seed: Math.floor(Math.random() * 1000000000),
       ...(references.length ? { references } : {}),
-      ...(opts.turbo ? { turbo: true } : {}),
-      ...(opts.model ? { model: opts.model } : {}),
+      // The bar sends the model it shows, so the project's default never renders something the chip did not name.
+      ...(opts.turbo !== undefined ? { turbo: opts.turbo } : {}),
       ...(opts.workflow ? { workflow: opts.workflow } : {}),
       ...(opts.provider ? { provider: opts.provider } : {}),
     });

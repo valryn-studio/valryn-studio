@@ -1,9 +1,5 @@
 import { describe, expect, it } from "vitest";
-import {
-  buildQwenImageGraph,
-  QWEN_IMAGE_MAX_REFERENCE_IMAGES,
-  QWEN_IMAGE_MODEL,
-} from "../src/server/comfy/graphs/qwen_image";
+import { buildQwenImageGraph, QWEN_IMAGE_MAX_REFERENCE_IMAGES, QWEN_IMAGE_MODEL } from "../src/server/comfy/graphs/qwen_image";
 import { reseedGraph } from "../src/server/comfy/reseed";
 import { draftPanelPrompt } from "../src/prompt/panel-draft";
 import { validateGraph } from "../src/server/comfy/preflight";
@@ -20,7 +16,10 @@ const QWEN_ENCODER_INFO = {
         prompt: ["STRING", { multiline: true }],
         negative_prompt: ["STRING", { multiline: true }],
         resolution: ["INT", { default: 1024 }],
-        images: ["COMFY_AUTOGROW_V3", { template: { input: { required: { image: ["IMAGE", {}] } }, names: ["image_1", "image_2"], min: 0 } }],
+        images: [
+          "COMFY_AUTOGROW_V3",
+          { template: { input: { required: { image: ["IMAGE", {}] } }, names: ["image_1", "image_2"], min: 0 } },
+        ],
       },
       optional: { vae: ["VAE"] },
     },
@@ -48,8 +47,7 @@ describe("preflight of the Qwen encoder", () => {
   });
 });
 
-const nodesOf = (graph: Record<string, any>, type: string) =>
-  Object.entries(graph).filter(([, node]) => node.class_type === type);
+const nodesOf = (graph: Record<string, any>, type: string) => Object.entries(graph).filter(([, node]) => node.class_type === type);
 
 describe("Qwen Image 2.1 graph", () => {
   it("renders at the requested frame from an empty latent, never from the first reference", () => {
@@ -169,13 +167,27 @@ describe("storyboard prompt draft", () => {
   });
 
   it("tells a close shot's opening frame what fills the frame", () => {
-    const prompt = draftPanelPrompt({ slot: "start", description: "d", references, referenceStyle: "tagged", aspectRatio: "16:9", shotSize: "close-up" });
+    const prompt = draftPanelPrompt({
+      slot: "start",
+      description: "d",
+      references,
+      referenceStyle: "tagged",
+      aspectRatio: "16:9",
+      shotSize: "close-up",
+    });
     expect(prompt).toContain("Close-up: the subject fills the frame.");
   });
 
   it("ends a moving shot's closing frame where the camera movement ends", () => {
     const draft = (cameraMotion: string) =>
-      draftPanelPrompt({ slot: "end", description: "d", references: [{ role: "start_frame" }], referenceStyle: "tagged", aspectRatio: "16:9", cameraMotion });
+      draftPanelPrompt({
+        slot: "end",
+        description: "d",
+        references: [{ role: "start_frame" }],
+        referenceStyle: "tagged",
+        aspectRatio: "16:9",
+        cameraMotion,
+      });
     expect(draft("push in")).toContain("The camera has pushed in from <image1>");
     expect(draft("pull out")).toContain("framed noticeably wider");
     expect(draft("static")).toContain("Keep the same location, camera position");

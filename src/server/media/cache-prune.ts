@@ -1,5 +1,5 @@
-import { readdir, rm, stat, utimes } from 'node:fs/promises';
-import path from 'node:path';
+import { readdir, rm, stat, utimes } from "node:fs/promises";
+import path from "node:path";
 
 /*
   The app's derived caches under `data/cache/` (thumbnails, loudness, LUTs) are
@@ -33,13 +33,16 @@ export async function touchCacheEntry(file: string, now = Date.now()): Promise<v
  * recently used past `maxBytes`, and leftovers of interrupted writes. Only
  * names `isEntry` accepts are touched; `isTemporary` names are leftovers.
  */
-export async function pruneCacheDir(dir: string, options: {
-  maxBytes: number;
-  maxAgeMs?: number;
-  now?: number;
-  isEntry: (name: string) => boolean;
-  isTemporary: (name: string) => boolean;
-}): Promise<number> {
+export async function pruneCacheDir(
+  dir: string,
+  options: {
+    maxBytes: number;
+    maxAgeMs?: number;
+    now?: number;
+    isEntry: (name: string) => boolean;
+    isTemporary: (name: string) => boolean;
+  },
+): Promise<number> {
   const now = options.now ?? Date.now();
   const maxAge = options.maxAgeMs ?? CACHE_MAX_AGE_MS;
   let removed = 0;

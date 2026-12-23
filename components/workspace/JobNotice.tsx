@@ -56,11 +56,15 @@ export function useJobNotice(projectId: string) {
       try {
         const response = await fetch(`/api/queue?projectId=${encodeURIComponent(projectId)}`);
         if (!response.ok || !alive) return;
-        const { jobs } = await response.json() as { jobs: FinishedJob[] };
-        const finished = wanted.map((id) => jobs.find((job) => job.id === id)).filter((job): job is FinishedJob => !!job && (job.status === "done" || job.status === "failed"));
+        const { jobs } = (await response.json()) as { jobs: FinishedJob[] };
+        const finished = wanted
+          .map((id) => jobs.find((job) => job.id === id))
+          .filter((job): job is FinishedJob => !!job && (job.status === "done" || job.status === "failed"));
         const next = noticeFor(finished);
         if (next && alive) setNotice(next);
-      } catch { /* A notice is never worth an error. */ }
+      } catch {
+        /* A notice is never worth an error. */
+      }
     };
     const stop = subscribeQueueEvents((event) => {
       if (!event.jobId || (event.projectId && event.projectId !== projectId)) return;
@@ -68,13 +72,24 @@ export function useJobNotice(projectId: string) {
       if (!ids.includes(event.jobId)) ids.push(event.jobId);
       if (!timer) timer = setTimeout(collect, GATHER_MS);
     });
-    return () => { alive = false; if (timer) clearTimeout(timer); stop(); };
+    return () => {
+      alive = false;
+      if (timer) clearTimeout(timer);
+      stop();
+    };
   }, [projectId]);
   const dismiss = useCallback(() => setNotice(null), []);
   return { notice, dismiss };
 }
 
-export function JobNotice({ notice, placeName, onOpen, onOpenJobs, onDismiss, kindLabel }: {
+export function JobNotice({
+  notice,
+  placeName,
+  onOpen,
+  onOpenJobs,
+  onDismiss,
+  kindLabel,
+}: {
   notice: Notice;
   placeName: (place: Place) => string | null;
   onOpen: (place: Place) => void;
@@ -88,14 +103,21 @@ export function JobNotice({ notice, placeName, onOpen, onOpenJobs, onDismiss, ki
   useEffect(() => {
     if (held) return;
     timer.current = setTimeout(onDismiss, NOTICE_MS);
-    return () => { if (timer.current) clearTimeout(timer.current); };
+    return () => {
+      if (timer.current) clearTimeout(timer.current);
+    };
   }, [notice, held, onDismiss]);
 
   const total = notice.done + notice.failed;
   const where = notice.place ? placeName(notice.place) : null;
-  const text = total === 1
-    ? (notice.failed ? t("notice.oneFailed", { kind: kindLabel(notice.type) }) : t("notice.oneDone", { kind: kindLabel(notice.type) }))
-    : notice.failed ? t("notice.manyFailed", { count: total, failed: notice.failed }) : t("notice.manyDone", { count: total });
+  const text =
+    total === 1
+      ? notice.failed
+        ? t("notice.oneFailed", { kind: kindLabel(notice.type) })
+        : t("notice.oneDone", { kind: kindLabel(notice.type) })
+      : notice.failed
+        ? t("notice.manyFailed", { count: total, failed: notice.failed })
+        : t("notice.manyDone", { count: total });
 
   return (
     <div
@@ -107,9 +129,31 @@ export function JobNotice({ notice, placeName, onOpen, onOpenJobs, onDismiss, ki
     >
       <span className={notice.failed ? "text-warn" : "text-ink"}>{text}</span>
       {where && <span className="text-ink-dim truncate max-w-[220px]">{where}</span>}
-      {notice.failed > 0
-        ? <button type="button" onClick={() => { onOpenJobs(); onDismiss(); }} className="px-2.5 py-1 rounded-full bg-surface-2 text-ink hover:bg-surface-2/70">{t("notice.openJobs")}</button>
-        : notice.place && <button type="button" onClick={() => { onOpen(notice.place!); onDismiss(); }} className="px-2.5 py-1 rounded-full bg-accent text-bg hover:bg-accent/90">{t("notice.open")}</button>}
+      {notice.failed > 0 ? (
+        <button
+          type="button"
+          onClick={() => {
+            onOpenJobs();
+            onDismiss();
+          }}
+          className="px-2.5 py-1 rounded-full bg-surface-2 text-ink hover:bg-surface-2/70"
+        >
+          {t("notice.openJobs")}
+        </button>
+      ) : (
+        notice.place && (
+          <button
+            type="button"
+            onClick={() => {
+              onOpen(notice.place!);
+              onDismiss();
+            }}
+            className="px-2.5 py-1 rounded-full bg-accent text-bg hover:bg-accent/90"
+          >
+            {t("notice.open")}
+          </button>
+        )
+      )}
       <button type="button" onClick={onDismiss} aria-label={t("notice.dismiss")} className="p-1 rounded-full text-ink-dim hover:text-ink">
         <Icon.close size={12} strokeWidth={ICON_STROKE} />
       </button>

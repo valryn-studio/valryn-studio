@@ -9,7 +9,7 @@ import { useT } from "@/src/i18n";
 /** Providers by the names the studio controls use; these are product names and stay as they are. */
 const PROVIDER_NAMES: Record<string, string> = { fal: "FAL.AI", local: "Local", modal: "Modal", runninghub: "RunningHub" };
 export function providerName(provider: string | null | undefined) {
-  return provider ? PROVIDER_NAMES[provider] ?? provider : null;
+  return provider ? (PROVIDER_NAMES[provider] ?? provider) : null;
 }
 
 /** "0:42", "12:05" or "1:02:05". */
@@ -26,7 +26,10 @@ function useElapsed(startedAt: string | null | undefined, running: boolean) {
   const seen = useRef<number | null>(null);
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
-    if (!running) { seen.current = null; return; }
+    if (!running) {
+      seen.current = null;
+      return;
+    }
     if (seen.current === null) seen.current = Date.now();
     const timer = window.setInterval(() => setNow(Date.now()), 1000);
     return () => window.clearInterval(timer);
@@ -34,7 +37,7 @@ function useElapsed(startedAt: string | null | undefined, running: boolean) {
   if (!running) return null;
   // SQLite's datetime('now') is UTC without a zone mark.
   const parsed = startedAt ? Date.parse(/[zZ]|[+-]\d\d:?\d\d$/.test(startedAt) ? startedAt : `${startedAt.replace(" ", "T")}Z`) : NaN;
-  const from = Number.isFinite(parsed) ? parsed : seen.current ?? now;
+  const from = Number.isFinite(parsed) ? parsed : (seen.current ?? now);
   return formatElapsed(now - from);
 }
 
@@ -45,12 +48,7 @@ export interface GeneratingCardProps {
   className?: string;
 }
 
-export function GeneratingCard({
-  job,
-  aspectRatio = "16:9",
-  onCancel,
-  className = "",
-}: GeneratingCardProps) {
+export function GeneratingCard({ job, aspectRatio = "16:9", onCancel, className = "" }: GeneratingCardProps) {
   const t = useT();
   const isImage = job.type === "image_generate";
   const isRunning = job.status === "running";
@@ -63,7 +61,7 @@ export function GeneratingCard({
   return (
     <div
       className={`group relative flex flex-col justify-between rounded-2xl overflow-hidden bg-surface-2/90 border border-hairline select-none transition-all ${frameClass(
-        aspectRatio
+        aspectRatio,
       )} ${className}`}
     >
       {/* Background ambient shimmer & pulse */}
@@ -94,18 +92,21 @@ export function GeneratingCard({
 
       {/* Center: Standard In-Progress Spinner */}
       <div className="relative z-10 flex-1 flex items-center justify-center pointer-events-none">
-        <Icon.spinner
-          size={28}
-          strokeWidth={ICON_STROKE}
-          className={`animate-spin ${isRunning ? "text-ink" : "text-ink-dim/70"}`}
-        />
+        <Icon.spinner size={28} strokeWidth={ICON_STROKE} className={`animate-spin ${isRunning ? "text-ink" : "text-ink-dim/70"}`} />
       </div>
 
       {/* Bottom Bar: Prompt Excerpt & Cancel Action */}
       <div className="relative z-10 flex items-center justify-between p-3 sm:p-4 gap-2 bg-gradient-to-t from-surface-1/90 via-surface-1/50 to-transparent">
         <p className="flex-1 min-w-0 flex items-center gap-2 text-xs text-ink-dim" title={job.prompt || fallback}>
           <span className={`truncate ${made ? "font-mono text-2xs" : "font-sans font-light"}`}>{made || fallback}</span>
-          {elapsed && <span className="flex-none font-mono text-2xs tabular-nums text-ink-faint" aria-label={t("generating.elapsed", { time: elapsed })}>{elapsed}</span>}
+          {elapsed && (
+            <span
+              className="flex-none font-mono text-2xs tabular-nums text-ink-faint"
+              aria-label={t("generating.elapsed", { time: elapsed })}
+            >
+              {elapsed}
+            </span>
+          )}
         </p>
 
         {onCancel && (
@@ -127,9 +128,7 @@ export function GeneratingCard({
       {/* Sleek bottom progress bar */}
       <div className="absolute bottom-0 inset-x-0 h-1 bg-surface-1/60 overflow-hidden">
         <div
-          className={`h-full bg-accent/80 transition-all duration-300 ${
-            isRunning ? "animate-pulse" : "opacity-40"
-          }`}
+          className={`h-full bg-accent/80 transition-all duration-300 ${isRunning ? "animate-pulse" : "opacity-40"}`}
           style={{ width: `${isRunning ? Math.max(5, percent) : 0}%` }}
         />
       </div>

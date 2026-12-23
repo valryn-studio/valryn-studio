@@ -3,13 +3,13 @@ import nodePath from "path";
 import { AsyncLocalStorage } from "async_hooks";
 import Database from "better-sqlite3";
 import { getDb } from "../db/connection";
-import { getShot, ShotWithMeta, ShotMode } from "../db/accessors/shots";
+import { getShot, ShotWithMeta, ShotMode } from "../project/shots";
 import { getProject, Project } from "../db/accessors/projects";
-import { AssetImage, getAssetImage, getAssetImages } from "../db/accessors/assets";
+import { AssetImage, getAssetImage, getAssetImages } from "../project/assets";
 import { projectModel } from "../project-fs/model";
 import { emitPromptDraft, PromptDraft, ResolvedAsset, LabelKind, AttachedMediaRef } from "./emitter";
 import crypto from "crypto";
-import { coerceAspectRatio, coerceVideoQuality, resolveDuration, resolveVideoDimensions } from "../comfy/dims";
+import { coerceAspectRatio, coerceVideoQuality, resolveDuration, resolveVideoDimensions } from "../../media/dims";
 import { resolveProjectMediaPath, isStoredProjectMediaPath, FOLDER_MEDIA_PREFIX } from "../media/paths";
 import { resolveBaseMode } from "../../prompt/shot-mode";
 import { RoutingSnapshot } from "../providers/routing";
@@ -27,11 +27,16 @@ const CHUNK = 1 << 20;
 
 function hashFileSync(file: string): string | null {
   let fd: number;
-  try { fd = fs.openSync(file, "r"); } catch { return null; }
+  try {
+    fd = fs.openSync(file, "r");
+  } catch {
+    return null;
+  }
   try {
     const hash = crypto.createHash("sha256");
     const buffer = Buffer.allocUnsafe(CHUNK);
-    for (let read = fs.readSync(fd, buffer, 0, CHUNK, null); read > 0; read = fs.readSync(fd, buffer, 0, CHUNK, null)) hash.update(buffer.subarray(0, read));
+    for (let read = fs.readSync(fd, buffer, 0, CHUNK, null); read > 0; read = fs.readSync(fd, buffer, 0, CHUNK, null))
+      hash.update(buffer.subarray(0, read));
     return hash.digest("hex");
   } catch {
     return null;
@@ -39,7 +44,6 @@ function hashFileSync(file: string): string | null {
     fs.closeSync(fd);
   }
 }
-
 
 /** A file's SHA-256, or null when it is missing or cannot be read (which no fingerprint check may pass). */
 export function computeFileFingerprint(diskPath: string): string | null {
@@ -162,7 +166,7 @@ function pickAssetStill(candidates: AssetImage[]): AssetImage[] {
 export function resolveAssetsForShot(
   shot: ShotWithMeta,
   db: Database.Database,
-  assetImageSelections?: Record<string, string[]>
+  assetImageSelections?: Record<string, string[]>,
 ): ResolvedAsset[] {
   const resolved: ResolvedAsset[] = [];
   const model = projectModel(shot.project_id, db);
@@ -200,10 +204,7 @@ export function resolveAssetsForShot(
 }
 
 /** A shot's Start and End frames: stored media paths inside this project. */
-export function resolveFrameAnchors(
-  shot: ShotWithMeta,
-  db: Database.Database
-): { start?: AssetImage | null; end?: AssetImage | null } {
+export function resolveFrameAnchors(shot: ShotWithMeta, db: Database.Database): { start?: AssetImage | null; end?: AssetImage | null } {
   const anchors = shot.intent?.frame_anchors;
   if (!anchors) return {};
   const model = projectModel(shot.project_id, db);
@@ -241,7 +242,7 @@ export function resolveShotInputs(
     /** The calling project. A copied project shares its source's ids, so the shot is looked up only here. */
     projectId?: string;
     db?: Database.Database;
-  } = {}
+  } = {},
 ): ShotResolvedInputs {
   const db = options.db || getDb();
 
@@ -299,7 +300,7 @@ export function finishShotInputs(
     aspect_ratio?: string;
     video_quality?: string;
     extraMediaReferences?: AttachedMediaRef[];
-  } = {}
+  } = {},
 ): ShotResolvedInputs {
   const { shot, project, assets, frameAnchors, mediaReferences, sceneAmbience } = resolved;
 
@@ -315,7 +316,7 @@ export function finishShotInputs(
     const hasMediaRefs = mediaReferences.some((r) => r.kind === "video" || r.kind === "audio");
     if (hasMediaRefs) {
       throw new Error(
-        "Video and audio references are only supported in References (Ref2VA) mode. Frame mode cannot accept video or audio conditioning."
+        "Video and audio references are only supported in References (Ref2VA) mode. Frame mode cannot accept video or audio conditioning.",
       );
     }
   }
@@ -336,8 +337,7 @@ export function finishShotInputs(
     video_quality: options.video_quality ? coerceVideoQuality(options.video_quality) : project.video_quality,
   };
   const dims = resolveVideoDimensions(outputProject.aspect_ratio, outputProject.video_quality);
-  const seed =
-    options.seed !== undefined && options.seed !== null ? options.seed : Math.floor(Math.random() * 1000000000);
+  const seed = options.seed !== undefined && options.seed !== null ? options.seed : Math.floor(Math.random() * 1000000000);
 
   const references: GenerationSnapshotMediaRef[] = [];
   for (const l of draft.ref_labels) {
@@ -397,7 +397,7 @@ export function buildShotGenerationSnapshot(
     operation_id?: string;
     cost?: { estimated_usd?: number | null; details?: string };
     guideAudio?: { generation_id: string; file_path: string } | null;
-  } = {}
+  } = {},
 ): GenerationSnapshot {
   const startPath = inputs.frameAnchors.start?.file_path || null;
   const endPath = inputs.frameAnchors.end?.file_path || null;
@@ -462,7 +462,8 @@ export function buildShotGenerationSnapshot(
 /** A project's registered name, for messages; the id alone when it is not registered. */
 function projectLabel(projectId: string, db?: Database.Database): string {
   try {
-    const row = (db || getDb()).prepare("SELECT name FROM project_roots WHERE project_id = ?").get(projectId) as { name: string } | undefined;
+    const row = (db || getDb()).prepare("SELECT name FROM project_roots WHERE project_id = ?").get(projectId) as
+      { name: string } | undefined;
     return row ? `"${row.name}" (${projectId})` : projectId;
   } catch {
     return projectId;
@@ -474,11 +475,19 @@ function projectLabel(projectId: string, db?: Database.Database): string {
  * project, the reference as the shot wrote it, and the project the path
  * points into, so an id shared with a copied project is visible as the cause.
  */
-function foreignReferenceError(what: string, filePath: string, projectId: string, written: string | null | undefined, db?: Database.Database): Error {
+function foreignReferenceError(
+  what: string,
+  filePath: string,
+  projectId: string,
+  written: string | null | undefined,
+  db?: Database.Database,
+): Error {
   const owner = filePath.startsWith(FOLDER_MEDIA_PREFIX) ? filePath.slice(FOLDER_MEDIA_PREFIX.length).split("/")[0] : "";
   const resolvedTo = owner && owner !== projectId ? ` in project ${projectLabel(owner, db)}` : " outside it";
   const as = written && written !== filePath ? `${written} -> ` : "";
-  return new Error(`Foreign project ${what} is not allowed in project ${projectLabel(projectId, db)}: ${as}${filePath} resolved${resolvedTo}.`);
+  return new Error(
+    `Foreign project ${what} is not allowed in project ${projectLabel(projectId, db)}: ${as}${filePath} resolved${resolvedTo}.`,
+  );
 }
 
 export function validateSnapshotInputs(snapshot: GenerationSnapshot, jobProjectId: string, db?: Database.Database): void {
@@ -501,9 +510,7 @@ export function validateSnapshotInputs(snapshot: GenerationSnapshot, jobProjectI
     if (ref.fingerprint) {
       const currentFp = computeFileFingerprint(resolved);
       if (currentFp !== ref.fingerprint) {
-        throw new Error(
-          `Reference file was modified after enqueue (fingerprint mismatch: ${ref.file_path})`
-        );
+        throw new Error(`Reference file was modified after enqueue (fingerprint mismatch: ${ref.file_path})`);
       }
     }
   }
@@ -563,7 +570,7 @@ export function validateSnapshotInputs(snapshot: GenerationSnapshot, jobProjectI
     const hasMediaRefs = snapshot.media.references.some((r) => r.kind === "video" || r.kind === "audio");
     if (hasMediaRefs) {
       throw new Error(
-        "Video and audio references are only supported in References (Ref2VA) mode. Frame mode cannot accept video or audio conditioning."
+        "Video and audio references are only supported in References (Ref2VA) mode. Frame mode cannot accept video or audio conditioning.",
       );
     }
   }

@@ -1,14 +1,23 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import { Chips } from "../ui/Chips";
 import { Dialog } from "../ui/Dialog";
 import { Icon, ICON_STROKE } from "../ui/icons";
+import { PlaceThumb } from "../ui/PlaceThumb";
 import { callOp } from "../ui/ops";
 import { subscribeQueueEvents } from "../ui/queue-state";
 import { useLanguage, useT, type MessageKey, uiLocale } from "@/src/i18n";
 import type { AgentCall, CallSubject } from "@/src/server/logs";
-import { ACTIVITY_FILTERS, activityOp, matchesFilter, rowPlace, type ActivityFilter, type ActivityOpName } from "./activity-ops";
+import {
+  ACTIVITY_FILTERS,
+  activityOp,
+  matchesFilter,
+  rowPlace,
+  subjectPlace,
+  type ActivityFilter,
+  type ActivityOpName,
+} from "./activity-ops";
 import type { Place } from "./places";
 
 export interface ActivityRow extends AgentCall {
@@ -27,7 +36,15 @@ export function collapseCalls(calls: AgentCall[]): ActivityRow[] {
   for (const call of calls) {
     const last = rows[rows.length - 1];
     const subject = JSON.stringify(call.subject);
-    if (last && last.op === call.op && lastSubject === subject && last.ok === call.ok && last.code === call.code && !last.check === !call.check && day(last.at) === day(call.at)) {
+    if (
+      last &&
+      last.op === call.op &&
+      lastSubject === subject &&
+      last.ok === call.ok &&
+      last.code === call.code &&
+      !last.check === !call.check &&
+      day(last.at) === day(call.at)
+    ) {
       last.count += 1;
       last.first_at = call.at;
     } else {
@@ -38,15 +55,28 @@ export function collapseCalls(calls: AgentCall[]): ActivityRow[] {
   return rows;
 }
 
-/** Rows under the day they were made on. */
-export function rowsByDay(rows: ActivityRow[]): ActivityRow[][] {
-  const days: ActivityRow[][] = [];
-  for (const row of rows) {
-    const current = days[days.length - 1];
-    if (current && day(current[0].at) === day(row.at)) current.push(row);
-    else days.push([row]);
+export interface ActivityGroupRows {
+  place: Place | null;
+  rows: ActivityRow[];
+}
+
+/**
+ * The calls of each day by what they were about, newest first: a shot worked
+ * on all morning is one group, however the calls on it were interleaved.
+ * Calls about no one place stay together too.
+ */
+export function groupsByDay(calls: AgentCall[], placeOf: (call: AgentCall) => Place | null): ActivityGroupRows[][] {
+  const days: Array<{ name: string; groups: Map<string, { place: Place | null; calls: AgentCall[] }> }> = [];
+  for (const call of calls) {
+    let current = days[days.length - 1];
+    if (!current || current.name !== day(call.at)) days.push((current = { name: day(call.at), groups: new Map() }));
+    const place = placeOf(call);
+    const key = JSON.stringify(place);
+    const group = current.groups.get(key);
+    if (group) group.calls.push(call);
+    else current.groups.set(key, { place, calls: [call] });
   }
-  return days;
+  return days.map((entry) => [...entry.groups.values()].map((group) => ({ place: group.place, rows: collapseCalls(group.calls) })));
 }
 
 function clock(iso: string): string {
@@ -65,7 +95,9 @@ function dayName(iso: string, language: string, t: Translate): string {
   if (when.toDateString() === now.toDateString()) return t("activity.today");
   if (when.toDateString() === yesterday.toDateString()) return t("activity.yesterday");
   return when.toLocaleDateString(language === "zh" ? "zh-CN" : "en-US", {
-    month: "long", day: "numeric", ...(when.getFullYear() === now.getFullYear() ? {} : { year: "numeric" }),
+    month: "long",
+    day: "numeric",
+    ...(when.getFullYear() === now.getFullYear() ? {} : { year: "numeric" }),
   });
 }
 
@@ -77,7 +109,11 @@ const UUID = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
  * name after whatever holds it, or how many of what. A bare id says nothing,
  * so it is left to the tooltip. `full` is what the pointer shows over it.
  */
-export function subjectText(subject: CallSubject | undefined, nameOf: (place: Place) => string | null, t: Translate): { text: string; full?: string } | null {
+export function subjectText(
+  subject: CallSubject | undefined,
+  nameOf: (place: Place) => string | null,
+  t: Translate,
+): { text: string; full?: string } | null {
   if (!subject) return null;
   const { kind, id, path, owner, count, name } = subject;
   const named = id && (kind === "shot" || kind === "scene" || kind === "asset") ? nameOf({ kind, id }) : null;
@@ -97,13 +133,22 @@ const READ_LIMIT = 500;
 
 /**
  * What the film agent changed in this project, newest first, read from
- * `list_activity` and grouped by day. A row names what the call does and what
- * it named, says when it was refused, and opens its place when it has one.
+ * `list_activity`: each day, then each shot, scene or reference worked on,
+ * under its picture. A row names what the call does, says when it was refused,
+ * and opens its place when it has one. Checks, which change nothing, wait
+ * behind their own filter.
  */
-export function ActivityPanel({ projectId, nameOf, onGo, onClose }: {
+export function ActivityPanel({
+  projectId,
+  nameOf,
+  thumbOf,
+  onGo,
+  onClose,
+}: {
   projectId: string;
   /** A shot, scene or reference by name, or null when it is no longer here. */
   nameOf: (place: Place) => string | null;
+  thumbOf?: (place: Place) => string | null;
   onGo: (place: Place) => void;
   onClose: () => void;
 }) {
@@ -111,7 +156,7 @@ export function ActivityPanel({ projectId, nameOf, onGo, onClose }: {
   const language = useLanguage();
   const [calls, setCalls] = useState<AgentCall[] | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [filter, setFilter] = useState<ActivityFilter>("all");
+  const [filter, setFilter] = useState<ActivityFilter>("changes");
 
   const load = useCallback(async () => {
     try {
@@ -130,12 +175,21 @@ export function ActivityPanel({ projectId, nameOf, onGo, onClose }: {
       if (event.projectId && event.projectId !== projectId) return;
       if (event.status !== "synced" && event.status !== "queued") return;
       if (pending) return;
-      pending = setTimeout(() => { pending = null; load(); }, REFRESH_MS);
+      pending = setTimeout(() => {
+        pending = null;
+        load();
+      }, REFRESH_MS);
     });
-    return () => { if (pending) clearTimeout(pending); stop(); };
+    return () => {
+      if (pending) clearTimeout(pending);
+      stop();
+    };
   }, [load, projectId]);
 
-  const days = useMemo(() => rowsByDay(collapseCalls((calls ?? []).filter((call) => matchesFilter(call, filter)))), [calls, filter]);
+  const days = groupsByDay(
+    (calls ?? []).filter((call) => matchesFilter(call, filter)),
+    (call) => subjectPlace(call.subject, (place) => nameOf(place) !== null),
+  );
   // A raw user agent (curl, PowerShell) names the tool, not the agent; only a caller that named itself heads the feed.
   const client = calls?.find((call) => call.named)?.client;
 
@@ -150,37 +204,97 @@ export function ActivityPanel({ projectId, nameOf, onGo, onClose }: {
       <div className="px-5 py-3 border-b border-hairline flex items-center gap-2.5 flex-none">
         <Icon.activity size={14} strokeWidth={ICON_STROKE} className="text-ink flex-none" />
         <span className="text-xs text-ink whitespace-nowrap">{t("activity.title")}</span>
-        {client && <span className="text-2xs text-ink-dim truncate" title={client}>{client}</span>}
-        <button type="button" onClick={onClose} aria-label={t("activity.close")} className="ml-auto p-1 rounded-full text-ink-dim hover:text-ink">
+        {client && (
+          <span className="text-2xs text-ink-dim truncate" title={client}>
+            {client}
+          </span>
+        )}
+        <button
+          type="button"
+          onClick={onClose}
+          aria-label={t("activity.close")}
+          className="ml-auto p-1 rounded-full text-ink-dim hover:text-ink"
+        >
           <Icon.close size={14} strokeWidth={ICON_STROKE} />
         </button>
       </div>
       <div className="px-5 pt-3 pb-1 flex-none">
-        <Chips label={t("activity.filter")} value={filter} onChange={setFilter}
-          options={ACTIVITY_FILTERS.map((value) => ({ value, label: t(`activity.filter.${value}`) }))} />
+        <Chips
+          label={t("activity.filter")}
+          value={filter}
+          onChange={setFilter}
+          options={ACTIVITY_FILTERS.map((value) => ({ value, label: t(`activity.filter.${value}`) }))}
+        />
       </div>
-      {error && <p role="alert" className="px-5 pt-2 text-2xs text-fail">{error}</p>}
+      {error && (
+        <p role="alert" className="px-5 pt-2 text-2xs text-fail">
+          {error}
+        </p>
+      )}
       <div className="flex-1 overflow-y-auto px-3 pb-4 select-text">
-        {calls && days.length === 0 && <p className="px-2 py-8 text-center text-2xs text-ink-dim">{t(calls.length ? "activity.noneFiltered" : "activity.none")}</p>}
-        {days.map((rows) => (
-          <section key={day(rows[0].at)}>
-            <h3 className="px-2 pt-4 pb-1.5 text-2xs text-ink-dim">{dayName(rows[0].at, language, t)}</h3>
-            <ol aria-label={dayName(rows[0].at, language, t)}>
-              {rows.map((row, index) => (
-                <ActivityItem key={`${row.at}-${index}`} row={row} nameOf={nameOf}
-                  showTime={index === 0 || clock(rows[index - 1].at) !== clock(row.at)}
-                  onGo={(place) => { onGo(place); onClose(); }} />
-              ))}
-            </ol>
-          </section>
-        ))}
+        {calls && days.length === 0 && (
+          <p className="px-2 py-8 text-center text-2xs text-ink-dim">{t(calls.length ? "activity.noneFiltered" : "activity.none")}</p>
+        )}
+        {days.map((groups) => {
+          const when = groups[0].rows[0].at;
+          return (
+            <section key={day(when)}>
+              <h3 className="px-2 pt-4 pb-1.5 text-2xs text-ink-dim">{dayName(when, language, t)}</h3>
+              <ol aria-label={dayName(when, language, t)} className="space-y-3">
+                {groups.map(({ place, rows }) => (
+                  <li key={place ? `${place.kind}:${"id" in place ? place.id : place.tab}` : "none"}>
+                    {place && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onGo(place);
+                          onClose();
+                        }}
+                        className="flex w-full items-center gap-2.5 rounded px-2 py-1 text-left hover:bg-surface-2/50"
+                      >
+                        <PlaceThumb
+                          src={thumbOf?.(place) ?? null}
+                          icon={place.kind === "shot" ? "shots" : place.kind === "scene" ? "scenes" : "assets"}
+                        />
+                        <span className="min-w-0 truncate text-xs font-medium text-ink">{nameOf(place)}</span>
+                      </button>
+                    )}
+                    <ol className={place ? "pl-[4.625rem]" : ""}>
+                      {rows.map((row, index) => (
+                        <ActivityItem
+                          key={`${row.at}-${index}`}
+                          row={row}
+                          nameOf={nameOf}
+                          grouped={place !== null}
+                          showTime={index === 0 || clock(rows[index - 1].at) !== clock(row.at)}
+                          onGo={(target) => {
+                            onGo(target);
+                            onClose();
+                          }}
+                        />
+                      ))}
+                    </ol>
+                  </li>
+                ))}
+              </ol>
+            </section>
+          );
+        })}
       </div>
     </Dialog>
   );
 }
 
-function ActivityItem({ row, showTime, nameOf, onGo }: {
+function ActivityItem({
+  row,
+  grouped,
+  showTime,
+  nameOf,
+  onGo,
+}: {
   row: ActivityRow;
+  /** Under its place's own heading, so only a file is left to name. */
+  grouped: boolean;
   /** A minute several rows share is written on the first of them only. */
   showTime: boolean;
   nameOf: (place: Place) => string | null;
@@ -189,7 +303,11 @@ function ActivityItem({ row, showTime, nameOf, onGo }: {
   const t = useT();
   const known = activityOp(row.op);
   const RowIcon = Icon[known?.icon ?? "activity"];
-  const subject = subjectText(row.subject, nameOf, t);
+  const subject = !grouped
+    ? subjectText(row.subject, nameOf, t)
+    : row.subject?.kind === "file" && row.subject.path
+      ? { text: basename(row.subject.path), full: row.subject.path }
+      : null;
   const place = rowPlace(row, (candidate) => nameOf(candidate) !== null);
   const bareId = !subject && row.subject?.kind === "unknown" ? row.subject.name : undefined;
   const body = (
@@ -197,28 +315,62 @@ function ActivityItem({ row, showTime, nameOf, onGo }: {
       <RowIcon size={14} strokeWidth={ICON_STROKE} className="mt-px flex-none text-ink-dim" aria-hidden />
       <span className="min-w-0 flex-1">
         <span className="flex items-center gap-1.5">
-          <span className={`truncate text-xs text-ink ${known ? "" : "font-mono"}`} title={[row.op, bareId, row.client].filter(Boolean).join("\n")}>
+          <span
+            className={`truncate text-xs text-ink ${known ? "" : "font-mono"}`}
+            title={[row.op, bareId, row.client].filter(Boolean).join("\n")}
+          >
             {known ? t(`activity.op.${row.op as ActivityOpName}`) : row.op}
           </span>
           {row.count > 1 && (
-            <span className="flex-none rounded-full bg-surface-2 px-1.5 text-2xs tabular-nums text-ink-dim"
-              title={t("activity.repeated", { count: row.count, from: clock(row.first_at), to: clock(row.at) })}>×{row.count}</span>
+            <span
+              className="flex-none rounded-full bg-surface-2 px-1.5 text-2xs tabular-nums text-ink-dim"
+              title={t("activity.repeated", { count: row.count, from: clock(row.first_at), to: clock(row.at) })}
+            >
+              ×{row.count}
+            </span>
           )}
-          {row.check && <span className="flex-none rounded-full border border-hairline px-1.5 text-2xs text-ink-dim">{t("activity.dryRun")}</span>}
+          {row.check && (
+            <span className="flex-none rounded-full border border-hairline px-1.5 text-2xs text-ink-dim">{t("activity.dryRun")}</span>
+          )}
         </span>
-        {subject && <span className="block truncate text-2xs leading-4 text-ink-dim" title={subject.full}>{subject.text}</span>}
-        {!row.ok && <span className="block text-2xs leading-4 text-warn">{!row.code || row.code === "refused" ? t("activity.refusedBare") : t("activity.refused", { code: row.code })}</span>}
+        {subject && (
+          <span className="block truncate text-2xs leading-4 text-ink-dim" title={subject.full}>
+            {subject.text}
+          </span>
+        )}
+        {!row.ok && (
+          <span className="block text-2xs leading-4 text-warn">
+            {!row.code || row.code === "refused" ? t("activity.refusedBare") : t("activity.refused", { code: row.code })}
+          </span>
+        )}
       </span>
-      {place && <Icon.arrowRight size={12} strokeWidth={ICON_STROKE} className="mt-0.5 flex-none text-ink-dim opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100" aria-hidden />}
-      <time dateTime={row.at} title={new Date(row.at).toLocaleString(uiLocale())} className="w-9 flex-none text-right text-2xs leading-4 tabular-nums text-ink-dim">{showTime ? clock(row.at) : ""}</time>
+      {place && (
+        <Icon.arrowRight
+          size={12}
+          strokeWidth={ICON_STROKE}
+          className="mt-0.5 flex-none text-ink-dim opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100"
+          aria-hidden
+        />
+      )}
+      <time
+        dateTime={row.at}
+        title={new Date(row.at).toLocaleString(uiLocale())}
+        className="w-9 flex-none text-right text-2xs leading-4 tabular-nums text-ink-dim"
+      >
+        {showTime ? clock(row.at) : ""}
+      </time>
     </>
   );
   const className = "group flex w-full items-start gap-2.5 rounded px-2 py-1.5 text-left hover:bg-surface-2/50";
   return (
     <li>
-      {place
-        ? <button type="button" onClick={() => onGo(place)} className={`${className} cursor-pointer`}>{body}</button>
-        : <div className={className}>{body}</div>}
+      {place ? (
+        <button type="button" onClick={() => onGo(place)} className={`${className} cursor-pointer`}>
+          {body}
+        </button>
+      ) : (
+        <div className={className}>{body}</div>
+      )}
     </li>
   );
 }

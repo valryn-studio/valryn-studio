@@ -16,7 +16,7 @@ import {
   snapFrameLength,
   VIDEO_QUALITIES,
   H3_VIDEO_QUALITIES,
-} from "../src/server/comfy/dims";
+} from "../src/media/dims";
 
 /** The vendor workflow's ComfyMathExpression, transcribed as the oracle. */
 function vendorExpression(durationS: number): number {
@@ -137,9 +137,7 @@ describe("duration", () => {
 */
 describe("quality and aspect coercion with nothing supplied", () => {
   it("falls back to the default tier for null, undefined and empty input", async () => {
-    const { coerceImageQuality, coerceVideoQuality, coerceAspectRatio } = await import(
-      "../src/server/comfy/dims"
-    );
+    const { coerceImageQuality, coerceVideoQuality, coerceAspectRatio } = await import("../src/media/dims");
     for (const empty of [null, undefined, ""]) {
       expect(coerceImageQuality(empty as any)).toBe("1080p");
       expect(coerceVideoQuality(empty as any)).toBe("768p");
@@ -148,7 +146,7 @@ describe("quality and aspect coercion with nothing supplied", () => {
   });
 
   it("keeps a supported value and rejects an unsupported one", async () => {
-    const { coerceImageQuality, coerceVideoQuality } = await import("../src/server/comfy/dims");
+    const { coerceImageQuality, coerceVideoQuality } = await import("../src/media/dims");
     expect(coerceImageQuality("2K")).toBe("2K");
     expect(coerceImageQuality("720p")).toBe("1080p");
     expect(coerceVideoQuality("1080p")).toBe("1080p");

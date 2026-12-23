@@ -1,7 +1,7 @@
-import { lineUnits } from '../media/transcript';
-import { FILM_FPS } from './edit-assembly';
-import type { Cue } from './media-helpers';
-import type { Timeline, TimelineCue, TimelineItem } from './cut';
+import { lineUnits } from "../media/transcript";
+import { FILM_FPS } from "./film-fps";
+import type { Cue } from "./media-helpers";
+import type { Timeline, TimelineCue, TimelineItem } from "./cut";
 
 /*
   Subtitle lines follow what they belong to. Nothing is stored for it: a line
@@ -16,9 +16,9 @@ const snap = (seconds: number) => Math.round(seconds * FILM_FPS) / FILM_FPS;
 /** A line may start this far before the cut it belongs after. */
 const LEAD = 2 * FRAME + 1e-6;
 
-export type SpokenCue = Pick<TimelineCue, 'id' | 'kind' | 'path' | 'start_s' | 'play_s' | 'in_s' | 'language' | 'text'>;
+export type SpokenCue = Pick<TimelineCue, "id" | "kind" | "path" | "start_s" | "play_s" | "in_s" | "language" | "text">;
 
-export const isSpoken = (cue: Pick<TimelineCue, 'kind'>) => cue.kind === 'narration' || cue.kind === 'dialogue';
+export const isSpoken = (cue: Pick<TimelineCue, "kind">) => cue.kind === "narration" || cue.kind === "dialogue";
 
 /** What is said in the cut, for telling whose a line is. */
 export interface Speech {
@@ -28,10 +28,10 @@ export interface Speech {
   cue: (cue: SpokenCue) => string | undefined;
 }
 
-type Placement = Pick<Timeline, 'items' | 'cues' | 'total_s'>;
+type Placement = Pick<Timeline, "items" | "cues" | "total_s">;
 
 const says = (words: string[], text: string | undefined) =>
-  !!text && words.length > 0 && ` ${lineUnits(text).join(' ')} `.includes(` ${words.join(' ')} `);
+  !!text && words.length > 0 && ` ${lineUnits(text).join(" ")} `.includes(` ${words.join(" ")} `);
 
 /** When a line starts, for finding what plays under it: a little into it, so one a frame early is not the shot before's. */
 const under = (line: Cue) => line.start + Math.min(LEAD, (line.end - line.start) / 2);
@@ -46,11 +46,21 @@ function itemUnder(line: Cue, items: TimelineItem[]): TimelineItem | null {
  * spoken shot both play under it, the shot owns it when only the shot says its
  * words; otherwise the cue does.
  */
-export function ownerOf(line: Cue, timeline: Placement, languages: Array<string | null>, speech: Speech): { cue: SpokenCue } | { item: TimelineItem } | null {
+export function ownerOf(
+  line: Cue,
+  timeline: Placement,
+  languages: Array<string | null>,
+  speech: Speech,
+): { cue: SpokenCue } | { item: TimelineItem } | null {
   const at = under(line);
   const item = itemUnder(line, timeline.items);
-  const cues = timeline.cues.filter((cue) => isSpoken(cue) && (!cue.language || languages.includes(null) || languages.includes(cue.language))
-    && cue.start_s <= at && at < cue.start_s + cue.play_s);
+  const cues = timeline.cues.filter(
+    (cue) =>
+      isSpoken(cue) &&
+      (!cue.language || languages.includes(null) || languages.includes(cue.language)) &&
+      cue.start_s <= at &&
+      at < cue.start_s + cue.play_s,
+  );
   const words = lineUnits(line.text);
   const cue = cues.find((entry) => says(words, speech.cue(entry))) ?? cues[0];
   if (cue && item?.item_id && !says(words, speech.cue(cue)) && says(words, speech.items.get(item.item_id))) return { item };
@@ -58,7 +68,12 @@ export function ownerOf(line: Cue, timeline: Placement, languages: Array<string 
 }
 
 /** A stretch of a file on the film: where it starts and how long it plays, where in the file it starts, and its speed. */
-interface Span { start: number; play: number; from: number; speed: number }
+interface Span {
+  start: number;
+  play: number;
+  from: number;
+  speed: number;
+}
 
 function itemSpan(item: TimelineItem): Span {
   const edit = item.edit as { in_s?: number; speed?: number; freeze_s?: number };
@@ -78,13 +93,18 @@ const whole = (was: Span, now: Span) => Math.abs(was.from - now.from) < 1e-6 && 
 /** A line at the same place in the file on another stretch of it, cut to what plays; null when nearly none of it does. */
 function carried(line: Cue, was: Span, now: Span): Cue | null {
   const film = (at: number) => now.start + (was.from + (at - was.start) * was.speed - now.from) / now.speed;
-  const start = film(line.start), end = film(line.end);
+  const start = film(line.start),
+    end = film(line.end);
   const ends = now.start + now.play;
   if (end <= now.start + FRAME || start >= ends - FRAME) return null;
   // Only an end that lost film is cut there; a line that ran past its owner before still may.
   const losesHead = now.from > was.from + 1e-6;
   const losesTail = now.from + now.play * now.speed < was.from + was.play * was.speed - 1e-6;
-  return { ...line, start: snap(losesHead ? Math.max(now.start, start) : Math.max(0, start)), end: snap(losesTail ? Math.min(ends, end) : end) };
+  return {
+    ...line,
+    start: snap(losesHead ? Math.max(now.start, start) : Math.max(0, start)),
+    end: snap(losesTail ? Math.min(ends, end) : end),
+  };
 }
 
 /** A line whose owner was at `was` and is now at `now` (the halves of a split, the first first); null when its words no longer play. */
@@ -102,36 +122,53 @@ function follow(line: Cue, was: Span, now: Span[]): Cue | null {
  * removed: those of a deleted item, and of speech trimmed away. A line whose
  * cue was deleted stays over its picture: the cue is as often being replaced.
  */
-export function followEdit(lines: Cue[], edit: { before: Placement; after: Placement; languages: Array<string | null>; speech: Speech }): { lines: Cue[]; removed: Cue[] } {
+export function followEdit(
+  lines: Cue[],
+  edit: { before: Placement; after: Placement; languages: Array<string | null>; speech: Speech },
+): { lines: Cue[]; removed: Cue[] } {
   const { before, after, languages, speech } = edit;
-  const kept: Cue[] = [], removed: Cue[] = [];
+  const kept: Cue[] = [],
+    removed: Cue[] = [];
   const oldItems = new Set(before.items.map((item) => item.item_id));
   const oldCues = new Set(before.cues.map((cue) => cue.id));
   for (const line of lines) {
     const owner = ownerOf(line, before, languages, speech);
-    let item = owner && 'item' in owner ? owner.item : null;
+    let item = owner && "item" in owner ? owner.item : null;
     let orphan = false;
-    if (owner && 'cue' in owner) {
+    if (owner && "cue" in owner) {
       const { cue } = owner;
       const own = after.cues.find((entry) => entry.id === cue.id);
       if (own) {
-        const halves = after.cues.filter((entry) => !oldCues.has(entry.id) && entry.path === cue.path && entry.kind === cue.kind && entry.language === cue.language);
+        const halves = after.cues.filter(
+          (entry) => !oldCues.has(entry.id) && entry.path === cue.path && entry.kind === cue.kind && entry.language === cue.language,
+        );
         const moved = follow(line, cueSpan(cue), [own, ...halves].map(cueSpan));
-        if (moved) kept.push(moved); else removed.push(line);
+        if (moved) kept.push(moved);
+        else removed.push(line);
         continue;
       }
       item = itemUnder(line, before.items);
       orphan = true;
     }
     // After the film, or before anything: it keeps its distance from the film's end.
-    if (!item) { kept.push(line.start >= before.total_s - 1e-6 ? shifted(line, after.total_s - before.total_s) : line); continue; }
+    if (!item) {
+      kept.push(line.start >= before.total_s - 1e-6 ? shifted(line, after.total_s - before.total_s) : line);
+      continue;
+    }
     const own = after.items.find((entry) => entry.item_id === item!.item_id);
     const pieces = item.path === null ? [] : after.items.filter((entry) => !oldItems.has(entry.item_id) && entry.path === item!.path);
     const now = [...(own ? [own] : []), ...pieces];
-    if (!now.length) { if (orphan) kept.push(line); else removed.push(line); continue; }
+    if (!now.length) {
+      if (orphan) kept.push(line);
+      else removed.push(line);
+      continue;
+    }
     const speaks = !!item.item_id && speech.items.has(item.item_id) && !orphan;
     // A line over a shot that says nothing is on the picture, not in the file: a trim leaves it where it was on the shot.
-    const onPicture = !!own && !pieces.length && (item.kind !== 'shot' || own.path !== item.path || (!speaks && itemSpan(own).speed === itemSpan(item).speed));
+    const onPicture =
+      !!own &&
+      !pieces.length &&
+      (item.kind !== "shot" || own.path !== item.path || (!speaks && itemSpan(own).speed === itemSpan(item).speed));
     const moved = onPicture ? shifted(line, own.start_s - item.start_s) : follow(line, itemSpan(item), now.map(itemSpan));
     if (moved) kept.push(moved);
     else if (speaks || (!own && !orphan)) removed.push(line);
@@ -145,10 +182,21 @@ export function followEdit(lines: Cue[], edit: { before: Placement; after: Place
   or a word) with the time each is said, and the lines' units, aligned in order.
 */
 
-export interface SpokenUnit { unit: string; from: number; to: number; measured: boolean; source: string }
+export interface SpokenUnit {
+  unit: string;
+  from: number;
+  to: number;
+  measured: boolean;
+  source: string;
+}
 
 /** A heard segment on the film's clock, with its words' own times where the transcript has them. */
-export interface Heard { start: number; end: number; text: string; words?: Array<{ start: number; end: number; text: string }> }
+export interface Heard {
+  start: number;
+  end: number;
+  text: string;
+  words?: Array<{ start: number; end: number; text: string }>;
+}
 
 const CJK_UNIT = /^[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]$/u;
 /** A unit's share of the time it is said in: a Chinese character about two letters. */
@@ -176,11 +224,19 @@ function spread(units: string[], from: number, to: number) {
 export function spokenUnits(text: string, span: { start: number; end: number }, heard: Heard[], source: string): SpokenUnit[] {
   const written = lineUnits(text);
   if (!written.length) return [];
-  const said = heard.flatMap((segment) => segment.words?.length
-    ? segment.words.flatMap((word) => spread(lineUnits(word.text), word.start, word.end))
-    : spread(lineUnits(segment.text), segment.start, segment.end));
-  const pairs = said.length ? alignUnits(written, said.map((unit) => unit.unit)) : null;
-  if (!pairs || pairs.length < written.length / 2) return spread(written, span.start, span.end).map((unit) => ({ ...unit, measured: false, source }));
+  const said = heard.flatMap((segment) =>
+    segment.words?.length
+      ? segment.words.flatMap((word) => spread(lineUnits(word.text), word.start, word.end))
+      : spread(lineUnits(segment.text), segment.start, segment.end),
+  );
+  const pairs = said.length
+    ? alignUnits(
+        written,
+        said.map((unit) => unit.unit),
+      )
+    : null;
+  if (!pairs || pairs.length < written.length / 2)
+    return spread(written, span.start, span.end).map((unit) => ({ ...unit, measured: false, source }));
   const out: SpokenUnit[] = [];
   // Words the recognizer wrote another way share the time between those it wrote the same.
   const between = (from: number, to: number, start: number, end: number) => {
@@ -213,7 +269,10 @@ export function alignUnits(a: string[], b: string[]): Array<[number, number]> | 
       const down = k === -d || (k !== d && reach[mid + k - 1] < reach[mid + k + 1]);
       let x = down ? reach[mid + k + 1] : reach[mid + k - 1] + 1;
       let y = x - k;
-      while (x < a.length && y < b.length && a[x] === b[y]) { x++; y++; }
+      while (x < a.length && y < b.length && a[x] === b[y]) {
+        x++;
+        y++;
+      }
       reach[mid + k] = x;
       if (x < a.length || y < b.length) continue;
       const pairs: Array<[number, number]> = [];
@@ -222,18 +281,34 @@ export function alignUnits(a: string[], b: string[]): Array<[number, number]> | 
         const at = (diagonal: number) => trace[depth][diagonal + depth + 1];
         const diagonal = x - y;
         const previous = diagonal === -depth || (diagonal !== depth && at(diagonal - 1) < at(diagonal + 1)) ? diagonal + 1 : diagonal - 1;
-        const fromX = at(previous), fromY = fromX - previous;
-        while (x > fromX && y > fromY) { x--; y--; pairs.push([x, y]); }
-        x = fromX; y = fromY;
+        const fromX = at(previous),
+          fromY = fromX - previous;
+        while (x > fromX && y > fromY) {
+          x--;
+          y--;
+          pairs.push([x, y]);
+        }
+        x = fromX;
+        y = fromY;
       }
-      while (x > 0 && y > 0) { x--; y--; pairs.push([x, y]); }
+      while (x > 0 && y > 0) {
+        x--;
+        y--;
+        pairs.push([x, y]);
+      }
       return pairs.reverse();
     }
   }
   return null;
 }
 
-export interface SaidLine { index: number; from: number; to: number; measured: boolean; sources: string[] }
+export interface SaidLine {
+  index: number;
+  from: number;
+  to: number;
+  measured: boolean;
+  sources: string[];
+}
 
 /**
  * When each line's words are said, for the lines at least half of whose words
@@ -248,19 +323,35 @@ export function whenSaid(lines: Cue[], speech: SpokenUnit[]): SaidLine[] | null 
   const left = new Map<string, number>();
   for (const { unit } of said) left.set(unit, (left.get(unit) ?? 0) + 1);
   let shared = 0;
-  for (const { unit } of units) if (left.get(unit)) { shared++; left.set(unit, left.get(unit)! - 1); }
+  for (const { unit } of units)
+    if (left.get(unit)) {
+      shared++;
+      left.set(unit, left.get(unit)! - 1);
+    }
   // Common words alone share less than this.
   if (shared < units.length / 3) return null;
-  const pairs = alignUnits(units.map((entry) => entry.unit), said.map((entry) => entry.unit));
+  const pairs = alignUnits(
+    units.map((entry) => entry.unit),
+    said.map((entry) => entry.unit),
+  );
   if (!pairs) return null;
   const found = new Map<number, SpokenUnit[]>();
   for (const [a, b] of pairs) {
     const line = units[a].index;
-    if (found.has(line)) found.get(line)!.push(said[b]); else found.set(line, [said[b]]);
+    if (found.has(line)) found.get(line)!.push(said[b]);
+    else found.set(line, [said[b]]);
   }
   return written.flatMap((line, index) => {
     const heard = found.get(index);
     if (!heard || heard.length < line.length / 2) return [];
-    return [{ index, from: heard[0].from, to: Math.max(...heard.map((unit) => unit.to)), measured: heard.every((unit) => unit.measured), sources: [...new Set(heard.map((unit) => unit.source))] }];
+    return [
+      {
+        index,
+        from: heard[0].from,
+        to: Math.max(...heard.map((unit) => unit.to)),
+        measured: heard.every((unit) => unit.measured),
+        sources: [...new Set(heard.map((unit) => unit.source))],
+      },
+    ];
   });
 }

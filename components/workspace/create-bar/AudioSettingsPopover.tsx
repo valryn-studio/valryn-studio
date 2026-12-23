@@ -1,5 +1,5 @@
 import React from "react";
-import { AUDIO_GENERATION } from "@/src/server/providers/fixtures";
+import { AUDIO_GENERATION } from "@/src/providers/fixtures";
 import { Segmented } from "./Segmented";
 import { IntegerInput } from "../../ui/IntegerInput";
 import type { MessageKey } from "@/src/i18n";
@@ -7,7 +7,12 @@ import { t } from "@/src/i18n";
 
 export type AudioCreateKind = "speech" | "voice" | "music" | "sfx";
 
-const AUDIO_KIND_KEYS: Record<AudioCreateKind, MessageKey> = { speech: "audioKind.speech", voice: "audioKind.voice", music: "audioKind.music", sfx: "audioKind.sfx" };
+const AUDIO_KIND_KEYS: Record<AudioCreateKind, MessageKey> = {
+  speech: "audioKind.speech",
+  voice: "audioKind.voice",
+  music: "audioKind.music",
+  sfx: "audioKind.sfx",
+};
 
 export const AUDIO_KINDS = Object.keys(AUDIO_KIND_KEYS) as AudioCreateKind[];
 
@@ -34,7 +39,6 @@ export function AudioSettingsPopover({
   onDurationChange,
   seed,
   onSeedChange,
-  priceText,
 }: {
   kind: AudioCreateKind;
   onKindChange: (kind: AudioCreateKind) => void;
@@ -50,7 +54,6 @@ export function AudioSettingsPopover({
   onDurationChange: (seconds: number) => void;
   seed: string;
   onSeedChange: (value: string) => void;
-  priceText: string;
 }) {
   const config = kind === "music" || kind === "sfx" ? AUDIO_GENERATION[kind] : null;
   const [min, fixtureMax] = config ? config.fixture.supportedParams.durationRangeS! : [0, 0];
@@ -74,11 +77,6 @@ export function AudioSettingsPopover({
           onChange={(value) => onInstrumentalChange(value === "instrumental")}
         />
       )}
-
-      <div className="px-2 py-1.5 rounded-lg bg-surface-1 text-xs text-ink-dim flex items-center justify-between border border-hairline">
-        <span>{t("createBar.price")}</span>
-        <span className="text-ink font-medium">{priceText}</span>
-      </div>
 
       {config && !promptOnly && (
         <div className="space-y-1.5 px-0.5 pt-0.5">

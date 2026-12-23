@@ -56,9 +56,9 @@ jobs:
         shell: pwsh
         run: |
           $pin = (Get-Content config/models.json -Raw | ConvertFrom-Json).host_models | Where-Object { $_.id -eq "deep-filter-win32-x64" }
-          New-Item -ItemType Directory -Force deep-filter | Out-Null
-          Invoke-WebRequest "https://github.com/$($pin.repo)/releases/download/$($pin.revision)/$($pin.repo_path)" -OutFile deep-filter/deep-filter.exe
-          $actual = (Get-FileHash deep-filter/deep-filter.exe -Algorithm SHA256).Hash.ToLower()
+          New-Item -ItemType Directory -Force bundled/deep-filter | Out-Null
+          Invoke-WebRequest "https://github.com/$($pin.repo)/releases/download/$($pin.revision)/$($pin.repo_path)" -OutFile bundled/deep-filter/deep-filter.exe
+          $actual = (Get-FileHash bundled/deep-filter/deep-filter.exe -Algorithm SHA256).Hash.ToLower()
           if ($actual -ne $pin.sha256) { throw "deep-filter sha256 $actual, expected $($pin.sha256)" }
 
       - name: Fetch yt-dlp (its newest release, checked against its SHA2-256SUMS)

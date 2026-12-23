@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { coerceImageRoleOrDefault } from "../src/server/db/accessors/assets";
+import { coerceImageRoleOrDefault } from "../src/server/project/assets";
 
 it("keeps character framings for characters and files everything else as a view", () => {
   expect(coerceImageRoleOrDefault("face", "character")).toBe("face");

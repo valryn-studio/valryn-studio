@@ -12,11 +12,7 @@ export type ImageRole = "face" | "body" | "full" | "view";
  * is what the Unassigned library is, and a still that looks filed when it is not
  * is the auto-named-asset problem in miniature.
  */
-export function formatImageLabel(
-  assetName?: string | null,
-  _role?: string | null,
-  label?: string | null
-): string {
+export function formatImageLabel(assetName?: string | null, _role?: string | null, label?: string | null): string {
   if (!assetName) return label || t("media.unassigned");
   return label ? t("media.assetLabel", { asset: assetName, label }) : assetName;
 }
@@ -28,11 +24,19 @@ export const CAMERA_FRAMING_OPTIONS = ["Wide", "Medium-Wide", "Medium", "Close-u
 export const CAMERA_MOVEMENT_OPTIONS = ["Static", "Follow", "Push In", "Pull Out", "Pan"] as const;
 
 const FRAMING_KEYS: Record<string, MessageKey> = {
-  Wide: "framing.wide", "Medium-Wide": "framing.mediumWide", Medium: "framing.medium", "Close-up": "framing.closeUp",
-  "Over-the-Shoulder": "framing.overShoulder", "Full Body": "framing.fullBody",
+  Wide: "framing.wide",
+  "Medium-Wide": "framing.mediumWide",
+  Medium: "framing.medium",
+  "Close-up": "framing.closeUp",
+  "Over-the-Shoulder": "framing.overShoulder",
+  "Full Body": "framing.fullBody",
 };
 const MOVEMENT_KEYS: Record<string, MessageKey> = {
-  Static: "movement.static", Follow: "movement.follow", "Push In": "movement.pushIn", "Pull Out": "movement.pullOut", Pan: "movement.pan",
+  Static: "movement.static",
+  Follow: "movement.follow",
+  "Push In": "movement.pushIn",
+  "Pull Out": "movement.pullOut",
+  Pan: "movement.pan",
 };
 
 /**

@@ -1,10 +1,10 @@
-import { createScene } from "../src/server/db/accessors/scenes";
+import { createScene } from "../src/server/project/scenes";
 import { beforeEach, afterEach, describe, expect, it, vi } from "vitest";
 import Database from "better-sqlite3";
 import { migrate } from "../src/server/db/migrate";
 import { createProject, readProjectJson, stageFile } from "./helpers/project";
-import { createAsset, createAssetImage, getAssetImages, setAssetFavoriteMedia } from "../src/server/db/accessors/assets";
-import { attachAssetToShot, createShot, getShot } from "../src/server/db/accessors/shots";
+import { createAsset, createAssetImage, getAssetImages, setAssetFavoriteMedia } from "../src/server/project/assets";
+import { attachAssetToShot, createShot, getShot } from "../src/server/project/shots";
 import { resolveAssetsForShot } from "../src/server/prompt/snapshot";
 import { projectModel } from "../src/server/project-fs/model";
 
@@ -67,26 +67,24 @@ describe("which still a whole-asset attachment sends", () => {
   });
 });
 
-describe("automatic favorite", () => {
-  const favorites = () => getAssetImages(assetId, db).filter((image) => image.is_favorite).map((image) => image.id);
+describe("the favorite is chosen, never set", () => {
+  const favorites = () =>
+    getAssetImages(assetId, db)
+      .filter((image) => image.is_favorite)
+      .map((image) => image.id);
   const favoriteFile = () => {
     const folder = projectModel(projectId, db)!.assets.find((asset) => asset.id === assetId)!.folder;
     return readProjectJson(projectId, `${folder}/character.json`, db).favorite;
   };
 
-  it("favorites a new still only when the asset has no favorite", () => {
+  it("leaves an asset without a favorite when stills land in it, and keeps the one the user chose", () => {
     const first = still("first");
     still("second");
+    expect(favorites()).toEqual([]);
+    expect(favoriteFile()).toBeUndefined();
+    setAssetFavoriteMedia(assetId, first.id, "image", true, db);
+    still("third");
     expect(favorites()).toEqual([first.id]);
     expect(favoriteFile()).toBe(first.file_path.split("/").slice(-2).join("/"));
-  });
-
-  it("lets the next still become the favorite after the user clears it", () => {
-    const first = still("first");
-    setAssetFavoriteMedia(assetId, first.id, "image", false, db);
-    expect(favoriteFile()).toBeUndefined();
-    const second = still("second");
-    expect(favorites()).toEqual([second.id]);
-    expect(favoriteFile()).toBe(second.file_path.split("/").slice(-2).join("/"));
   });
 });

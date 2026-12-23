@@ -34,10 +34,7 @@ export function computePosterSeekSec(durationS?: number): number {
 /**
  * Extract a single JPEG poster frame from a video using ffmpeg.
  */
-export async function extractVideoThumbnail(
-  filePath: string,
-  durationS?: number
-): Promise<string | null> {
+export async function extractVideoThumbnail(filePath: string, durationS?: number): Promise<string | null> {
   const thumbPath = thumbnailPathFor(filePath);
   if (!thumbPath) return null;
   try {
@@ -49,15 +46,13 @@ export async function extractVideoThumbnail(
       await execFileAsync(
         ffmpegPath(),
         ["-y", "-ss", seekSec.toString(), "-i", absVideoPath, "-frames:v", "1", "-update", "1", absThumbPath],
-        { timeout: 30_000 }
+        { timeout: 30_000 },
       );
     } catch {
       // Fallback: seek to beginning (0s) if the video is very short
-      await execFileAsync(
-        ffmpegPath(),
-        ["-y", "-ss", "0", "-i", absVideoPath, "-frames:v", "1", "-update", "1", absThumbPath],
-        { timeout: 30_000 }
-      );
+      await execFileAsync(ffmpegPath(), ["-y", "-ss", "0", "-i", absVideoPath, "-frames:v", "1", "-update", "1", absThumbPath], {
+        timeout: 30_000,
+      });
     }
     return fs.existsSync(absThumbPath) ? thumbPath : null;
   } catch (err) {

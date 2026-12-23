@@ -1,12 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import Database from "better-sqlite3";
 import { getSchemaSql } from "../src/server/db/migrate";
-import {
-  listProviders,
-  resolveOperationRouting,
-  deriveJobOperationalState,
-  setRememberedProvider,
-} from "../src/server/providers/routing";
+import { listProviders, resolveOperationRouting, deriveJobOperationalState, setRememberedProvider } from "../src/server/providers/routing";
 import { enqueueVideoMatte } from "../src/server/queue/intake";
 import { JobQueueWorker } from "../src/server/queue/worker";
 import { GET as handleSettingsGet } from "../app/api/settings/route";
@@ -78,8 +73,12 @@ describe("Connection provider policy", () => {
   });
 
   it("opening dropdown and loading workspace make 0 requests to *.modal.run GPU endpoints", async () => {
-    db.prepare("INSERT INTO backends (id, name, kind, url, is_active) VALUES ('modal-1', 'Modal Cloud', 'modal', 'https://gpu-app.modal.run', 1)").run();
-    db.prepare("INSERT INTO backends (id, name, kind, url, is_active) VALUES ('local-1', 'Local 4090', 'local', 'http://127.0.0.1:8188', 0)").run();
+    db.prepare(
+      "INSERT INTO backends (id, name, kind, url, is_active) VALUES ('modal-1', 'Modal Cloud', 'modal', 'https://gpu-app.modal.run', 1)",
+    ).run();
+    db.prepare(
+      "INSERT INTO backends (id, name, kind, url, is_active) VALUES ('local-1', 'Local 4090', 'local', 'http://127.0.0.1:8188', 0)",
+    ).run();
 
     const originalFetch = global.fetch;
     const fetchSpy = vi.fn().mockImplementation(async (url: any, ...args: any[]) => {
@@ -111,22 +110,35 @@ describe("Connection provider policy", () => {
   });
 
   it("dispatches a ready FAL job past a paused head unless strict order is on", () => {
-    db.prepare("INSERT INTO project_roots (project_id, absolute_path, name, last_opened_at) VALUES ('p1', 'registration-only-p1', 'P1', 'now')").run();
+    db.prepare(
+      "INSERT INTO project_roots (project_id, absolute_path, name, last_opened_at) VALUES ('p1', 'registration-only-p1', 'P1', 'now')",
+    ).run();
 
     // 1. Paused job with missing connection at head of queue
-    db.prepare(`INSERT INTO jobs (id, project_id, type, status, params_json, created_at)
-      VALUES ('job-paused', 'p1', 'video_generate', 'queued', ?, '2026-09-11T10:00:00Z')`)
-      .run(JSON.stringify({
+    db.prepare(
+      `INSERT INTO jobs (id, project_id, type, status, params_json, created_at)
+      VALUES ('job-paused', 'p1', 'video_generate', 'queued', ?, '2026-09-11T10:00:00Z')`,
+    ).run(
+      JSON.stringify({
         routing: { schema_version: 2, provider: "modal", connection_id: "missing-backend-id", model_id: "MiniMax-H3" },
-      }));
+      }),
+    );
 
     // 2. Ready FAL image job queued second
     db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('fal_api_key', 'test-fal-key')").run();
-    db.prepare(`INSERT INTO jobs (id, project_id, type, status, params_json, created_at)
-      VALUES ('job-fal-img', 'p1', 'image_generate', 'queued', ?, '2026-09-11T10:05:00Z')`)
-      .run(JSON.stringify({
-        routing: { schema_version: 2, provider: "fal", connection_id: "fal-default", model_id: "openai/gpt-image-2.5/sunburst/text-to-image" },
-      }));
+    db.prepare(
+      `INSERT INTO jobs (id, project_id, type, status, params_json, created_at)
+      VALUES ('job-fal-img', 'p1', 'image_generate', 'queued', ?, '2026-09-11T10:05:00Z')`,
+    ).run(
+      JSON.stringify({
+        routing: {
+          schema_version: 2,
+          provider: "fal",
+          connection_id: "fal-default",
+          model_id: "openai/gpt-image-2.6/sunburst/text-to-image",
+        },
+      }),
+    );
 
     const worker = new JobQueueWorker(false);
 
@@ -142,20 +154,34 @@ describe("Connection provider policy", () => {
   });
 
   it("holds new dispatch while a running remote job is unresolved", async () => {
-    db.prepare("INSERT INTO project_roots (project_id, absolute_path, name, last_opened_at) VALUES ('p1', 'registration-only-p1', 'P1', 'now')").run();
-    db.prepare("INSERT INTO backends (id, name, kind, url, is_active) VALUES ('modal-1', 'Modal 1', 'modal', 'https://modal.run', 1)").run();
+    db.prepare(
+      "INSERT INTO project_roots (project_id, absolute_path, name, last_opened_at) VALUES ('p1', 'registration-only-p1', 'P1', 'now')",
+    ).run();
+    db.prepare(
+      "INSERT INTO backends (id, name, kind, url, is_active) VALUES ('modal-1', 'Modal 1', 'modal', 'https://modal.run', 1)",
+    ).run();
     db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('fal_api_key', 'test-fal-key')").run();
 
     // Running Modal job
-    db.prepare(`INSERT INTO jobs (id, project_id, backend_id, type, status, params_json, remote_id, created_at)
-      VALUES ('running-modal', 'p1', 'modal-1', 'video_generate', 'running', '{}', 'prompt-abc', '2026-09-11T10:00:00Z')`).run();
+    db.prepare(
+      `INSERT INTO jobs (id, project_id, backend_id, type, status, params_json, remote_id, created_at)
+      VALUES ('running-modal', 'p1', 'modal-1', 'video_generate', 'running', '{}', 'prompt-abc', '2026-09-11T10:00:00Z')`,
+    ).run();
 
     // Ready FAL image job
-    db.prepare(`INSERT INTO jobs (id, project_id, type, status, params_json, created_at)
-      VALUES ('ready-fal', 'p1', 'image_generate', 'queued', ?, '2026-09-11T10:05:00Z')`)
-      .run(JSON.stringify({
-        routing: { schema_version: 2, provider: "fal", connection_id: "fal-default", model_id: "openai/gpt-image-2.5/sunburst/text-to-image" },
-      }));
+    db.prepare(
+      `INSERT INTO jobs (id, project_id, type, status, params_json, created_at)
+      VALUES ('ready-fal', 'p1', 'image_generate', 'queued', ?, '2026-09-11T10:05:00Z')`,
+    ).run(
+      JSON.stringify({
+        routing: {
+          schema_version: 2,
+          provider: "fal",
+          connection_id: "fal-default",
+          model_id: "openai/gpt-image-2.6/sunburst/text-to-image",
+        },
+      }),
+    );
 
     const worker = new JobQueueWorker(false);
     const processFalJobSpy = vi.spyOn(worker as any, "processFalJob").mockResolvedValue(undefined);
@@ -167,8 +193,12 @@ describe("Connection provider policy", () => {
   });
 
   it("makes no Modal request from idle queue and settings reads", async () => {
-    db.prepare("INSERT INTO project_roots (project_id, absolute_path, name, last_opened_at) VALUES ('p1', 'registration-only-p1', 'P1', 'now')").run();
-    db.prepare("INSERT INTO backends (id, name, kind, url, is_active) VALUES ('modal-dev', 'Modal Dev', 'modal', 'https://modal.run', 1)").run();
+    db.prepare(
+      "INSERT INTO project_roots (project_id, absolute_path, name, last_opened_at) VALUES ('p1', 'registration-only-p1', 'P1', 'now')",
+    ).run();
+    db.prepare(
+      "INSERT INTO backends (id, name, kind, url, is_active) VALUES ('modal-dev', 'Modal Dev', 'modal', 'https://modal.run', 1)",
+    ).run();
 
     const fetchSpy = vi.spyOn(global, "fetch").mockImplementation(async (url: any) => {
       if (String(url).includes("modal.run")) {
@@ -193,12 +223,22 @@ describe("Connection provider policy", () => {
     db.prepare("INSERT INTO backends (id, name, kind, url, is_active) VALUES ('fal-default', 'FAL.AI', 'fal', 'https://fal.ai', 1)").run();
     setRememberedProvider("fal-default", db);
     expect(resolveOperationRouting("video_matte", undefined, db)).toMatchObject({ provider: "fal", model_id: "fal-ai/birefnet/v2/video" });
-    db.prepare("INSERT INTO backends (id, name, kind, url, is_active, last_status) VALUES ('local-main', 'Local', 'local', 'http://127.0.0.1:8188', 0, 'connected')").run();
+    db.prepare(
+      "INSERT INTO backends (id, name, kind, url, is_active, last_status) VALUES ('local-main', 'Local', 'local', 'http://127.0.0.1:8188', 0, 'connected')",
+    ).run();
     setRememberedProvider("local-main", db);
-    expect(resolveOperationRouting("video_matte", undefined, db)).toMatchObject({ provider: "local", connection_id: "local-main", model_id: "birefnet" });
-    db.prepare("INSERT INTO backends (id, name, kind, url, is_active, last_status) VALUES ('modal-main', 'Modal Main', 'modal', 'https://modal.example', 0, 'connected')").run();
+    expect(resolveOperationRouting("video_matte", undefined, db)).toMatchObject({
+      provider: "local",
+      connection_id: "local-main",
+      model_id: "birefnet",
+    });
+    db.prepare(
+      "INSERT INTO backends (id, name, kind, url, is_active, last_status) VALUES ('modal-main', 'Modal Main', 'modal', 'https://modal.example', 0, 'connected')",
+    ).run();
     setRememberedProvider("modal-main", db);
-    expect(() => enqueueVideoMatte({ projectId: "p1", source: "unassigned/videos/a.mp4", durationS: 2, db })).toThrow("cannot run it on Modal");
+    expect(() => enqueueVideoMatte({ projectId: "p1", source: "unassigned/videos/a.mp4", durationS: 2, db })).toThrow(
+      "cannot run it on Modal",
+    );
   });
 
   it("refuses a connection that is not configured instead of guessing its provider from its id", async () => {
@@ -207,13 +247,16 @@ describe("Connection provider policy", () => {
   });
 
   it("fails a job with no routing snapshot and never dispatches it", async () => {
-    db.prepare("INSERT INTO project_roots (project_id, absolute_path, name, last_opened_at) VALUES ('p1', 'registration-only-p1', 'P1', 'now')").run();
+    db.prepare(
+      "INSERT INTO project_roots (project_id, absolute_path, name, last_opened_at) VALUES ('p1', 'registration-only-p1', 'P1', 'now')",
+    ).run();
     db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('fal_api_key', 'test-fal-key')").run();
     db.prepare("INSERT INTO backends (id, name, kind, url, is_active) VALUES ('fal-default', 'FAL.AI', 'fal', 'https://fal.ai', 1)").run();
 
-    db.prepare(`INSERT INTO jobs (id, project_id, type, status, params_json, created_at)
-      VALUES ('job-unrouted', 'p1', 'video_generate', 'queued', ?, '2026-09-11T10:00:00Z')`)
-      .run(JSON.stringify({ prompt: "A video that bypassed intake" }));
+    db.prepare(
+      `INSERT INTO jobs (id, project_id, type, status, params_json, created_at)
+      VALUES ('job-unrouted', 'p1', 'video_generate', 'queued', ?, '2026-09-11T10:00:00Z')`,
+    ).run(JSON.stringify({ prompt: "A video that bypassed intake" }));
 
     const worker = new JobQueueWorker(false);
     const processFalJobSpy = vi.spyOn(worker as any, "processFalJob");
@@ -227,12 +270,16 @@ describe("Connection provider policy", () => {
     expect(jobAfter.error).toMatch(/no routing snapshot/);
 
     // A snapshot that names no provider is refused the same way, never sent to FAL as a default.
-    db.prepare(`INSERT INTO jobs (id, project_id, type, status, params_json, created_at)
-      VALUES ('job-no-provider', 'p1', 'video_generate', 'queued', ?, '2026-09-11T10:01:00Z')`)
-      .run(JSON.stringify({ prompt: "A video", routing: { schema_version: 2, model_id: "minimax-h3" } }));
+    db.prepare(
+      `INSERT INTO jobs (id, project_id, type, status, params_json, created_at)
+      VALUES ('job-no-provider', 'p1', 'video_generate', 'queued', ?, '2026-09-11T10:01:00Z')`,
+    ).run(JSON.stringify({ prompt: "A video", routing: { schema_version: 2, model_id: "minimax-h3" } }));
     await worker.tick();
     expect(processFalJobSpy).not.toHaveBeenCalled();
-    expect(db.prepare("SELECT status, error FROM jobs WHERE id = 'job-no-provider'").get()).toMatchObject({ status: "failed", error: expect.stringMatching(/names no provider/) });
+    expect(db.prepare("SELECT status, error FROM jobs WHERE id = 'job-no-provider'").get()).toMatchObject({
+      status: "failed",
+      error: expect.stringMatching(/names no provider/),
+    });
   });
 
   it("queues work only through ops, and none takes the retired background tools", async () => {
@@ -247,18 +294,28 @@ describe("Connection provider policy", () => {
   });
 
   it("leaves a local assembly ready unconditionally", () => {
-    const job = { type: "assemble", backend_id: null, params_json: JSON.stringify({ routing: { schema_version: 2, provider: "local", model_id: "ffmpeg/assemble" } }) };
+    const job = {
+      type: "assemble",
+      backend_id: null,
+      params_json: JSON.stringify({ routing: { schema_version: 2, provider: "local", model_id: "ffmpeg/assemble" } }),
+    };
     expect(deriveJobOperationalState(job, db)).toEqual({ ready: true, paused: false });
   });
 
   it("pauses a job whose pinned connection is deleted instead of falling back to another", async () => {
-    db.prepare("INSERT INTO project_roots (project_id, absolute_path, name, last_opened_at) VALUES ('p1', 'registration-only-p1', 'P1', 'now')").run();
-    db.prepare("INSERT INTO backends (id, name, kind, url, is_active) VALUES ('comfy-custom', 'Custom Comfy', 'local', 'http://127.0.0.1:8188', 0)").run();
+    db.prepare(
+      "INSERT INTO project_roots (project_id, absolute_path, name, last_opened_at) VALUES ('p1', 'registration-only-p1', 'P1', 'now')",
+    ).run();
+    db.prepare(
+      "INSERT INTO backends (id, name, kind, url, is_active) VALUES ('comfy-custom', 'Custom Comfy', 'local', 'http://127.0.0.1:8188', 0)",
+    ).run();
     db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('fal_api_key', 'test-fal-key')").run();
 
-    db.prepare(`INSERT INTO jobs (id, project_id, backend_id, type, status, params_json, created_at)
-      VALUES ('job-comfy-deleted-conn', 'p1', 'comfy-custom', 'image_generate', 'queued', ?, '2026-09-11T10:00:00Z')`)
-      .run(JSON.stringify({
+    db.prepare(
+      `INSERT INTO jobs (id, project_id, backend_id, type, status, params_json, created_at)
+      VALUES ('job-comfy-deleted-conn', 'p1', 'comfy-custom', 'image_generate', 'queued', ?, '2026-09-11T10:00:00Z')`,
+    ).run(
+      JSON.stringify({
         routing: {
           schema_version: 2,
           provider: "local",
@@ -266,7 +323,8 @@ describe("Connection provider policy", () => {
           model_id: "qwen-image-2.1",
         },
         prompt: "A test prompt",
-      }));
+      }),
+    );
 
     const before = db.prepare("SELECT * FROM jobs WHERE id = 'job-comfy-deleted-conn'").get() as any;
     expect(deriveJobOperationalState(before, db).ready).toBe(true);

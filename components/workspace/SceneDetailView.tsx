@@ -2,10 +2,9 @@
 
 import React, { useState, useEffect } from "react";
 import { Dialog } from "../ui/Dialog";
-import { DEFAULT_DURATION_S } from "@/src/server/comfy/dims";
+import { DEFAULT_DURATION_S } from "@/src/media/dims";
 import { Icon, ICON_STROKE } from "../ui/icons";
 import { mediaGrid } from "../ui/frame";
-import { useSyncedForm } from "../ui/useSyncedForm";
 import { SearchField, matchesQuery, NoSearchResults } from "../ui/SearchField";
 import { MediaCard, type MediaCardMenuItem } from "../ui/MediaCard";
 import { formatShotIdentifier } from "../ui/identifiers";
@@ -15,7 +14,8 @@ import { DeleteSceneDialog } from "./DeleteSceneDialog";
 import { shotReferenceThumbs } from "./shot-reference-thumbs";
 import { mediaRequestUrl, stillPreviewUrl } from "@/src/media/media-url";
 import { callOp } from "../ui/ops";
-import { SaveChangesButton } from "../ui/SaveChanges";
+import { SceneDetails } from "./SceneDetails";
+import { Faces } from "../ui/Faces";
 import { useT, useTx } from "@/src/i18n";
 
 interface SceneDetailViewProps {
@@ -47,7 +47,10 @@ export function SceneDetailView({
   const tx = useTx();
   const sceneShots = shots.filter((s) => s.scene_id === scene.id);
 
-  const locationAsset = React.useMemo(() => sceneLocation(scene.location_asset_id, sceneShots, allAssets), [allAssets, scene.location_asset_id, sceneShots]);
+  const locationAsset = React.useMemo(
+    () => sceneLocation(scene.location_asset_id, sceneShots, allAssets),
+    [allAssets, scene.location_asset_id, sceneShots],
+  );
   const cast = React.useMemo(() => sceneCharacters(sceneShots, allAssets), [allAssets, sceneShots]);
   const [localShots, setLocalShots] = useState<any[]>(sceneShots);
   const [draggedShotId, setDraggedShotId] = useState<string | null>(null);
@@ -56,48 +59,9 @@ export function SceneDetailView({
   const [fileDropTargetShotId, setFileDropTargetShotId] = useState<string | null>(null);
   const [uploadingShotId, setUploadingShotId] = useState<string | null>(null);
 
-  const [editSceneName, setEditSceneName] = useState("");
-  const [editSceneDesc, setEditSceneDesc] = useState("");
-  const [savingScene, setSavingScene] = useState(false);
-  const sceneDirty = editSceneName.trim() !== (scene.name || "") || editSceneDesc.trim() !== (scene.description || "").trim();
-
-  const handleSaveSceneEdit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!editSceneName.trim()) return;
-    setSavingScene(true);
-    try {
-      const res = await fetch(`/api/projects/${projectId}/scenes/${scene.id}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          name: editSceneName.trim(),
-          description: editSceneDesc.trim() || null,
-        }),
-      });
-      if (!res.ok) {
-        const data = await res.json().catch(() => ({}));
-        setActionError(data.error || t("sceneDetail.updateFailed"));
-        return;
-      }
-      onRefresh();
-    } catch (err: any) {
-      console.error("Failed to update scene:", err);
-      setActionError(err?.message || t("common.serverUnreachable"));
-    } finally {
-      setSavingScene(false);
-    }
-  };
-
   useEffect(() => {
     setLocalShots(shots.filter((s) => s.scene_id === scene.id));
   }, [shots, scene.id]);
-
-  useSyncedForm(
-    scene.id,
-    { name: scene.name || "", description: scene.description || "" },
-    { name: editSceneName, description: editSceneDesc },
-    (saved) => { setEditSceneName(saved.name); setEditSceneDesc(saved.description); },
-  );
 
   const handleDragStart = (shotId: string) => (e: React.DragEvent) => {
     setDraggedShotId(shotId);
@@ -157,9 +121,7 @@ export function SceneDetailView({
 
     // Handle OS video files dropped onto shot card
     if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
-      const files = Array.from(e.dataTransfer.files).filter(
-        (f) => f.type.startsWith("video/") || /\.(mp4|webm|mov|mkv)$/i.test(f.name)
-      );
+      const files = Array.from(e.dataTransfer.files).filter((f) => f.type.startsWith("video/") || /\.(mp4|webm|mov|mkv)$/i.test(f.name));
       if (files.length === 0) return;
 
       setUploadingShotId(targetShotId);
@@ -258,9 +220,7 @@ export function SceneDetailView({
     prompt is searched even though the card no longer shows it, because "the one
     with the iron shears" is a thing you remember from the prose.
   */
-  const visibleShots = localShots.filter((s) =>
-    matchesQuery(query, s.description, s.prompt_override)
-  );
+  const visibleShots = localShots.filter((s) => matchesQuery(query, s.description, s.prompt_override));
   /*
     Card edits, keyed by shot.
 
@@ -354,15 +314,22 @@ export function SceneDetailView({
         {t("sceneDetail.allScenes")}
       </button>
 
-      {actionError && (
-        <p className="mb-4 text-2xs text-fail bg-fail-soft p-2.5 rounded-block border border-fail/20">
-          {actionError}
-        </p>
-      )}
+      {actionError && <p className="mb-4 text-2xs text-fail bg-fail-soft p-2.5 rounded-block border border-fail/20">{actionError}</p>}
 
       {/* Header */}
       <div className="flex items-center justify-between gap-4 mb-6">
         <h2 className="text-lg font-light text-ink">{scene.name}</h2>
+        <SceneDetails key={scene.id} projectId={projectId} scene={scene} onSaved={onRefresh} />
+        {/* Where it happens, then who is in it. */}
+        {locationAsset && (locationAsset.primary_thumb_path || locationAsset.image_path) && (
+          <img
+            src={stillPreviewUrl(locationAsset.primary_thumb_path || locationAsset.image_path)}
+            alt={locationAsset.name}
+            title={locationAsset.name}
+            className="h-9 w-16 flex-none rounded-lg border border-hairline object-cover"
+          />
+        )}
+        <Faces people={cast} max={16} size="large" />
 
         <div className="flex-1" />
 
@@ -400,83 +367,7 @@ export function SceneDetailView({
         </div>
       </div>
 
-      <div className="grid gap-6 lg:grid-cols-[minmax(260px,320px)_minmax(0,1fr)]">
-        <aside className="self-start rounded-block border border-hairline bg-surface-1/70 p-5 lg:sticky lg:top-0">
-          <h3 className="mb-5 text-xs uppercase tracking-wider text-ink-dim">{t("sceneDetail.details")}</h3>
-          <form className="space-y-5" onSubmit={handleSaveSceneEdit}>
-            <div>
-              <label className="mb-1.5 block text-2xs uppercase tracking-wider text-ink-dim">{t("common.name")}</label>
-              <input value={editSceneName} onChange={(event) => setEditSceneName(event.target.value)} required className="w-full rounded-block border border-hairline bg-surface-2 px-3 py-2 text-sm text-ink outline-none focus:border-ink-faint" />
-            </div>
-            <div>
-              <label className="mb-1.5 block text-2xs uppercase tracking-wider text-ink-dim">{t("asset.description")}</label>
-              <textarea rows={7} value={editSceneDesc} onChange={(event) => setEditSceneDesc(event.target.value)} className="w-full resize-y rounded-block border border-hairline bg-surface-2 px-3 py-2 text-xs leading-relaxed text-ink outline-none focus:border-ink-faint" />
-            </div>
-            <SaveChangesButton dirty={sceneDirty} saving={savingScene} disabled={!editSceneName.trim()} />
-          </form>
-        </aside>
-        <section className="min-w-0">
-
-      {/* Scene Setting & Cast */}
-      {(locationAsset || cast.length > 0) && (
-        <div className="flex flex-wrap items-center gap-4 py-2 px-3 mb-6 rounded-block bg-surface-1/80 border border-hairline text-xs">
-          {locationAsset && (
-            <div className="flex items-center gap-2">
-              <span className="text-2xs uppercase tracking-wider text-ink-faint">{t("sceneDetail.locations")}</span>
-              <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-surface-2 border border-hairline text-ink">
-                {locationAsset.primary_thumb_path || locationAsset.image_path ? (
-                  <img
-                    src={stillPreviewUrl(locationAsset.primary_thumb_path || locationAsset.image_path)}
-                    alt={locationAsset.name}
-                    className="w-4 h-4 rounded-full object-cover shrink-0"
-                  />
-                ) : (
-                  <Icon.scenes size={12} strokeWidth={ICON_STROKE} className="text-ink-dim shrink-0" />
-                )}
-                <span className="font-medium text-2xs">{locationAsset.name}</span>
-              </div>
-            </div>
-          )}
-
-          {locationAsset && cast.length > 0 && (
-            <div className="w-px h-4 bg-hairline shrink-0" />
-          )}
-
-          {cast.length > 0 && (
-            <div className="flex items-center gap-2 flex-wrap">
-              <span className="text-2xs uppercase tracking-wider text-ink-faint">{t("sceneDetail.characters")}</span>
-              <div className="flex items-center gap-1.5 flex-wrap">
-                {cast.map((char) => {
-                  const thumb = char.primary_thumb_path || char.image_path;
-                  return (
-                    <div
-                      key={char.id}
-                      className="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-surface-2 border border-hairline text-ink"
-                    >
-                      {thumb ? (
-                        <img
-                          src={stillPreviewUrl(thumb)}
-                          alt={char.name}
-                          className="w-4 h-4 rounded-full object-cover shrink-0"
-                        />
-                      ) : (
-                        <div className="w-4 h-4 rounded-full bg-surface-2 flex items-center justify-center text-2xs font-medium text-ink-dim shrink-0">
-                          {char.name.slice(0, 1)}
-                        </div>
-                      )}
-                      <span className="text-2xs font-medium">{char.name}</span>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-          )}
-        </div>
-      )}
-
-      {sceneShots.length > 0 && visibleShots.length === 0 ? (
-        <NoSearchResults query={query} noun={t("sceneDetail.shotsNoun")} />
-      ) : null}
+      {sceneShots.length > 0 && visibleShots.length === 0 ? <NoSearchResults query={query} noun={t("sceneDetail.shotsNoun")} /> : null}
 
       <div className={mediaGrid(aspectRatio)}>
         {visibleShots.map((shot) => {
@@ -484,15 +375,12 @@ export function SceneDetailView({
           // The shot's take when it has one, else its storyboard, so a shot is never blank once drawn.
           const take = shot.current_take;
           const thumb = take?.thumb_path;
-          const storyboardUrl = !take && shot.opening_storyboard?.file_path
-            ? mediaRequestUrl(shot.opening_storyboard.file_path, shot.opening_storyboard.modified_ms)
-            : null;
-          const videoUrl = take?.file_path
-            ? mediaRequestUrl(take.file_path)
-            : null;
-          const thumbUrl = thumb
-            ? mediaRequestUrl(thumb, take?.modified_ms)
-            : null;
+          const storyboardUrl =
+            !take && shot.opening_storyboard?.file_path
+              ? mediaRequestUrl(shot.opening_storyboard.file_path, shot.opening_storyboard.modified_ms)
+              : null;
+          const videoUrl = take?.file_path ? mediaRequestUrl(take.file_path) : null;
+          const thumbUrl = thumb ? mediaRequestUrl(thumb, take?.modified_ms) : null;
           const index = sceneShots.indexOf(shot);
           const referenceThumbs = shotReferenceThumbs(shot);
 
@@ -527,6 +415,14 @@ export function SceneDetailView({
             and its take's badge in the Videos library cannot disagree. `index`
             is the fallback for a row that has not been through it yet.
           */
+          const takeCount = shot.take_count ?? (shot.current_take ? 1 : 0);
+          const boardCount = shot.storyboard_count ?? shot.storyboards?.length ?? (shot.opening_storyboard ? 1 : 0);
+          const shotCountParts: string[] = [t(takeCount === 1 ? "script.takes_one" : "script.takes_other", { count: takeCount })];
+          if (boardCount > 0) {
+            shotCountParts.push(t(boardCount === 1 ? "sceneDetail.boards_one" : "sceneDetail.boards_other", { count: boardCount }));
+          }
+          const shotCountsBadge = shotCountParts.join(" · ");
+
           return (
             <div key={shot.id} className="relative group/shotcard">
               <MediaCard
@@ -535,6 +431,7 @@ export function SceneDetailView({
                 thumbSrc={thumbUrl}
                 imgSrc={storyboardUrl}
                 isSelected={isSelected}
+                badgeAtRest={uploadingShotId === shot.id}
                 badge={
                   uploadingShotId === shot.id
                     ? t("sceneDetail.uploadingVideo")
@@ -542,6 +439,7 @@ export function SceneDetailView({
                       ? t("sceneDetail.badgeNamed", { shot: shotIdentifier, seconds: Math.round(shot.duration_s || 5) })
                       : t("sceneDetail.badgeSeconds", { seconds: Math.round(shot.duration_s || 5) })
                 }
+                secondaryBadge={shotCountsBadge}
                 title={shot.description || shotIdentifier}
                 referenceThumbs={referenceThumbs}
                 draggable={true}
@@ -577,17 +475,17 @@ export function SceneDetailView({
         </button>
       </div>
 
-      {sceneShots.length === 0 && (
-        <p className="text-xs text-ink-faint mt-6">
-          {t("sceneDetail.noShots")}
-        </p>
-      )}
-        </section>
-      </div>
+      {sceneShots.length === 0 && <p className="text-xs text-ink-faint mt-6">{t("sceneDetail.noShots")}</p>}
 
       {/* Delete Scene Confirmation Modal */}
       {showSceneDeleteModal && (
-        <DeleteSceneDialog name={scene.name} detail={sceneDeleteDetail} deleting={deletingScene} onConfirm={handleConfirmDeleteScene} onClose={() => setShowSceneDeleteModal(false)} />
+        <DeleteSceneDialog
+          name={scene.name}
+          detail={sceneDeleteDetail}
+          deleting={deletingScene}
+          onConfirm={handleConfirmDeleteScene}
+          onClose={() => setShowSceneDeleteModal(false)}
+        />
       )}
 
       {/* Delete Shot Confirmation Modal */}
@@ -597,37 +495,34 @@ export function SceneDetailView({
           onClose={() => setShotToDelete(null)}
           className="w-full max-w-sm bg-surface-1 border border-fail/30 rounded-block p-6 shadow-2xl space-y-4 font-sans"
         >
-            <h3 className="text-base font-light text-fail">{t("sceneDetail.deleteShotTitle")}</h3>
-            <p className="text-xs text-ink font-light">
-              {tx("sceneDetail.deleteShotConfirm", { shot: <strong>{t("folder.shot", { number: String(shotToDelete.index + 1).padStart(2, "0") })}</strong> })}
-            </p>
-            <p className="text-2xs text-ink-faint leading-relaxed">
-              {t("sceneDetail.deleteShotDetail")}
-            </p>
+          <h3 className="text-base font-light text-fail">{t("sceneDetail.deleteShotTitle")}</h3>
+          <p className="text-xs text-ink font-light">
+            {tx("sceneDetail.deleteShotConfirm", {
+              shot: <strong>{t("folder.shot", { number: String(shotToDelete.index + 1).padStart(2, "0") })}</strong>,
+            })}
+          </p>
+          <p className="text-2xs text-ink-faint leading-relaxed">{t("sceneDetail.deleteShotDetail")}</p>
 
-            <div className="flex items-center gap-2 pt-2">
-              <button
-                type="button"
-                onClick={handleConfirmDeleteShot}
-                disabled={deletingShot}
-                className="flex-1 py-2.5 rounded-full bg-fail text-bg text-xs font-medium hover:bg-fail/90 transition-all shadow disabled:opacity-40"
-              >
-                {deletingShot ? t("common.deleting") : t("common.confirmDelete")}
-              </button>
-              <button
-                type="button"
-                autoFocus
-                onClick={() => setShotToDelete(null)}
-                className="px-5 py-2.5 rounded-full bg-surface-2 text-ink-dim hover:text-ink text-xs transition-colors"
-              >
-                {t("common.cancel")}
-              </button>
-            </div>
+          <div className="flex items-center gap-2 pt-2">
+            <button
+              type="button"
+              onClick={handleConfirmDeleteShot}
+              disabled={deletingShot}
+              className="flex-1 py-2.5 rounded-full bg-fail text-bg text-xs font-medium hover:bg-fail/90 transition-all shadow disabled:opacity-40"
+            >
+              {deletingShot ? t("common.deleting") : t("common.confirmDelete")}
+            </button>
+            <button
+              type="button"
+              autoFocus
+              onClick={() => setShotToDelete(null)}
+              className="px-5 py-2.5 rounded-full bg-surface-2 text-ink-dim hover:text-ink text-xs transition-colors"
+            >
+              {t("common.cancel")}
+            </button>
+          </div>
         </Dialog>
       )}
-
-
-
     </div>
   );
 }

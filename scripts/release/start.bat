@@ -1,8 +1,9 @@
 @echo off
 setlocal EnableDelayedExpansion
-rem Valryn Studio, portable. Everything it runs is in this folder: node\,
-rem ffmpeg\, chrome\ and the app. App state is kept in data\ beside it;
-rem projects live in their own folders wherever you create them.
+rem Valryn Studio, portable. Everything it runs is in this folder: bundled\
+rem (node, ffmpeg, chrome, deep-filter, yt-dlp) and the app. Downloaded packs
+rem live in packs\. App state is kept in data\ beside it; projects live in their
+rem own folders wherever you create them.
 echo ===================================================
 echo             VALRYN STUDIO
 echo ===================================================
@@ -10,8 +11,8 @@ echo.
 
 cd /d "%~dp0"
 
-if not exist "node\node.exe" (
-    echo node\node.exe is missing. Extract the whole archive again.
+if not exist "bundled\node\node.exe" (
+    echo bundled\node\node.exe is missing. Extract the whole archive again.
     pause
     exit /b 1
 )
@@ -36,10 +37,10 @@ if defined VALRYN_PID (
 set "HOSTNAME=127.0.0.1"
 set "PORT=3000"
 set "NODE_ENV=production"
-set "PATH=%~dp0node;%PATH%"
+set "PATH=%~dp0bundled\node;%PATH%"
 
 echo Starting Valryn Studio at http://127.0.0.1:3000 ...
 echo The browser opens once the first page is ready. Close this window to stop Valryn.
 call scripts\open-when-ready.bat
-"node\node.exe" server.js
+"bundled\node\node.exe" server.js
 pause

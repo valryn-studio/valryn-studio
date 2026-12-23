@@ -1,7 +1,7 @@
 import stylesData from "@/config/styles.json";
-import type { ShotWithMeta, ShotMode, ShotIntent } from "../db/accessors/shots";
+import type { ShotWithMeta, ShotMode, ShotIntent } from "../project/shots";
 import type { Project } from "../db/accessors/projects";
-import type { AssetImage } from "../db/accessors/assets";
+import type { AssetImage } from "../project/assets";
 import { normalizeDialogueLanguage } from "./dialogue-language";
 
 /**
@@ -113,7 +113,6 @@ export interface PromptDraftInput {
 // Helpers
 // ---------------------------------------------------------------------------
 
-
 /** "00:03.500" — the only timestamp form H3 accepts. */
 export function formatTimestamp(seconds: number): string {
   const clamped = Math.max(0, seconds);
@@ -129,7 +128,10 @@ function sentence(text: string): string {
 }
 
 function joinSentences(parts: Array<string | null | undefined>): string {
-  return parts.map((p) => (p ? sentence(p) : "")).filter(Boolean).join(" ");
+  return parts
+    .map((p) => (p ? sentence(p) : ""))
+    .filter(Boolean)
+    .join(" ");
 }
 
 /** "A, B and C" */
@@ -187,11 +189,7 @@ class LabelAllocator {
  * Speaker IDs are assigned sequentially over actual vocal events. A character
  * who does not vocalise in this shot never receives one.
  */
-function assignSpeakers(
-  intent: ShotIntent,
-  subjectLabelByAsset: Map<string, string>,
-  assets: ResolvedAsset[]
-): SpeakerAssignment[] {
+function assignSpeakers(intent: ShotIntent, subjectLabelByAsset: Map<string, string>, assets: ResolvedAsset[]): SpeakerAssignment[] {
   const speakers: SpeakerAssignment[] = [];
   const seen = new Map<string, SpeakerAssignment>();
 
@@ -225,7 +223,7 @@ function dialogueBlock(
   intent: ShotIntent,
   speakers: SpeakerAssignment[],
   format: PromptFormat,
-  assets: ResolvedAsset[] = []
+  assets: ResolvedAsset[] = [],
 ): { prose: string } {
   const lines: string[] = [];
 
@@ -244,7 +242,9 @@ function dialogueBlock(
     // guides' exact phrase, with the closed-lips statement after each line.
     const voiceOnly = assets.some((a) => a.id === speaker.asset_id && a.is_voice_only);
     if ((line as any).voiceover || voiceOnly) {
-      lines.push(`${speakerTag(speaker, format)} says in an off-screen voiceover: ${spoken} while everyone on screen keeps their lips completely closed.`);
+      lines.push(
+        `${speakerTag(speaker, format)} says in an off-screen voiceover: ${spoken} while everyone on screen keeps their lips completely closed.`,
+      );
     } else {
       lines.push(`${speakerTag(speaker, format)} says: ${spoken}`);
     }
@@ -338,7 +338,9 @@ function cameraProse(intent: ShotIntent): string {
     cam.amplitude && cam.amplitude !== "Auto" ? `with ${cam.amplitude} amplitude` : "",
     speed ? `at ${speed} speed` : "",
     toward,
-  ].filter(Boolean).join(" ");
+  ]
+    .filter(Boolean)
+    .join(" ");
 }
 
 function shotSizeProse(intent: ShotIntent): string {
@@ -383,8 +385,12 @@ function buildShotBlock(input: PromptDraftInput, parts: { style: string; opening
 function performanceForShot(notes: string | null, hasDialogue: boolean): string | null {
   if (!notes || hasDialogue) return notes;
   // Drop only clauses that invite invented speech in a silent shot.
-  const speechCue = /\b(speak|speaks|speaking|say|says|saying|talk|talks|talking|shout|shouts|shouting|mutter|mutters|muttering|whisper|whispers|whispering|curse|curses|cursing)\b|说话|说着|骂|低语|耳语|嘟囔|喊|吼/iu;
-  const kept = notes.split(/[;；。.!]/u).map((part) => part.trim()).filter((part) => part && !speechCue.test(part));
+  const speechCue =
+    /\b(speak|speaks|speaking|say|says|saying|talk|talks|talking|shout|shouts|shouting|mutter|mutters|muttering|whisper|whispers|whispering|curse|curses|cursing)\b|说话|说着|骂|低语|耳语|嘟囔|喊|吼/iu;
+  const kept = notes
+    .split(/[;；。.!]/u)
+    .map((part) => part.trim())
+    .filter((part) => part && !speechCue.test(part));
   return kept.join("; ") || null;
 }
 
@@ -393,7 +399,7 @@ function buildSubjectDefinitions(
   alloc: LabelAllocator,
   subjectLabelByAsset: Map<string, string>,
   chinese: boolean,
-  hasDialogue: boolean
+  hasDialogue: boolean,
 ): { definitions: string[]; retention: string[] } {
   const definitions: string[] = [];
   const retention: string[] = [];
@@ -442,7 +448,9 @@ function buildSubjectDefinitions(
       .join("; ");
     // A neutral role, never the asset's name: the video model reads a cast label such as 老虎-七岁 aloud, even in a silent take.
     const role = SUBJECT_ROLES[asset.kind];
-    definitions.push(`${subject.label} is ${role} in ${listPhrase(cited.map((entry) => entry.picture.label))}${details ? `: ${details}` : ""}.`);
+    definitions.push(
+      `${subject.label} is ${role} in ${listPhrase(cited.map((entry) => entry.picture.label))}${details ? `: ${details}` : ""}.`,
+    );
     retention.push(`${subject.label} (appears in [Shot 1]): fully_preserved - ${SUBJECT_RETENTION[asset.kind]}`);
   }
 
@@ -486,10 +494,12 @@ export function emitPromptDraft(input: PromptDraftInput): PromptDraft {
     intent.soundscape,
     intent.music,
     ...(intent.dialogue || []).flatMap((line) => [line.speaker, line.text]),
-  ].filter(Boolean).join(" ");
-  const fallbackLanguageSample = [
-    ...input.assets.flatMap((asset) => [asset.name, asset.appearance_notes, asset.performance_notes]),
-  ].filter(Boolean).join(" ");
+  ]
+    .filter(Boolean)
+    .join(" ");
+  const fallbackLanguageSample = [...input.assets.flatMap((asset) => [asset.name, asset.appearance_notes, asset.performance_notes])]
+    .filter(Boolean)
+    .join(" ");
   const languageSample = primaryLanguageSample || fallbackLanguageSample;
   const chinese = (languageSample.match(/[\u3400-\u9fff]/g)?.length || 0) > (languageSample.match(/[A-Za-z]/g)?.length || 0);
   const format: PromptFormat = shot.mode === "Ref2VA" ? "reference" : "base";
@@ -673,13 +683,7 @@ export function emitPromptDraft(input: PromptDraftInput): PromptDraft {
     // spelled out in prose or it is lost entirely.
     const inlineIdentity = input.assets
       .filter((a) => !a.is_voice_only)
-      .map((a) =>
-        joinSentences([
-          a.name,
-          a.appearance_notes,
-          performanceForShot(a.performance_notes, Boolean(intent.dialogue?.length)),
-        ])
-      )
+      .map((a) => joinSentences([a.name, a.appearance_notes, performanceForShot(a.performance_notes, Boolean(intent.dialogue?.length))]))
       .join(" ");
 
     // The style opens [Shot 1] itself.

@@ -35,10 +35,10 @@ export function imageReuseOptions(img: ReusableImage, allAssets: Array<{ id: str
     kind === "location"
       ? "location"
       : kind === "object"
-      ? "object"
-      : kind === "character"
-      ? ((img.role === "face" || img.role === "body" || img.role === "full" ? img.role : "face") as GeneratorMode)
-      : "media";
+        ? "object"
+        : kind === "character"
+          ? ((img.role === "face" || img.role === "body" || img.role === "full" ? img.role : "face") as GeneratorMode)
+          : "media";
 
   const attachedRefs: AttachedReference[] = (img.reference_images || []).map((filePath, i) => ({
     id: `${img.id}-ref-${i}`,

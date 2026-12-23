@@ -35,9 +35,9 @@ describe("resolving FFmpeg", () => {
     expect(ffprobePath()).toBe("ffprobe");
   });
 
-  it("prefers the copy the release archive bundles beside the app", () => {
-    mkdirSync(path.join(scratch, "ffmpeg"));
-    const bundled = path.join(scratch, "ffmpeg", BUNDLED);
+  it("prefers the copy bundled under bundled/ffmpeg/", () => {
+    mkdirSync(path.join(scratch, "bundled", "ffmpeg"), { recursive: true });
+    const bundled = path.join(scratch, "bundled", "ffmpeg", BUNDLED);
     writeFileSync(bundled, "");
     expect(ffmpegPath()).toBe(bundled);
     // ffprobe is resolved independently: a half-populated folder must not
@@ -57,8 +57,8 @@ describe("resolving FFmpeg", () => {
   });
 
   it("lets the override win over a bundled copy", () => {
-    mkdirSync(path.join(scratch, "ffmpeg"));
-    writeFileSync(path.join(scratch, "ffmpeg", BUNDLED), "");
+    mkdirSync(path.join(scratch, "bundled", "ffmpeg"), { recursive: true });
+    writeFileSync(path.join(scratch, "bundled", "ffmpeg", BUNDLED), "");
     process.env.VALRYN_FFMPEG = "/opt/custom/ffmpeg";
     expect(ffmpegPath()).toBe("/opt/custom/ffmpeg");
   });

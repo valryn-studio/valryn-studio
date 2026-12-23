@@ -5,7 +5,9 @@ import { afterEach, describe, expect, it } from "vitest";
 import { workerFreshness, workerSourceFiles } from "../src/server/queue/worker-freshness";
 
 let root: string;
-afterEach(() => { if (root) rmSync(root, { recursive: true, force: true }); });
+afterEach(() => {
+  if (root) rmSync(root, { recursive: true, force: true });
+});
 
 const at = (iso: string) => Date.parse(iso) / 1000;
 
@@ -23,7 +25,11 @@ function install() {
   };
   const old = "2026-10-01T20:00:00Z";
   return {
-    entry: file("src/server/queue/worker.ts", 'import { rules } from "./dispatch-rules";\nimport styles from "@/config/styles.json";\nimport Database from "better-sqlite3";\n', old),
+    entry: file(
+      "src/server/queue/worker.ts",
+      'import { rules } from "./dispatch-rules";\nimport styles from "@/config/styles.json";\nimport Database from "better-sqlite3";\n',
+      old,
+    ),
     rules: file("src/server/queue/dispatch-rules.ts", "export const rules = 1;\n", old),
     config: file("config/styles.json", "{}", old),
     tool: file("src/server/ops/studio.ts", "export const tool = 1;\n", old),

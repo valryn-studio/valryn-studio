@@ -61,13 +61,14 @@ const { queueFromApp } = await import("./helpers/api");
 /** A take queued as the create bar queues one: generate_videos with the click's consent. */
 async function handleQueuePost(request: Request): Promise<{ status: number }> {
   const { project_id, params } = await request.json();
-  const queued = await queueFromApp(project_id, "generate_videos", { shots: [params.shot_id], ...(params.prompt !== undefined ? { prompt: params.prompt } : {}) });
+  const queued = await queueFromApp(project_id, "generate_videos", {
+    shots: [params.shot_id],
+    ...(params.prompt !== undefined ? { prompt: params.prompt } : {}),
+  });
   return { status: queued.status === 200 ? 201 : queued.status };
 }
 const { fal: falRawClient } = await import("@fal-ai/client");
-const { recoverFalJob: actualRecoverFalJob } = await vi.importActual<typeof import("../src/server/fal/client")>(
-  "../src/server/fal/client"
-);
+const { recoverFalJob: actualRecoverFalJob } = await vi.importActual<typeof import("../src/server/fal/client")>("../src/server/fal/client");
 
 describe("generation snapshots and the FAL job lifecycle", () => {
   let worker: any;
@@ -86,17 +87,27 @@ describe("generation snapshots and the FAL job lifecycle", () => {
   function landedSidecar(jobId: string): any {
     const landed = (db.prepare("SELECT output_path FROM jobs WHERE id = ?").get(jobId) as any)?.output_path;
     expect(landed).toBeTruthy();
-    const file = path.join(projectRoot(projectId, db), ...String(landed).replace(/\.[^.]+$/, ".json").split("/"));
+    const file = path.join(
+      projectRoot(projectId, db),
+      ...String(landed)
+        .replace(/\.[^.]+$/, ".json")
+        .split("/"),
+    );
     return JSON.parse(require("node:fs").readFileSync(file, "utf8"));
   }
 
   /** A References shot casting the character by its face still, with any extra media references. */
   function refShot(extra: string[] = []): string {
-    return writeShot(projectId, sceneFolder, {
-      duration_s: 5,
-      cast: { characters: ["Character"], locations: [], objects: [] },
-      conditioning: { mode: "references", references: ["Character", ...extra] },
-    }, db).id;
+    return writeShot(
+      projectId,
+      sceneFolder,
+      {
+        duration_s: 5,
+        cast: { characters: ["Character"], locations: [], objects: [] },
+        conditioning: { mode: "references", references: ["Character", ...extra] },
+      },
+      db,
+    ).id;
   }
 
   /** The routing intake gives a FAL reference-to-video take. */
@@ -135,13 +146,16 @@ describe("generation snapshots and the FAL job lifecycle", () => {
     writeProjectMedia(projectId, vidRelative, {}, { bytes: "video-bytes", db });
     vidDiskPath = path.join(root, ...vidRelative.split("/"));
 
-
     audRelative = "unassigned/audio/voice.wav";
     writeProjectMedia(projectId, audRelative, {}, { bytes: "audio-bytes", db });
     audDiskPath = path.join(root, ...audRelative.split("/"));
 
-    db.prepare("INSERT INTO backends (id, name, kind, url, is_active, last_status) VALUES ('fal-default', 'FAL.AI', 'fal', 'https://fal.ai', 1, 'connected')").run();
-    db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('generation_provider', ?)").run(JSON.stringify({ connection_id: 'fal-default' }));
+    db.prepare(
+      "INSERT INTO backends (id, name, kind, url, is_active, last_status) VALUES ('fal-default', 'FAL.AI', 'fal', 'https://fal.ai', 1, 'connected')",
+    ).run();
+    db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('generation_provider', ?)").run(
+      JSON.stringify({ connection_id: "fal-default" }),
+    );
 
     worker = new JobQueueWorker(false);
   });
@@ -164,15 +178,21 @@ describe("generation snapshots and the FAL job lifecycle", () => {
       vi.mocked(fal.resolveFalApiKey).mockReturnValue(null);
 
       const jobId = crypto.randomUUID();
-      db.prepare(`
+      db.prepare(
+        `
         INSERT INTO jobs (id, project_id, type, status, params_json, progress, created_at)
         VALUES (?, ?, 'video_matte', 'queued', ?, 0, 'now')
-      `).run(jobId, projectId, JSON.stringify({ routing: { schema_version: 2, provider: "fal", connection_id: "fal-default", model_id: "fal-ai/birefnet/v2/video" }, source: "unassigned/videos/source.mp4" }));
-
-      const state = deriveJobOperationalState(
-        db.prepare("SELECT * FROM jobs WHERE id = ?").get(jobId) as any,
-        db
+      `,
+      ).run(
+        jobId,
+        projectId,
+        JSON.stringify({
+          routing: { schema_version: 2, provider: "fal", connection_id: "fal-default", model_id: "fal-ai/birefnet/v2/video" },
+          source: "unassigned/videos/source.mp4",
+        }),
       );
+
+      const state = deriveJobOperationalState(db.prepare("SELECT * FROM jobs WHERE id = ?").get(jobId) as any, db);
       expect(state.paused).toBe(true);
       expect(state.reason).toBe("FAL API key is not configured in Settings — queue paused.");
 
@@ -264,7 +284,7 @@ describe("generation snapshots and the FAL job lifecycle", () => {
           aspectRatio: "16:9",
           resolution: "768P",
           promptExpansionMode: "balanced",
-        })
+        }),
       );
     });
 
@@ -276,7 +296,7 @@ describe("generation snapshots and the FAL job lifecycle", () => {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ project_id: projectId, type: "video_generate", params: { shot_id: shot_missing_img } }),
-        })
+        }),
       );
       expect(res.status).toBe(201);
       const jobRow = db.prepare("SELECT * FROM jobs WHERE project_id = ? ORDER BY created_at DESC LIMIT 1").get(projectId) as any;
@@ -326,7 +346,8 @@ describe("generation snapshots and the FAL job lifecycle", () => {
   describe("provider prompt expansion", () => {
     it("preserves authored prompt byte-for-byte and stores returned expanded prompt in prompt_json", async () => {
       const authoredText = "A handcrafted prompt with precise words: <Subject 1> turns around.";
-      const expandedText = "A handcrafted prompt with precise words: A cinematic photorealistic portrait of an adventurer turning around in dramatic lighting.";
+      const expandedText =
+        "A handcrafted prompt with precise words: A cinematic photorealistic portrait of an adventurer turning around in dramatic lighting.";
 
       const videoResultUrl = Object.assign(new String("https://fal.example/video.mp4"), {
         videoUrl: "https://fal.example/video.mp4",
@@ -336,13 +357,17 @@ describe("generation snapshots and the FAL job lifecycle", () => {
 
       vi.mocked(fal.resolveFalApiKey).mockReturnValue("test-fal-key");
       vi.mocked(fal.generateReferenceVideoWithFal).mockResolvedValue(videoResultUrl as any);
-      vi.mocked(fal.downloadMediaFile).mockImplementation(async (_url: string, local: string) => { await fs.writeFile(local, "provider-output"); });
+      vi.mocked(fal.downloadMediaFile).mockImplementation(async (_url: string, local: string) => {
+        await fs.writeFile(local, "provider-output");
+      });
 
       const jobId = crypto.randomUUID();
-      db.prepare(`
+      db.prepare(
+        `
         INSERT INTO jobs (id, project_id, type, status, params_json, progress, created_at)
         VALUES (?, ?, 'video_generate', 'queued', ?, 0, 'now')
-      `).run(
+      `,
+      ).run(
         jobId,
         projectId,
         JSON.stringify({
@@ -356,7 +381,7 @@ describe("generation snapshots and the FAL job lifecycle", () => {
             text: authoredText,
             authored_prompt: authoredText,
           },
-        })
+        }),
       );
 
       const jobRow = db.prepare("SELECT * FROM jobs WHERE id = ?").get(jobId) as any;
@@ -381,10 +406,12 @@ describe("generation snapshots and the FAL job lifecycle", () => {
       });
 
       const jobId = crypto.randomUUID();
-      db.prepare(`
+      db.prepare(
+        `
         INSERT INTO jobs (id, project_id, type, status, params_json, progress, created_at)
         VALUES (?, ?, 'video_generate', 'queued', ?, 0, 'now')
-      `).run(
+      `,
+      ).run(
         jobId,
         projectId,
         JSON.stringify({
@@ -392,7 +419,7 @@ describe("generation snapshots and the FAL job lifecycle", () => {
           mode: "Ref2VA",
           reference_images: [imgStoredPath],
           snapshot: await refSnapshot(),
-        })
+        }),
       );
 
       const jobRow = db.prepare("SELECT * FROM jobs WHERE id = ?").get(jobId) as any;
@@ -409,13 +436,17 @@ describe("generation snapshots and the FAL job lifecycle", () => {
         videoUrl: "https://fal.example/recovered.mp4",
         expandedPrompt: "Remote expanded prompt from FAL recovery",
       });
-      vi.mocked(fal.downloadMediaFile).mockImplementation(async (_url: string, local: string) => { await fs.writeFile(local, "provider-output"); });
+      vi.mocked(fal.downloadMediaFile).mockImplementation(async (_url: string, local: string) => {
+        await fs.writeFile(local, "provider-output");
+      });
 
       const jobId = crypto.randomUUID();
-      db.prepare(`
+      db.prepare(
+        `
         INSERT INTO jobs (id, project_id, backend_id, type, status, remote_id, params_json, progress, created_at)
         VALUES (?, ?, 'fal-default', 'video_generate', 'running', 'fal-req-456', ?, 0.5, 'now')
-      `).run(
+      `,
+      ).run(
         jobId,
         projectId,
         JSON.stringify({
@@ -424,7 +455,7 @@ describe("generation snapshots and the FAL job lifecycle", () => {
           aspect_ratio: "16:9",
           routing: FAL_REF_ROUTING,
           prompt_json: { text: "Original authored prompt", authored_prompt: "Original authored prompt" },
-        })
+        }),
       );
 
       const handled = await (worker as any).reconcileInFlight(db);
@@ -446,16 +477,18 @@ describe("generation snapshots and the FAL job lifecycle", () => {
 
     it("fails safely without resubmission when app restarts and remote request ID was never confirmed", async () => {
       const jobId = crypto.randomUUID();
-      db.prepare(`
+      db.prepare(
+        `
         INSERT INTO jobs (id, project_id, backend_id, type, status, remote_id, params_json, progress, created_at)
         VALUES (?, ?, 'fal-default', 'video_generate', 'running', NULL, ?, 0.1, 'now')
-      `).run(
+      `,
+      ).run(
         jobId,
         projectId,
         JSON.stringify({
           mode: "Ref2VA",
           routing: FAL_REF_ROUTING,
-        })
+        }),
       );
 
       const handled = await (worker as any).reconcileInFlight(db);
@@ -473,16 +506,18 @@ describe("generation snapshots and the FAL job lifecycle", () => {
       vi.mocked(fal.resolveFalApiKey).mockReturnValue("test-fal-key");
 
       const jobId = crypto.randomUUID();
-      db.prepare(`
+      db.prepare(
+        `
         INSERT INTO jobs (id, project_id, backend_id, type, status, remote_id, params_json, progress, created_at)
         VALUES (?, ?, 'fal-default', 'video_generate', 'running', 'fal-req-to-cancel', ?, 0.5, 'now')
-      `).run(
+      `,
+      ).run(
         jobId,
         projectId,
         JSON.stringify({
           mode: "Ref2VA",
           routing: FAL_REF_ROUTING,
-        })
+        }),
       );
 
       await worker.cancelJob(jobId);
@@ -496,13 +531,20 @@ describe("generation snapshots and the FAL job lifecycle", () => {
     it("cancels a voice design on the endpoint it was sent to, not the speech endpoint it is routed under", async () => {
       vi.mocked(fal.resolveFalApiKey).mockReturnValue("test-fal-key");
       const jobId = crypto.randomUUID();
-      db.prepare(`
+      db.prepare(
+        `
         INSERT INTO jobs (id, project_id, backend_id, type, status, remote_id, params_json, progress, created_at)
         VALUES (?, ?, 'fal-default', 'audio_tts', 'running', 'fal-req-design', ?, 0.5, 'now')
-      `).run(jobId, projectId, JSON.stringify({
-        routing: { schema_version: 2, provider: "fal", connection_id: "fal-default", model_id: "fal-ai/qwen-3-tts/text-to-speech/1.7b" },
-        voice_design: "A hoarse old voice", text: "Hello.",
-      }));
+      `,
+      ).run(
+        jobId,
+        projectId,
+        JSON.stringify({
+          routing: { schema_version: 2, provider: "fal", connection_id: "fal-default", model_id: "fal-ai/qwen-3-tts/text-to-speech/1.7b" },
+          voice_design: "A hoarse old voice",
+          text: "Hello.",
+        }),
+      );
 
       await worker.cancelJob(jobId);
 
@@ -517,10 +559,12 @@ describe("generation snapshots and the FAL job lifecycle", () => {
       });
 
       const jobId = crypto.randomUUID();
-      db.prepare(`
+      db.prepare(
+        `
         INSERT INTO jobs (id, project_id, type, status, params_json, progress, created_at)
         VALUES (?, ?, 'video_generate', 'queued', ?, 0, 'now')
-      `).run(
+      `,
+      ).run(
         jobId,
         projectId,
         JSON.stringify({
@@ -528,7 +572,7 @@ describe("generation snapshots and the FAL job lifecycle", () => {
           mode: "Ref2VA",
           reference_images: [imgStoredPath],
           snapshot: await refSnapshot(),
-        })
+        }),
       );
 
       const jobRow = db.prepare("SELECT * FROM jobs WHERE id = ?").get(jobId) as any;
@@ -546,7 +590,9 @@ describe("generation snapshots and the FAL job lifecycle", () => {
         videoUrl: "https://fal.example/recovered-from-polling-error.mp4",
         expandedPrompt: "Expanded prompt from recovery",
       });
-      vi.mocked(fal.downloadMediaFile).mockImplementation(async (_url: string, local: string) => { await fs.writeFile(local, "provider-output"); });
+      vi.mocked(fal.downloadMediaFile).mockImplementation(async (_url: string, local: string) => {
+        await fs.writeFile(local, "provider-output");
+      });
 
       const handled = await (worker as any).reconcileInFlight(db);
       expect(handled).toBe(true);
@@ -560,16 +606,18 @@ describe("generation snapshots and the FAL job lifecycle", () => {
       vi.mocked(fal.cancelFalJob).mockRejectedValue(new Error("FAL 503 Service Unavailable"));
 
       const jobId = crypto.randomUUID();
-      db.prepare(`
+      db.prepare(
+        `
         INSERT INTO jobs (id, project_id, backend_id, type, status, remote_id, params_json, progress, created_at)
         VALUES (?, ?, 'fal-default', 'video_generate', 'canceled', 'fal-req-cancel-fail', ?, 0.5, 'now')
-      `).run(
+      `,
+      ).run(
         jobId,
         projectId,
         JSON.stringify({
           mode: "Ref2VA",
           routing: FAL_REF_ROUTING,
-        })
+        }),
       );
 
       const handled = await (worker as any).reconcileInFlight(db);
@@ -597,10 +645,12 @@ describe("generation snapshots and the FAL job lifecycle", () => {
         db.prepare("UPDATE jobs SET status = 'canceled' WHERE id = ?").run(jobId);
       });
 
-      db.prepare(`
+      db.prepare(
+        `
         INSERT INTO jobs (id, project_id, backend_id, type, status, remote_id, params_json, progress, created_at)
         VALUES (?, ?, 'fal-default', 'video_generate', 'running', 'fal-req-orphan-test', ?, 0.5, 'now')
-      `).run(
+      `,
+      ).run(
         jobId,
         projectId,
         JSON.stringify({
@@ -608,14 +658,17 @@ describe("generation snapshots and the FAL job lifecycle", () => {
           duration_s: 5,
           aspect_ratio: "16:9",
           routing: FAL_REF_ROUTING,
-        })
+        }),
       );
 
       await (worker as any).reconcileInFlight(db);
 
       // Verify file was cleaned up from disk and not left orphaned
       expect(downloadedLocalPath).not.toBeNull();
-      const fileExists = await fs.access(downloadedLocalPath!).then(() => true).catch(() => false);
+      const fileExists = await fs
+        .access(downloadedLocalPath!)
+        .then(() => true)
+        .catch(() => false);
       expect(fileExists).toBe(false);
 
       // Nothing landed in the project folder.
@@ -646,17 +699,19 @@ describe("generation snapshots and the FAL job lifecycle", () => {
       await fs.writeFile(imgDiskPath, "mutated-image-bytes-changing-hash");
 
       const jobId = crypto.randomUUID();
-      db.prepare(`
+      db.prepare(
+        `
         INSERT INTO jobs (id, project_id, type, status, params_json, progress, created_at)
         VALUES (?, ?, 'video_generate', 'queued', ?, 0, 'now')
-      `).run(
+      `,
+      ).run(
         jobId,
         projectId,
         JSON.stringify({
           routing,
           snapshot,
           mode: "Ref2VA",
-        })
+        }),
       );
 
       const jobRow = db.prepare("SELECT * FROM jobs WHERE id = ?").get(jobId) as any;
@@ -740,17 +795,19 @@ describe("generation snapshots and the FAL job lifecycle", () => {
       // Transient network error rethrows so retry can happen
       const netErr = new TypeError("fetch failed");
       vi.mocked(falRawClient.queue.result).mockRejectedValue(netErr);
-      await expect(
-        actualRecoverFalJob("minimax/h3/reference-to-video", "req-transient-test", "test-fal-key")
-      ).rejects.toThrow(/fetch failed/);
+      await expect(actualRecoverFalJob("minimax/h3/reference-to-video", "req-transient-test", "test-fal-key")).rejects.toThrow(
+        /fetch failed/,
+      );
     });
 
     it("fails FAL job immediately on terminal HTTP 422 error during processFalJob without pausing queue", async () => {
       const jobId = crypto.randomUUID();
-      db.prepare(`
+      db.prepare(
+        `
         INSERT INTO jobs (id, project_id, type, status, params_json, progress, created_at)
         VALUES (?, ?, 'video_generate', 'queued', ?, 0, 'now')
-      `).run(
+      `,
+      ).run(
         jobId,
         projectId,
         JSON.stringify({
@@ -758,7 +815,7 @@ describe("generation snapshots and the FAL job lifecycle", () => {
           reference_image_paths: [imgStoredPath],
           routing: FAL_REF_ROUTING,
           snapshot: await refSnapshot(),
-        })
+        }),
       );
 
       vi.mocked(fal.generateReferenceVideoWithFal).mockImplementation(async (opts: any) => {
@@ -781,10 +838,12 @@ describe("generation snapshots and the FAL job lifecycle", () => {
 
     it("preserves in-flight FAL request and pauses recovery on HTTP 401/403 during processFalJob polling", async () => {
       const jobId = crypto.randomUUID();
-      db.prepare(`
+      db.prepare(
+        `
         INSERT INTO jobs (id, project_id, type, status, params_json, progress, created_at)
         VALUES (?, ?, 'video_generate', 'queued', ?, 0, 'now')
-      `).run(
+      `,
+      ).run(
         jobId,
         projectId,
         JSON.stringify({
@@ -792,7 +851,7 @@ describe("generation snapshots and the FAL job lifecycle", () => {
           reference_image_paths: [imgStoredPath],
           routing: FAL_REF_ROUTING,
           snapshot: await refSnapshot(),
-        })
+        }),
       );
 
       vi.mocked(fal.generateReferenceVideoWithFal).mockImplementation(async (opts: any) => {
@@ -816,16 +875,18 @@ describe("generation snapshots and the FAL job lifecycle", () => {
 
     it("pauses recovery on an auth error, then recovers accepted work without resubmitting once credentials return", async () => {
       const jobId = crypto.randomUUID();
-      db.prepare(`
+      db.prepare(
+        `
         INSERT INTO jobs (id, project_id, backend_id, type, status, remote_id, params_json, progress, created_at)
         VALUES (?, ?, 'fal-default', 'video_generate', 'running', 'fal-req-401-resumed', ?, 0.5, 'now')
-      `).run(
+      `,
+      ).run(
         jobId,
         projectId,
         JSON.stringify({
           mode: "Ref2VA",
           routing: FAL_REF_ROUTING,
-        })
+        }),
       );
 
       // Step 1: 403 failure during recovery
@@ -850,7 +911,9 @@ describe("generation snapshots and the FAL job lifecycle", () => {
         videoUrl: "https://fal.example/recovered-auth-fixed.mp4",
         expandedPrompt: "Recovered successfully",
       });
-      vi.mocked(fal.downloadMediaFile).mockImplementationOnce(async (_url: string, local: string) => { await fs.writeFile(local, "provider-output"); });
+      vi.mocked(fal.downloadMediaFile).mockImplementationOnce(async (_url: string, local: string) => {
+        await fs.writeFile(local, "provider-output");
+      });
 
       vi.mocked(fal.generateReferenceVideoWithFal).mockClear();
       vi.mocked(fal.generateVideoWithFal).mockClear();
@@ -868,10 +931,12 @@ describe("generation snapshots and the FAL job lifecycle", () => {
 
     it("preserves in-flight FAL request when API key is missing and recovers once key is restored", async () => {
       const jobId = crypto.randomUUID();
-      db.prepare(`
+      db.prepare(
+        `
         INSERT INTO jobs (id, project_id, backend_id, type, status, remote_id, params_json, progress, created_at)
         VALUES (?, ?, 'fal-default', 'video_generate', 'running', 'fal-req-restore-key', ?, 0.5, 'now')
-      `).run(
+      `,
+      ).run(
         jobId,
         projectId,
         JSON.stringify({
@@ -879,7 +944,7 @@ describe("generation snapshots and the FAL job lifecycle", () => {
           duration_s: 5,
           aspect_ratio: "16:9",
           routing: FAL_REF_ROUTING,
-        })
+        }),
       );
 
       // 1. Key is missing
@@ -901,7 +966,9 @@ describe("generation snapshots and the FAL job lifecycle", () => {
         videoUrl: "https://fal.example/restored.mp4",
         expandedPrompt: "Expanded restored video",
       });
-      vi.mocked(fal.downloadMediaFile).mockImplementation(async (_url: string, local: string) => { await fs.writeFile(local, "provider-output"); });
+      vi.mocked(fal.downloadMediaFile).mockImplementation(async (_url: string, local: string) => {
+        await fs.writeFile(local, "provider-output");
+      });
 
       const handledWhenRestored = await (worker as any).reconcileInFlight(db);
       expect(handledWhenRestored).toBe(true);
@@ -913,16 +980,18 @@ describe("generation snapshots and the FAL job lifecycle", () => {
 
     it("fails job and continues recovery when recoverFalJob returns terminal FAILED status", async () => {
       const jobId = crypto.randomUUID();
-      db.prepare(`
+      db.prepare(
+        `
         INSERT INTO jobs (id, project_id, backend_id, type, status, remote_id, params_json, progress, created_at)
         VALUES (?, ?, 'fal-default', 'video_generate', 'running', 'fal-req-terminal-fail', ?, 0.5, 'now')
-      `).run(
+      `,
+      ).run(
         jobId,
         projectId,
         JSON.stringify({
           mode: "Ref2VA",
           routing: FAL_REF_ROUTING,
-        })
+        }),
       );
 
       vi.mocked(fal.resolveFalApiKey).mockReturnValue("test-fal-key");
@@ -976,9 +1045,9 @@ describe("generation snapshots and the FAL job lifecycle", () => {
           uploadImageFile: vi.fn().mockResolvedValue({ name: "uploaded.png" }),
         };
 
-        await expect(
-          (worker as any).uploadGraphInputs(graph, mockClient, job, db)
-        ).rejects.toThrow(new RegExp(`Frame anchor was modified after enqueue.*${side}-anchor\\.png`));
+        await expect((worker as any).uploadGraphInputs(graph, mockClient, job, db)).rejects.toThrow(
+          new RegExp(`Frame anchor was modified after enqueue.*${side}-anchor\\.png`),
+        );
         expect(mockClient.uploadImageFile).not.toHaveBeenCalled();
       }
     });

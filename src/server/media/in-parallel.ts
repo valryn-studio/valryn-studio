@@ -11,7 +11,11 @@ export async function inParallel<T, R>(items: T[], limit: number, fn: (item: T) 
   const worker = async () => {
     while (!failure && next < items.length) {
       const index = next++;
-      try { results[index] = await fn(items[index]); } catch (error) { failure ??= { error }; }
+      try {
+        results[index] = await fn(items[index]);
+      } catch (error) {
+        failure ??= { error };
+      }
     }
   };
   await Promise.all(Array.from({ length: Math.max(1, Math.min(limit, items.length)) }, worker));

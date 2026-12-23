@@ -81,19 +81,15 @@ describe("Media Route Video Streaming & Range Requests", () => {
   it("serves a zero-byte file as missing and keeps it, since a read never deletes", async () => {
     const empty = path.join(testDir, "empty.mp4");
     fs.writeFileSync(empty, "");
-    const res = await GET(new Request("http://localhost/api/media/_test_media/empty.mp4"),
-      { params: Promise.resolve({ path: ["_test_media", "empty.mp4"] }) });
+    const res = await GET(new Request("http://localhost/api/media/_test_media/empty.mp4"), {
+      params: Promise.resolve({ path: ["_test_media", "empty.mp4"] }),
+    });
     expect(res.status).toBe(404);
     expect(fs.existsSync(empty)).toBe(true);
   });
 
   it("rejects traversal, drive-qualified, UNC, and empty media paths", async () => {
-    const cases = [
-      ["..", "package.json"],
-      ["D:", "valryn-studio", "package.json"],
-      ["\\\\server", "share", "secret.txt"],
-      [],
-    ];
+    const cases = [["..", "package.json"], ["D:", "valryn-studio", "package.json"], ["\\\\server", "share", "secret.txt"], []];
     for (const requestedPath of cases) {
       const res = await GET(new Request("http://localhost/api/media/invalid"), {
         params: Promise.resolve({ path: requestedPath }),
@@ -106,12 +102,28 @@ describe("Media Route Video Streaming & Range Requests", () => {
     const webmFile = path.join(testDir, "test_clip.webm");
     const movFile = path.join(testDir, "test_clip.mov");
     const { execFileSync } = await import("child_process");
-    execFileSync("ffmpeg", ["-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "color=c=black@0.0:s=160x120:d=0.2,format=yuva420p",
-      "-c:v", "libvpx-vp9", "-pix_fmt", "yuva420p", "-auto-alt-ref", "0", webmFile]);
-    const res = await GET(new Request("http://localhost/api/media/_test_media/test_clip.mov"), { params: Promise.resolve({ path: ["_test_media", "test_clip.mov"] }) });
+    execFileSync("ffmpeg", [
+      "-hide_banner",
+      "-loglevel",
+      "error",
+      "-y",
+      "-f",
+      "lavfi",
+      "-i",
+      "color=c=black@0.0:s=160x120:d=0.2,format=yuva420p",
+      "-c:v",
+      "libvpx-vp9",
+      "-pix_fmt",
+      "yuva420p",
+      "-auto-alt-ref",
+      "0",
+      webmFile,
+    ]);
+    const res = await GET(new Request("http://localhost/api/media/_test_media/test_clip.mov"), {
+      params: Promise.resolve({ path: ["_test_media", "test_clip.mov"] }),
+    });
     expect(res.status).toBe(404);
     expect(fs.existsSync(movFile)).toBe(false);
     fs.unlinkSync(webmFile);
   });
 });
-

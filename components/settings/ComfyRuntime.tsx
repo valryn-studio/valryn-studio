@@ -52,8 +52,12 @@ export function ComfyRuntimeRows({ connection, runtime }: { connection: string; 
         )}
         {pinned && (
           <>
-            <span aria-hidden className="text-ink-faint">·</span>
-            <span className="font-mono text-ink-dim" title={version.pinned_commit ?? version.pinned ?? undefined}>{pinned}</span>
+            <span aria-hidden className="text-ink-faint">
+              ·
+            </span>
+            <span className="font-mono text-ink-dim" title={version.pinned_commit ?? version.pinned ?? undefined}>
+              {pinned}
+            </span>
           </>
         )}
       </p>

@@ -6,7 +6,21 @@ export interface QueueJob {
   id: string;
   project_id: string;
   backend_id: string | null;
-  type: "video_generate" | "image_generate" | "audio_tts" | "audio_generate" | "assemble" | "audio_enhance" | "audio_transcribe" | "video_matte" | "video_upscale" | "motion_render" | "modal_warmup" | "modal_idle";
+  type:
+    | "video_generate"
+    | "image_generate"
+    | "audio_tts"
+    | "audio_generate"
+    | "assemble"
+    | "audio_enhance"
+    | "audio_transcribe"
+    | "video_matte"
+    | "video_upscale"
+    | "motion_render"
+    | "face_check"
+    | "face_fix"
+    | "modal_warmup"
+    | "modal_idle";
   status: "queued" | "running" | "done" | "failed" | "canceled";
   params_json: string;
   remote_id: string | null;

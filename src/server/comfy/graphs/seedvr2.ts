@@ -27,8 +27,8 @@
 */
 
 /** Comfy-Org's weights (ComfyUI/models/diffusion_models and models/vae), the manifest's `detail` pack. */
-export const SEEDVR2_UNET = 'seedvr2_7b_int8_convrot.safetensors';
-export const SEEDVR2_VAE = 'seedvr2_ema_vae_fp16.safetensors';
+export const SEEDVR2_UNET = "seedvr2_7b_int8_convrot.safetensors";
+export const SEEDVR2_VAE = "seedvr2_ema_vae_fp16.safetensors";
 /** The template's sampler seed, fixed. */
 export const SEEDVR2_SEED = 959948902156062;
 /** Frames per temporal chunk in the sampler, and the overlap between chunks. */
@@ -52,23 +52,55 @@ export function detailPadding(frames: number): { head: number; tail: number } {
 export function buildSeedVR2Graph(options: { video: string; width: number; height: number; prefix: string }): Record<string, any> {
   const tiles = { tile_size: 1024, overlap: 128, temporal_size: 64, temporal_overlap: 8 };
   return {
-    '73': { class_type: 'LoadVideo', inputs: { file: options.video } },
-    '74': { class_type: 'GetVideoComponents', inputs: { video: ['73', 0] } },
-    '51': { class_type: 'VAELoader', inputs: { vae_name: SEEDVR2_VAE } },
-    '52': { class_type: 'UNETLoader', inputs: { unet_name: SEEDVR2_UNET, weight_dtype: 'default' } },
-    '57': { class_type: 'ResizeImageMaskNode', inputs: { input: ['74', 0], resize_type: 'scale dimensions',
-      'resize_type.width': options.width, 'resize_type.height': options.height, 'resize_type.crop': 'center', scale_method: 'lanczos' } },
-    '58': { class_type: 'SeedVR2Preprocess', inputs: { resized_images: ['57', 0] } },
-    '48': { class_type: 'VAEEncodeTiled', inputs: { pixels: ['58', 0], vae: ['51', 0], ...tiles } },
-    '99': { class_type: 'SeedVR2TemporalChunk', inputs: { latent: ['48', 0], temporal_overlap: SEEDVR2_CHUNK_OVERLAP, chunking_mode: 'manual',
-      'chunking_mode.frames_per_chunk': SEEDVR2_CHUNK_FRAMES } },
-    '61': { class_type: 'SeedVR2Conditioning', inputs: { model: ['52', 0], vae_conditioning: ['99', 0] } },
-    '54': { class_type: 'KSampler', inputs: { model: ['52', 0], positive: ['61', 0], negative: ['61', 1], latent_image: ['99', 0],
-      seed: SEEDVR2_SEED, steps: 1, cfg: 1, sampler_name: 'euler', scheduler: 'simple', denoise: 1 } },
-    '100': { class_type: 'SeedVR2TemporalMerge', inputs: { latents: ['54', 0], temporal_overlap: ['99', 1] } },
-    '55': { class_type: 'VAEDecodeTiled', inputs: { samples: ['100', 0], vae: ['51', 0], ...tiles } },
-    '59': { class_type: 'SeedVR2PostProcessing', inputs: { images: ['55', 0], original_resized_images: ['57', 0], color_correction_method: 'lab' } },
-    '75': { class_type: 'CreateVideo', inputs: { images: ['59', 0], fps: ['74', 2] } },
-    '76': { class_type: 'SaveVideo', inputs: { video: ['75', 0], filename_prefix: options.prefix, format: 'auto', codec: 'auto' } },
+    "73": { class_type: "LoadVideo", inputs: { file: options.video } },
+    "74": { class_type: "GetVideoComponents", inputs: { video: ["73", 0] } },
+    "51": { class_type: "VAELoader", inputs: { vae_name: SEEDVR2_VAE } },
+    "52": { class_type: "UNETLoader", inputs: { unet_name: SEEDVR2_UNET, weight_dtype: "default" } },
+    "57": {
+      class_type: "ResizeImageMaskNode",
+      inputs: {
+        input: ["74", 0],
+        resize_type: "scale dimensions",
+        "resize_type.width": options.width,
+        "resize_type.height": options.height,
+        "resize_type.crop": "center",
+        scale_method: "lanczos",
+      },
+    },
+    "58": { class_type: "SeedVR2Preprocess", inputs: { resized_images: ["57", 0] } },
+    "48": { class_type: "VAEEncodeTiled", inputs: { pixels: ["58", 0], vae: ["51", 0], ...tiles } },
+    "99": {
+      class_type: "SeedVR2TemporalChunk",
+      inputs: {
+        latent: ["48", 0],
+        temporal_overlap: SEEDVR2_CHUNK_OVERLAP,
+        chunking_mode: "manual",
+        "chunking_mode.frames_per_chunk": SEEDVR2_CHUNK_FRAMES,
+      },
+    },
+    "61": { class_type: "SeedVR2Conditioning", inputs: { model: ["52", 0], vae_conditioning: ["99", 0] } },
+    "54": {
+      class_type: "KSampler",
+      inputs: {
+        model: ["52", 0],
+        positive: ["61", 0],
+        negative: ["61", 1],
+        latent_image: ["99", 0],
+        seed: SEEDVR2_SEED,
+        steps: 1,
+        cfg: 1,
+        sampler_name: "euler",
+        scheduler: "simple",
+        denoise: 1,
+      },
+    },
+    "100": { class_type: "SeedVR2TemporalMerge", inputs: { latents: ["54", 0], temporal_overlap: ["99", 1] } },
+    "55": { class_type: "VAEDecodeTiled", inputs: { samples: ["100", 0], vae: ["51", 0], ...tiles } },
+    "59": {
+      class_type: "SeedVR2PostProcessing",
+      inputs: { images: ["55", 0], original_resized_images: ["57", 0], color_correction_method: "lab" },
+    },
+    "75": { class_type: "CreateVideo", inputs: { images: ["59", 0], fps: ["74", 2] } },
+    "76": { class_type: "SaveVideo", inputs: { video: ["75", 0], filename_prefix: options.prefix, format: "auto", codec: "auto" } },
   };
 }

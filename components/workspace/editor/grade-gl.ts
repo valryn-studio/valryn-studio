@@ -60,14 +60,21 @@ export function parseCubeText(text: string): { size: number; data: Float32Array 
   for (const raw of text.split(/\r?\n/)) {
     const line = raw.trim();
     if (!line || line.startsWith("#")) continue;
-    if (line.startsWith("LUT_3D_SIZE")) { size = Number(line.split(/\s+/)[1]); continue; }
+    if (line.startsWith("LUT_3D_SIZE")) {
+      size = Number(line.split(/\s+/)[1]);
+      continue;
+    }
     if (/^[A-Z_]/.test(line)) continue;
     for (const word of line.split(/\s+/)) values.push(Number(word));
   }
   return { size, data: Float32Array.from(values) };
 }
 
-export interface Layer { source: HTMLVideoElement | HTMLImageElement; lut: string | null; alpha: number }
+export interface Layer {
+  source: HTMLVideoElement | HTMLImageElement;
+  lut: string | null;
+  alpha: number;
+}
 
 export class GradeCanvas {
   private gl: WebGL2RenderingContext;
@@ -101,7 +108,8 @@ export class GradeCanvas {
     gl.attachShader(this.program, shader(gl.FRAGMENT_SHADER, FRAGMENT));
     gl.linkProgram(this.program);
     gl.useProgram(this.program);
-    for (const name of ["rect", "picture", "lut", "size", "graded", "alpha", "split"]) this.uniforms[name] = gl.getUniformLocation(this.program, name);
+    for (const name of ["rect", "picture", "lut", "size", "graded", "alpha", "split"])
+      this.uniforms[name] = gl.getUniformLocation(this.program, name);
     this.buffer = gl.createBuffer();
     gl.bindBuffer(gl.ARRAY_BUFFER, this.buffer);
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([0, 0, 1, 0, 0, 1, 1, 1]), gl.STATIC_DRAW);
@@ -111,7 +119,13 @@ export class GradeCanvas {
     this.picture = gl.createTexture()!;
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, this.picture);
-    for (const [key, value] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, key, value);
+    for (const [key, value] of [
+      [gl.TEXTURE_MIN_FILTER, gl.LINEAR],
+      [gl.TEXTURE_MAG_FILTER, gl.LINEAR],
+      [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE],
+      [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE],
+    ])
+      gl.texParameteri(gl.TEXTURE_2D, key, value);
     gl.uniform1i(this.uniforms.picture, 0);
     gl.uniform1i(this.uniforms.lut, 1);
     gl.enable(gl.BLEND);
@@ -122,22 +136,27 @@ export class GradeCanvas {
     const known = this.luts.get(hash);
     if (known) return known === "loading" ? null : known;
     this.luts.set(hash, "loading");
-    void fetch(`/api/luts/${hash}`).then((res) => (res.ok ? res.text() : Promise.reject(new Error("LUT missing")))).then((text) => {
-      // A LUT that arrives after the player closed has no context to go into.
-      if (this.disposed) return;
-      const { size, data } = parseCubeText(text);
-      const gl = this.gl;
-      const texture = gl.createTexture()!;
-      gl.activeTexture(gl.TEXTURE1);
-      gl.bindTexture(gl.TEXTURE_3D, texture);
-      gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
-      gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
-      gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
-      gl.texImage3D(gl.TEXTURE_3D, 0, gl.RGB32F, size, size, size, 0, gl.RGB, gl.FLOAT, data);
-      gl.activeTexture(gl.TEXTURE0);
-      this.luts.set(hash, { texture, size });
-      this.onReady();
-    }).catch(() => { if (!this.disposed) this.luts.delete(hash); });
+    void fetch(`/api/luts/${hash}`)
+      .then((res) => (res.ok ? res.text() : Promise.reject(new Error("LUT missing"))))
+      .then((text) => {
+        // A LUT that arrives after the player closed has no context to go into.
+        if (this.disposed) return;
+        const { size, data } = parseCubeText(text);
+        const gl = this.gl;
+        const texture = gl.createTexture()!;
+        gl.activeTexture(gl.TEXTURE1);
+        gl.bindTexture(gl.TEXTURE_3D, texture);
+        gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+        gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+        gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+        gl.texImage3D(gl.TEXTURE_3D, 0, gl.RGB32F, size, size, size, 0, gl.RGB, gl.FLOAT, data);
+        gl.activeTexture(gl.TEXTURE0);
+        this.luts.set(hash, { texture, size });
+        this.onReady();
+      })
+      .catch(() => {
+        if (!this.disposed) this.luts.delete(hash);
+      });
     return null;
   }
 
@@ -147,14 +166,18 @@ export class GradeCanvas {
     const canvas = gl.canvas as HTMLCanvasElement;
     const width = Math.max(1, Math.round(canvas.clientWidth * devicePixelRatio));
     const height = Math.max(1, Math.round(canvas.clientHeight * devicePixelRatio));
-    if (canvas.width !== width || canvas.height !== height) { canvas.width = width; canvas.height = height; }
+    if (canvas.width !== width || canvas.height !== height) {
+      canvas.width = width;
+      canvas.height = height;
+    }
     gl.viewport(0, 0, width, height);
     gl.clearColor(0, 0, 0, 1);
     gl.clear(gl.COLOR_BUFFER_BIT);
     gl.uniform1f(this.uniforms.split, split * width);
     for (const layer of layers) {
       const source = layer.source;
-      const natural = source instanceof HTMLVideoElement ? [source.videoWidth, source.videoHeight] : [source.naturalWidth, source.naturalHeight];
+      const natural =
+        source instanceof HTMLVideoElement ? [source.videoWidth, source.videoHeight] : [source.naturalWidth, source.naturalHeight];
       if (!natural[0] || !natural[1] || layer.alpha <= 0) continue;
       if (source instanceof HTMLVideoElement && source.readyState < 2) continue;
       // Fitted inside the frame, as the render pads it.
@@ -164,7 +187,11 @@ export class GradeCanvas {
       gl.uniform4f(this.uniforms.rect, (1 - w) / 2, (1 - h) / 2, w, h);
       gl.activeTexture(gl.TEXTURE0);
       gl.bindTexture(gl.TEXTURE_2D, this.picture);
-      try { gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, source); } catch { continue; }
+      try {
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, source);
+      } catch {
+        continue;
+      }
       const lut = layer.lut ? this.lut(layer.lut) : null;
       gl.uniform1i(this.uniforms.graded, lut ? 1 : 0);
       if (lut) {

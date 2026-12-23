@@ -1,8 +1,5 @@
 import { describe, it, expect } from "vitest";
-import {
-  resolveImageDestination,
-  IMAGE_DESTINATION_ERROR,
-} from "../src/server/queue/destination";
+import { resolveImageDestination, IMAGE_DESTINATION_ERROR } from "../src/server/queue/destination";
 import { validateWorkerDispatch } from "../src/server/queue/dispatch-rules";
 import { localOutputFilename } from "../src/server/queue/outputs";
 
@@ -47,8 +44,12 @@ describe("image destination", () => {
   it("is behaviorally enforced by the worker before dispatch", () => {
     const fal = (model_id: string) => ({ schema_version: 2, provider: "fal", model_id });
     expect(() => validateWorkerDispatch("image_generate", {}, "local")).toThrow(IMAGE_DESTINATION_ERROR);
-    expect(() => validateWorkerDispatch("image_generate", { sketch: true, routing: fal("openai/gpt-image-2.5/sunburst/text-to-image") }, "fal")).not.toThrow();
-    expect(() => validateWorkerDispatch("video_generate", { mode: "Ref2VA", routing: fal("minimax/h3/reference-to-video") }, "fal")).not.toThrow();
+    expect(() =>
+      validateWorkerDispatch("image_generate", { sketch: true, routing: fal("openai/gpt-image-2.6/sunburst/text-to-image") }, "fal"),
+    ).not.toThrow();
+    expect(() =>
+      validateWorkerDispatch("video_generate", { mode: "Ref2VA", routing: fal("minimax/h3/reference-to-video") }, "fal"),
+    ).not.toThrow();
     expect(() => validateWorkerDispatch("video_generate", { mode: "Ref2VA" }, "fal")).toThrow(/no routing/);
   });
 

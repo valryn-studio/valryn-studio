@@ -50,7 +50,7 @@ Valryn serves these at `/_valryn/` in every render; a new composition's `index.h
 - No network: no `http://`, `https://` or `//host` reference anywhere in the files, not even in a comment. Load GSAP and fonts from Valryn's `/_valryn/` (below), never a CDN or Google Fonts.
 - Files are referenced relative to the file that names them. A composition reads project media where it is, so never copy a take or capture into `assets/`: from a shot's `motion/<name>/index.html`, `../../takes/take-01.mp4` is that take, `../../takes/current` is the shot's current take whichever that is when it renders (from anywhere, a shot's `takes/current`; a card that plays a shot should name it so), and `../../../../../../` is the project root (`../../../../../../unassigned/videos/home.mp4`); from `cut/motion/<name>/index.html` the root is `../../../`. A file in `compositions/` needs one `../` more. Nothing outside the project is read; `check_motion` names where a wrong path leads. `list_motion` marks a render `stale` once its composition reads other files, such as a newer current take: render it again.
 - Deterministic and seek-safe: everything happens on the paused timeline. No `setTimeout`, `Date.now()`, `Math.random()` without a seed, or animation that runs on its own clock.
-- The length is the root's `data-duration`; the frame rate is the film's, 24.
+- The length is the root's `data-duration`; the frame rate is the film's, {{FILM_FPS}}.
 
 ## Check, look, render
 

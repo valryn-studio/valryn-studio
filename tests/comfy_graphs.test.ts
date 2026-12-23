@@ -5,8 +5,9 @@ import { buildQwenImageGraph, QWEN_IMAGE_MODEL, QWEN_IMAGE_MAX_REFERENCE_IMAGES 
 import { buildH3BaseGraph } from "../src/server/comfy/graphs/h3_base";
 import { buildH3Ref2VAGraph } from "../src/server/comfy/graphs/h3_ref2va";
 import { buildYuE2Graph, buildYuE2PlanGraph, YUE2_CHECKPOINT, YUE2_PLAN_NODE } from "../src/server/comfy/graphs/yue2";
+import { buildAceMusicFlashGraph, ACE_MUSIC_CHECKPOINT, ACE_MUSIC_MAX_DURATION_S } from "../src/server/comfy/graphs/ace_music_flash";
 import { validateGraph } from "../src/server/comfy/preflight";
-import { H3_VIDEO_QUALITIES, isValidFrameLength, resolveImageDimensions, resolveVideoDimensions } from "../src/server/comfy/dims";
+import { H3_VIDEO_QUALITIES, isValidFrameLength, resolveImageDimensions, resolveVideoDimensions } from "../src/media/dims";
 
 /**
  * The vendor workflow export is the ground truth for node input names. These
@@ -35,7 +36,7 @@ function vendorNodes(fileName: string): any[] {
   named; the capture names every input of the node types our builders use.
 */
 const LIVE_INPUTS: Record<string, { required: string[]; optional: string[] }> = JSON.parse(
-  fs.readFileSync(path.resolve(__dirname, "fixtures/comfy-object-info.json"), "utf-8")
+  fs.readFileSync(path.resolve(__dirname, "fixtures/comfy-object-info.json"), "utf-8"),
 ).nodes;
 
 /** The inputs a node type takes: what the template names, and the live names of any it leaves out. */
@@ -77,12 +78,7 @@ function objectInfoFromVendor(): Record<string, any> {
   info["UNETLoader"] = {
     input: {
       required: {
-        unet_name: [
-          [
-            "minimax_h3_ref2va_pruned_int8_convrot.safetensors",
-            "minimax_h3_fl2va_pruned_int8_convrot.safetensors",
-          ],
-        ],
+        unet_name: [["minimax_h3_ref2va_pruned_int8_convrot.safetensors", "minimax_h3_fl2va_pruned_int8_convrot.safetensors"]],
         weight_dtype: [["default"]],
       },
       optional: {},
@@ -175,9 +171,7 @@ describe("H3 Ref2VA graph", () => {
         expect(built["30"].inputs.width).toBe(dims.width);
       }
     }
-    expect(() =>
-      buildH3Ref2VAGraph({ prompt: "x", width: 1280, height: 720, imageReferences: [] })
-    ).toThrow(/multiples of 32/);
+    expect(() => buildH3Ref2VAGraph({ prompt: "x", width: 1280, height: 720, imageReferences: [] })).toThrow(/multiples of 32/);
   });
 
   it("emits legal dimensions", () => {
@@ -207,7 +201,7 @@ describe("H3 Ref2VA graph", () => {
         })),
         audioReferences: Array.from({ length: 3 }, (_, i) => ({ filename: `a${i}.wav`, labelIndex: i + 1 })),
         videoReferences: [{ filename: "v.mp4", labelIndex: 1 }],
-      })
+      }),
     ).toThrow(/budget exceeded/i);
   });
 });
@@ -330,8 +324,9 @@ describe("H3 base graph", () => {
   });
 
   it("requires an opening frame when guide audio is configured", () => {
-    expect(() => buildH3BaseGraph({ prompt: "x", guideAudioFilename: "voice.mp3" }))
-      .toThrow("MiniMax H3 guide audio requires an opening frame anchor.");
+    expect(() => buildH3BaseGraph({ prompt: "x", guideAudioFilename: "voice.mp3" })).toThrow(
+      "MiniMax H3 guide audio requires an opening frame anchor.",
+    );
   });
 
   it("emits no anchors at all in T2VA", () => {
@@ -361,7 +356,10 @@ describe("Qwen Image graph", () => {
       for (const key of Object.keys(node.inputs || {})) {
         // Autogrow slots ("images.image_1") are declared by their group name.
         const group = key.split(".")[0];
-        expect(declared.includes(key) || declared.includes(group) || declared.some((d) => d.startsWith(`${group}.`)), `${node.class_type}.${key}`).toBe(true);
+        expect(
+          declared.includes(key) || declared.includes(group) || declared.some((d) => d.startsWith(`${group}.`)),
+          `${node.class_type}.${key}`,
+        ).toBe(true);
       }
       checked++;
     }
@@ -396,10 +394,7 @@ describe("Qwen Image graph", () => {
 
 describe("no negative prompt text anywhere", () => {
   it("never routes text into a negative conditioning slot", () => {
-    const graphs = [
-      buildH3BaseGraph({ prompt: "a" }),
-      buildH3Ref2VAGraph({ prompt: "a", imageReferences: [] }),
-    ];
+    const graphs = [buildH3BaseGraph({ prompt: "a" }), buildH3Ref2VAGraph({ prompt: "a", imageReferences: [] })];
 
     for (const graph of graphs) {
       for (const node of Object.values(graph) as any[]) {
@@ -466,9 +461,9 @@ describe("Ref2VA refuses more references than it can wire", () => {
   });
 
   it("refuses a tenth picture instead of dropping it", () => {
-    expect(() =>
-      buildH3Ref2VAGraph({ prompt: "<Picture 10>", width: 1344, height: 768, imageReferences: pictures(10) })
-    ).toThrow(/at most 9 image references; got 10/);
+    expect(() => buildH3Ref2VAGraph({ prompt: "<Picture 10>", width: 1344, height: 768, imageReferences: pictures(10) })).toThrow(
+      /at most 9 image references; got 10/,
+    );
   });
 
   it("refuses a fourth reference video and a fourth reference audio", () => {
@@ -479,7 +474,7 @@ describe("Ref2VA refuses more references than it can wire", () => {
         height: 768,
         imageReferences: [],
         videoReferences: Array.from({ length: 4 }, (_, i) => ({ filename: `v${i}.mp4`, labelIndex: i + 1 })),
-      })
+      }),
     ).toThrow(/at most 3 video references; got 4/);
 
     expect(() =>
@@ -489,7 +484,7 @@ describe("Ref2VA refuses more references than it can wire", () => {
         height: 768,
         imageReferences: [],
         audioReferences: Array.from({ length: 4 }, (_, i) => ({ filename: `a${i}.wav`, labelIndex: i + 1 })),
-      })
+      }),
     ).toThrow(/at most 3 audio references; got 4/);
   });
 });
@@ -516,7 +511,7 @@ describe("Qwen gives every reference image its own loader", () => {
 
   it("refuses one reference past the cap instead of dropping it", () => {
     expect(() =>
-      buildQwenImageGraph({ prompt: "x", width: 1344, height: 768, referenceImages: refs(QWEN_IMAGE_MAX_REFERENCE_IMAGES + 1) })
+      buildQwenImageGraph({ prompt: "x", width: 1344, height: 768, referenceImages: refs(QWEN_IMAGE_MAX_REFERENCE_IMAGES + 1) }),
     ).toThrow(/at most 10 reference images; got 11/);
   });
 });
@@ -553,8 +548,15 @@ describe("audio graphs sample as their vendored templates do", () => {
     const graph = buildYuE2Graph({ style: "x", lyrics: "", seed: 1 });
     expect(ckpt).toBe(YUE2_CHECKPOINT);
     expect(graph["15"]).toEqual({ class_type: "CheckpointLoaderSimple", inputs: { ckpt_name: ckpt } });
-    expect(graph["24"].inputs).toMatchObject({ mode: abcMode, max_abc_tokens: maxAbcTokens, temperature: abcTemperature,
-      top_p: abcTopP, top_k: abcTopK, repetition_penalty: abcPenalty, penalty_window: penaltyWindow });
+    expect(graph["24"].inputs).toMatchObject({
+      mode: abcMode,
+      max_abc_tokens: maxAbcTokens,
+      temperature: abcTemperature,
+      top_p: abcTopP,
+      top_k: abcTopK,
+      repetition_penalty: abcPenalty,
+      penalty_window: penaltyWindow,
+    });
     expect(graph["25"].inputs).toMatchObject({ mode: musicMode, temperature, top_p: topP, top_k: topK, repetition_penalty: penalty });
     expect(graph["8"].inputs).toMatchObject({ steps, cfg, sampler_name: sampler, scheduler, denoise });
   });
@@ -562,12 +564,20 @@ describe("audio graphs sample as their vendored templates do", () => {
   it("YuE2: wired as the template's ABC-planning path, one seed throughout, saved by the template's node as MP3", () => {
     // The template's links by node type, leaving out its UI-only nodes; the ABC
     // reaches the music through a switch and a preview there, directly here.
-    const passthrough = new Set(["PreviewAny", "ComfySwitchNode", "PrimitiveBoolean", "PrimitiveString", "PrimitiveStringMultiline", "SeedNode"]);
+    const passthrough = new Set([
+      "PreviewAny",
+      "ComfySwitchNode",
+      "PrimitiveBoolean",
+      "PrimitiveString",
+      "PrimitiveStringMultiline",
+      "SeedNode",
+    ]);
     const sub = JSON.parse(fs.readFileSync(path.resolve(__dirname, `../workflow/${yue2}`), "utf-8")).definitions.subgraphs[0];
     const types = new Map<number, any>(sub.nodes.map((n: any) => [n.id, n]));
     const expected = new Set<string>();
     for (const link of sub.links) {
-      const from = types.get(link.origin_id); const to = types.get(link.target_id);
+      const from = types.get(link.origin_id);
+      const to = types.get(link.target_id);
       if (!from || !to || passthrough.has(from.type) || passthrough.has(to.type)) continue;
       expected.add(`${from.type}.${link.origin_slot}->${to.type}.${to.inputs[link.target_slot].name}`);
     }
@@ -587,7 +597,116 @@ describe("audio graphs sample as their vendored templates do", () => {
     const [, templateFormat] = widgets(yue2, "SaveAudioAdvanced");
     // The template saves FLAC; Valryn saves MP3 so audio-capable models can listen to the file (save-audio.ts).
     expect(templateFormat).toBe("flac");
-    expect(graph["10"]).toEqual({ class_type: "SaveAudioAdvanced", inputs: { audio: ["9", 0], filename_prefix: "Valryn_Music", format: "mp3", "format.quality": "320k" } });
+    expect(graph["10"]).toEqual({
+      class_type: "SaveAudioAdvanced",
+      inputs: { audio: ["9", 0], filename_prefix: "Valryn_Music", format: "mp3", "format.quality": "320k" },
+    });
+  });
+
+  const ace = "ACE Music Flash Text to Music.json";
+
+  it("ACE Music Flash: the checkpoint, the plan's, score's and music's sampling, and the KSampler, as its template sets them", () => {
+    const [ckpt] = widgets(ace, "CheckpointLoaderSimple");
+    // Widgets in the template's order: caption, lyrics, duration, seed, its control, then the node's own.
+    const [
+      ,
+      ,
+      ,
+      ,
+      ,
+      maxAbcTokens,
+      planMode,
+      planTemperature,
+      planTopK,
+      planTopP,
+      planPenalty,
+      planWindow,
+      abcTemperature,
+      abcTopK,
+      abcTopP,
+      abcPenalty,
+      abcWindow,
+      abcLoops,
+    ] = widgets(ace, "AceMusicFlashGenerateABC");
+    const [, , , , , useAbc, musicPlanMode, , , musicTemperature, musicTopK, musicTopP, musicPenalty, musicWindow, , , , , , musicLoops] =
+      widgets(ace, "TextEncodeAceMusicFlash");
+    const [, , steps, cfg, sampler, scheduler, denoise] = widgets(ace, "KSampler");
+    const graph = buildAceMusicFlashGraph({ caption: "x", lyrics: "", seed: 1 });
+    expect(ckpt).toBe(ACE_MUSIC_CHECKPOINT);
+    expect(graph["1"]).toEqual({ class_type: "CheckpointLoaderSimple", inputs: { ckpt_name: ckpt } });
+    expect(graph["6"].inputs).toMatchObject({
+      max_abc_tokens: maxAbcTokens,
+      plan_mode: planMode,
+      "plan_mode.plan_temperature": planTemperature,
+      "plan_mode.plan_top_k": planTopK,
+      "plan_mode.plan_top_p": planTopP,
+      "plan_mode.plan_repetition_penalty": planPenalty,
+      "plan_mode.plan_penalty_window": planWindow,
+      abc_temperature: abcTemperature,
+      abc_top_k: abcTopK,
+      abc_top_p: abcTopP,
+      abc_repetition_penalty: abcPenalty,
+      abc_penalty_window: abcWindow,
+      loop_depth: abcLoops,
+    });
+    expect(graph["7"].inputs).toMatchObject({
+      use_abc: useAbc,
+      plan_mode: musicPlanMode,
+      music_temperature: musicTemperature,
+      music_top_k: musicTopK,
+      music_top_p: musicTopP,
+      music_repetition_penalty: musicPenalty,
+      music_penalty_window: musicWindow,
+      abc_temperature: abcTemperature,
+      abc_top_k: abcTopK,
+      abc_top_p: abcTopP,
+      abc_repetition_penalty: abcPenalty,
+      abc_penalty_window: abcWindow,
+      loop_depth: musicLoops,
+    });
+    expect(graph["10"].inputs).toMatchObject({ steps, cfg, sampler_name: sampler, scheduler, denoise });
+  });
+
+  it("ACE Music Flash: wired as its template, the plan and score fed to the music, one seed throughout, saved as MP3", () => {
+    const passthrough = new Set(["PrimitiveStringMultiline", "PrimitiveFloat", "SeedNode", "MarkdownNote", "PreviewAny"]);
+    const template = JSON.parse(fs.readFileSync(path.resolve(__dirname, `../workflow/${ace}`), "utf-8"));
+    const types = new Map<number, any>(template.nodes.map((n: any) => [n.id, n]));
+    const expected = new Set<string>();
+    for (const [, originId, originSlot, targetId, targetSlot] of template.links) {
+      const from = types.get(originId);
+      const to = types.get(targetId);
+      if (!from || !to || passthrough.has(from.type) || passthrough.has(to.type)) continue;
+      expected.add(`${from.type}.${originSlot}->${to.type}.${to.inputs[targetSlot].name}`);
+    }
+    expect(expected.has("AceMusicFlashGenerateABC.1->TextEncodeAceMusicFlash.plan_mode.plan")).toBe(true);
+
+    const graph = buildAceMusicFlashGraph({ caption: "x", lyrics: "[Verse]\nla", seed: 7 });
+    const built = new Set<string>();
+    for (const node of Object.values(graph) as any[]) {
+      for (const [name, value] of Object.entries(node.inputs)) {
+        if (Array.isArray(value)) built.add(`${graph[value[0] as string].class_type}.${value[1]}->${node.class_type}.${name}`);
+      }
+    }
+    expect(built).toEqual(expected);
+    expect([graph["6"].inputs.seed, graph["7"].inputs.seed, graph["10"].inputs.seed]).toEqual([7, 7, 7]);
+    const [, templateFormat] = widgets(ace, "SaveAudioAdvanced");
+    // The template saves MP3 V0; Valryn saves MP3 at 320k like every music file (save-audio.ts).
+    expect(templateFormat).toBe("mp3");
+    expect(graph["13"]).toEqual({
+      class_type: "SaveAudioAdvanced",
+      inputs: { audio: ["11", 0], filename_prefix: "Valryn_Music", format: "mp3", "format.quality": "320k" },
+    });
+  });
+
+  it("ACE Music Flash: sends the caption and lyrics as written, empty lyrics for an instrumental, and the duration as the maximum", () => {
+    const caption = "  Epic trailer score, no vocals.\n";
+    const lyrics = "[intro]\n[chorus]\n";
+    const graph = buildAceMusicFlashGraph({ caption, lyrics, duration: 75, seed: 1 });
+    for (const id of ["6", "7"]) expect(graph[id].inputs).toMatchObject({ caption, lyrics, duration: 75 });
+    const instrumental = buildAceMusicFlashGraph({ caption, lyrics: "" });
+    for (const id of ["6", "7"]) expect(instrumental[id].inputs.lyrics).toBe("");
+    expect(() => buildAceMusicFlashGraph({ caption: "  ", lyrics: "" })).toThrow();
+    expect(() => buildAceMusicFlashGraph({ caption, lyrics: "", duration: ACE_MUSIC_MAX_DURATION_S + 1 })).toThrow(/600/);
   });
 
   it("YuE2: sends the style and lyrics as written, and the duration as the music's maximum", () => {

@@ -1,5 +1,5 @@
 /**
- * Fetch yt-dlp's newest Windows release into `yt-dlp/`, where the checkout
+ * Fetch yt-dlp's newest Windows release into `bundled/yt-dlp/`, where the checkout
  * runs it and the portable release copies it from:
  *
  *   npm run fetch:ytdlp
@@ -14,6 +14,7 @@ import { createHash } from "node:crypto";
 import { mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { bundledToolPath } from "../src/server/install-layout.mjs";
 
 const REPO = "https://github.com/yt-dlp/yt-dlp";
 export const YTDLP_FILES = ["yt-dlp.exe", "THIRD_PARTY_LICENSES.txt"];
@@ -52,7 +53,8 @@ export async function fetchYtDlp(folder, fetchImpl = fetch) {
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const folder = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "yt-dlp");
+  const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+  const folder = bundledToolPath(root, "yt-dlp");
   try {
     console.log(`yt-dlp ${await fetchYtDlp(folder)} is in ${path.resolve(folder)}.`);
   } catch (error) {

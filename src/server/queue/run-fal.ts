@@ -12,7 +12,7 @@ import {
   estimateFalTtsCost,
   resolveFalImageResolution,
   falH3ResolutionParam,
-} from "../cost";
+} from "../../providers/fal-cost";
 import {
   generateImageWithFal,
   generateVideoWithFal,
@@ -30,7 +30,7 @@ import {
   isAuthFalError,
 } from "../fal/client";
 import { computeFileFingerprint, validateSnapshotInputs, type GenerationSnapshot } from "../prompt/snapshot";
-import { FAL_ENDPOINTS } from "../providers/fixtures";
+import { FAL_ENDPOINTS } from "../../providers/fixtures";
 import { resolveVoice, type ResolvedVoice } from "../voices/resolve";
 import { falEmbeddingPath, hasFalEmbedding } from "../voices/fal-embedding";
 import { probeAudioAsync, probeVideoAsync } from "../media/probe";
@@ -45,31 +45,51 @@ import type { QueueJob } from "./job-types";
 import { falEndpointOf, routedModelId, validateImageFingerprints, validateWorkerDispatch } from "./dispatch-rules";
 import { isMediaJob } from "./media-jobs";
 import { recordGeneratedStill } from "./outputs";
+import { recordFalRequest } from "./fal-request";
+import { outputIsGone } from "./output-gone";
 import { processMediaJob } from "./run-local";
 
 const execFileAsync = promisify(execFile);
 
-async function storeGeneratedAudio(worker: WorkerContext, job: QueueJob, db: Database.Database, params: any, result: { audioUrl?: string; videoUrl?: string }) {
+async function storeGeneratedAudio(
+  worker: WorkerContext,
+  job: QueueJob,
+  db: Database.Database,
+  params: any,
+  result: { audioUrl?: string; videoUrl?: string },
+) {
   worker.assertLive(db, job);
   const mediaDir = projectMediaDir(job.project_id);
   fs.mkdirSync(mediaDir, { recursive: true });
   const id = crypto.randomUUID();
-  const downloaded = path.join(mediaDir, `${id}-download${result.audioUrl ? '.audio' : '.mp4'}`);
+  const downloaded = path.join(mediaDir, `${id}-download${result.audioUrl ? ".audio" : ".mp4"}`);
   const output = path.join(mediaDir, `${id}.mp3`);
   try {
     await worker.download(job, db, (signal) => downloadMediaFile((result.audioUrl ?? result.videoUrl)!, downloaded, signal));
     worker.assertLive(db, job);
     // Foley scores the whole take; a shorter request keeps its first duration_s.
-    const trim = params.source_video_path ? ['-t', String(params.duration_s)] : [];
-    await execFileAsync(ffmpegPath(), ['-v', 'error', '-y', '-i', downloaded, '-vn', '-map', '0:a:0', ...trim, '-c:a', 'libmp3lame', '-b:a', AUDIO_SAVE_QUALITY, output], { timeout: 120_000 });
+    const trim = params.source_video_path ? ["-t", String(params.duration_s)] : [];
+    await execFileAsync(
+      ffmpegPath(),
+      ["-v", "error", "-y", "-i", downloaded, "-vn", "-map", "0:a:0", ...trim, "-c:a", "libmp3lame", "-b:a", AUDIO_SAVE_QUALITY, output],
+      { timeout: 120_000 },
+    );
     worker.assertLive(db, job);
     const probe = await probeAudioAsync(output);
-    if (!probe.duration_s) throw new Error('Generated audio has no readable duration.');
-    const price = estimateFalAudioCost(params.audio_kind, params.source_video_path ? params.duration_s : probe.duration_s, Boolean(params.source_video_path));
+    if (!probe.duration_s) throw new Error("Generated audio has no readable duration.");
+    const price = estimateFalAudioCost(
+      params.audio_kind,
+      params.source_video_path ? params.duration_s : probe.duration_s,
+      Boolean(params.source_video_path),
+    );
     worker.currentJobFalCost = { usd: price.totalUsd, details: price.breakdown };
-    landJobOutput(db, job, params, output, 'audio', { duration_s: probe.duration_s, model: params.routing.model_id, cost_usd: price.totalUsd });
-    worker.finishJob(db, job, 'done');
-    worker.notify({ jobId: job.id, status: 'done', progress: 1 });
+    landJobOutput(db, job, params, output, "audio", {
+      duration_s: probe.duration_s,
+      model: params.routing.model_id,
+      cost_usd: price.totalUsd,
+    });
+    worker.finishJob(db, job, "done");
+    worker.notify({ jobId: job.id, status: "done", progress: 1 });
   } finally {
     fs.rmSync(downloaded, { force: true });
     fs.rmSync(output, { force: true });
@@ -82,8 +102,14 @@ async function storeGeneratedAudio(worker: WorkerContext, job: QueueJob, db: Dat
   live, recorded with its sidecar and the job's price, then finished. A
   download that is never recorded is removed.
 */
-async function landFalResult(worker: WorkerContext, job: QueueJob, db: Database.Database, url: string, ext: string,
-  record: (localPath: string, relativePath: string) => Promise<void>) {
+async function landFalResult(
+  worker: WorkerContext,
+  job: QueueJob,
+  db: Database.Database,
+  url: string,
+  ext: string,
+  record: (localPath: string, relativePath: string) => Promise<void>,
+) {
   const mediaDir = projectMediaDir(job.project_id);
   fs.mkdirSync(mediaDir, { recursive: true });
   const filename = `${crypto.randomUUID()}${ext}`;
@@ -104,49 +130,82 @@ async function landFalResult(worker: WorkerContext, job: QueueJob, db: Database.
 function landFalSpeech(worker: WorkerContext, job: QueueJob, db: Database.Database, params: any, audioUrl: string, model: string) {
   return landFalResult(worker, job, db, audioUrl, ".mp3", async (localPath) => {
     const probe = await probeAudioAsync(localPath);
-    landJobOutput(db, job, params, localPath, "audio", { duration_s: probe.duration_s, model, cost_usd: worker.currentJobFalCost?.usd ?? null });
+    landJobOutput(db, job, params, localPath, "audio", {
+      duration_s: probe.duration_s,
+      model,
+      cost_usd: worker.currentJobFalCost?.usd ?? null,
+    });
   });
 }
 
 /** A FAL still, in the format FAL sent. */
 function landFalStill(worker: WorkerContext, job: QueueJob, db: Database.Database, params: any, imageUrl: string) {
-  return landFalResult(worker, job, db, imageUrl, imageUrl.toLowerCase().includes(".webp") ? ".webp" : ".png", async (localPath, relativePath) => {
-    const dims = await readImageSizeFromFile(localPath);
-    worker.assertLive(db, job);
-    recordGeneratedStill(db, job, params, { file_path: relativePath, width: dims?.width, height: dims?.height, cost_usd: worker.currentJobFalCost?.usd ?? null });
-  });
+  return landFalResult(
+    worker,
+    job,
+    db,
+    imageUrl,
+    imageUrl.toLowerCase().includes(".webp") ? ".webp" : ".png",
+    async (localPath, relativePath) => {
+      const dims = await readImageSizeFromFile(localPath);
+      worker.assertLive(db, job);
+      recordGeneratedStill(db, job, params, {
+        file_path: relativePath,
+        width: dims?.width,
+        height: dims?.height,
+        cost_usd: worker.currentJobFalCost?.usd ?? null,
+      });
+    },
+  );
 }
 
 /** A FAL take, with the shape it arrived in and the prompt FAL expanded it into, kept beside the one sent. */
-function landFalVideo(worker: WorkerContext, job: QueueJob, db: Database.Database, params: any, video: { url: string; expandedPrompt?: string },
-  take: { durationS: number; modelId: string; promptText: string }) {
+function landFalVideo(
+  worker: WorkerContext,
+  job: QueueJob,
+  db: Database.Database,
+  params: any,
+  video: { url: string; expandedPrompt?: string },
+  take: { durationS: number; modelId: string; promptText: string },
+) {
   return landFalResult(worker, job, db, video.url, ".mp4", async (localPath, relativePath) => {
     const probe = await probeVideoAsync(localPath);
     const deliveredAspect = probe.width && probe.height ? (probe.width >= probe.height ? "16:9" : "9:16") : params.aspect_ratio || null;
     if (params.aspect_ratio && deliveredAspect && deliveredAspect !== params.aspect_ratio) {
-      logWarn("queue", `FAL returned a ${deliveredAspect} clip for a ${params.aspect_ratio} project`,
-        "The Minimax H3 endpoint takes its frame shape from conditioning; verify resolution settings if unintended.");
+      logWarn(
+        "queue",
+        `FAL returned a ${deliveredAspect} clip for a ${params.aspect_ratio} project`,
+        "The Minimax H3 endpoint takes its frame shape from conditioning; verify resolution settings if unintended.",
+      );
     }
     // An older job queued without a snapshot keeps the prompt it recorded.
     const sent = take.promptText || params.prompt_json?.text || "";
     const promptJson = {
-      ...(params.prompt_json || {}), text: sent, authored_prompt: params.prompt_json?.authored_prompt || sent,
+      ...(params.prompt_json || {}),
+      text: sent,
+      authored_prompt: params.prompt_json?.authored_prompt || sent,
       ...(video.expandedPrompt ? { expanded_prompt: video.expandedPrompt } : {}),
     };
-    await worker.insertGeneration(db, job, {
-      ...params, prompt_json: promptJson, duration_s: probe.duration_s || take.durationS,
-      width: probe.width || null, height: probe.height || null, aspect_ratio: deliveredAspect, has_alpha: probe.has_alpha, model_id: take.modelId,
-    }, relativePath, probe.has_audio);
+    await worker.insertGeneration(
+      db,
+      job,
+      {
+        ...params,
+        prompt_json: promptJson,
+        duration_s: probe.duration_s || take.durationS,
+        width: probe.width || null,
+        height: probe.height || null,
+        aspect_ratio: deliveredAspect,
+        has_alpha: probe.has_alpha,
+        model_id: take.modelId,
+      },
+      relativePath,
+      probe.has_audio,
+    );
   });
 }
 
-export async function runFalJob(
-  worker: WorkerContext,
-  job: QueueJob,
-  db: Database.Database,
-  backendId: string | null,
-  falKey: string
-) {
+export async function runFalJob(worker: WorkerContext, job: QueueJob, db: Database.Database, backendId: string | null, falKey: string) {
   // FAL bills per generation, not per second of a container we rent.
   worker.currentJobBilled = false;
   worker.currentJobFalCost = null;
@@ -167,9 +226,7 @@ export async function runFalJob(
   }
 
   const now = new Date().toISOString();
-  db.prepare(
-    "UPDATE jobs SET status = 'running', backend_id = ?, started_at = ?, error = NULL WHERE id = ?"
-  ).run(backendId, now, job.id);
+  db.prepare("UPDATE jobs SET status = 'running', backend_id = ?, started_at = ?, error = NULL WHERE id = ?").run(backendId, now, job.id);
   worker.currentJobStartedMs = Date.now();
   worker.notify({ jobId: job.id, status: "running", progress: 0.05 });
 
@@ -177,15 +234,21 @@ export async function runFalJob(
 
   try {
     validateImageFingerprints(job, params);
-    if (job.type === 'audio_generate') {
+    if (job.type === "audio_generate") {
       const source = params.source_video_path ? resolveProjectMediaPath(params.source_video_path, job.project_id) : undefined;
-      if (params.source_video_path && !source) throw new Error('Source video leaves this project.');
-      const result = await generateAudioWithFal({ kind: params.audio_kind, endpoint: params.routing.model_id,
-        prompt: params.prompt, lyrics: params.lyrics, durationS: params.duration_s, seed: params.seed,
-        sourceVideoPath: source || undefined, falKey,
+      if (params.source_video_path && !source) throw new Error("Source video leaves this project.");
+      const result = await generateAudioWithFal({
+        kind: params.audio_kind,
+        endpoint: params.routing.model_id,
+        prompt: params.prompt,
+        lyrics: params.lyrics,
+        durationS: params.duration_s,
+        seed: params.seed,
+        sourceVideoPath: source || undefined,
+        falKey,
         beforeSubmit: () => worker.assertLive(db, job),
-        onRequestEnqueued: (id) => db.prepare('UPDATE jobs SET remote_id = ? WHERE id = ?').run(id, job.id),
-        onProgress: (_message, progress) => worker.notify({ jobId: job.id, status: 'running', progress: progress ?? 0.5 }),
+        onRequestEnqueued: (id) => recordFalRequest(worker, db, job, id, falKey),
+        onProgress: (_message, progress) => worker.notify({ jobId: job.id, status: "running", progress: progress ?? 0.5 }),
       });
       await storeGeneratedAudio(worker, job, db, params, result);
     } else if (job.type === "audio_tts") {
@@ -194,7 +257,7 @@ export async function runFalJob(
       if (!text || (!design && !params.qwen_voice)) throw new Error("Speech generation is missing text or voice.");
       const falCallbacks = {
         falKey,
-        onRequestEnqueued: (requestId: string) => db.prepare("UPDATE jobs SET remote_id = ? WHERE id = ?").run(requestId, job.id),
+        onRequestEnqueued: (requestId: string) => recordFalRequest(worker, db, job, requestId, falKey),
         onProgress: (_message: string, progress?: number) => worker.notify({ jobId: job.id, status: "running", progress: progress || 0.5 }),
       };
       let audioUrl: string;
@@ -206,14 +269,23 @@ export async function runFalJob(
         if (typeof voice === "string") throw new Error(voice);
         cloned = !hasFalEmbedding(voice);
         const embeddingPath = await voiceEmbedding(worker, voice, falKey!, db, job);
-        audioUrl = await generateSpeechWithFal({ text, embeddingPath, transcript: voice.transcript, languageCode: params.language_code, ...falCallbacks });
+        audioUrl = await generateSpeechWithFal({
+          text,
+          embeddingPath,
+          transcript: voice.transcript,
+          languageCode: params.language_code,
+          ...falCallbacks,
+        });
       }
       worker.notify({ jobId: job.id, status: "running", progress: 0.92 });
       worker.assertLive(db, job);
       const endpoint = design ? FAL_ENDPOINTS.voiceDesign : FAL_ENDPOINTS.audioTts;
       // A first line in a voice also paid for its clone, which FAL does not price: the job's cost is then unknown.
       worker.currentJobFalCost = cloned
-        ? { usd: null, details: `${endpoint} (${text.length} characters) plus an unpriced clone of this voice (${FAL_ENDPOINTS.voiceClone})` }
+        ? {
+            usd: null,
+            details: `${endpoint} (${text.length} characters) plus an unpriced clone of this voice (${FAL_ENDPOINTS.voiceClone})`,
+          }
         : { usd: estimateFalTtsCost(text.length).totalUsd!, details: `${endpoint} (${text.length} characters)` };
       await landFalSpeech(worker, job, db, params, audioUrl, endpoint);
     } else if (job.type === "video_generate") {
@@ -224,19 +296,29 @@ export async function runFalJob(
       const routedModel = routedModelId(params);
       const isRefMode = routedModel === FAL_ENDPOINTS.videoReference;
       /** The snapshot's references of a kind, each still there and unchanged since enqueue. */
-      const queuedReferences = (kind: "image" | "video" | "audio") => snapshot.media.references.filter((ref) => ref.kind === kind).map((ref) => {
-        const resolved = resolveProjectMediaPath(ref.file_path, job.project_id);
-        if (!resolved || !fs.existsSync(resolved)) throw new Error(`A queued reference ${kind} is no longer available: ${ref.file_path}`);
-        if (ref.fingerprint && computeFileFingerprint(resolved) !== ref.fingerprint) throw new Error(`Reference ${kind} was modified after enqueue: ${ref.file_path}`);
-        return resolved;
-      });
+      const queuedReferences = (kind: "image" | "video" | "audio") =>
+        snapshot.media.references
+          .filter((ref) => ref.kind === kind)
+          .map((ref) => {
+            const resolved = resolveProjectMediaPath(ref.file_path, job.project_id);
+            if (!resolved || !fs.existsSync(resolved))
+              throw new Error(`A queued reference ${kind} is no longer available: ${ref.file_path}`);
+            if (ref.fingerprint && computeFileFingerprint(resolved) !== ref.fingerprint)
+              throw new Error(`Reference ${kind} was modified after enqueue: ${ref.file_path}`);
+            return resolved;
+          });
 
       let videoUrl: string;
       let deliveredModelId: string;
 
       if (params.workflow?.runtime === "fal") {
         // A workflow plugin: the endpoint, body and resolution it was queued with, nothing reread.
-        const workflow = params.workflow as { name: string; endpoint: string; input: Record<string, string | number | boolean>; resolution: string };
+        const workflow = params.workflow as {
+          name: string;
+          endpoint: string;
+          input: Record<string, string | number | boolean>;
+          resolution: string;
+        };
         const queuedFile = (value: string | null | undefined, fingerprint?: string | null) => {
           if (!value) return undefined;
           const resolved = resolveProjectMediaPath(value, job.project_id);
@@ -246,20 +328,26 @@ export async function runFalJob(
           return resolved;
         };
         const anchors = snapshot.media.frame_anchors;
-        const references = snapshot.media.references.filter((ref) => ref.kind === "image" && ref.role !== "frame_start" && ref.role !== "frame_end");
+        const references = snapshot.media.references.filter(
+          (ref) => ref.kind === "image" && ref.role !== "frame_start" && ref.role !== "frame_end",
+        );
         videoUrl = await generateVideoWithFalWorkflow({
           endpoint: workflow.endpoint,
           body: workflow.input,
           // Whole seconds, as queued and priced; the frame-derived length is H3's.
-          values: { prompt: promptText, seed: params.seed, duration_s: params.duration_s, resolution: workflow.resolution, aspect_ratio: params.aspect_ratio },
+          values: {
+            prompt: promptText,
+            seed: params.seed,
+            duration_s: params.duration_s,
+            resolution: workflow.resolution,
+            aspect_ratio: params.aspect_ratio,
+          },
           startFramePath: queuedFile(anchors?.start, anchors?.start_fingerprint),
           endFramePath: queuedFile(anchors?.end, anchors?.end_fingerprint),
           referenceImagePaths: references.map((ref) => queuedFile(ref.file_path, ref.fingerprint)!),
           referenceAudioPaths: ((params.reference_audio_paths ?? []) as string[]).map((file) => queuedFile(file)!),
           falKey,
-          onRequestEnqueued: (requestId) => {
-            db.prepare("UPDATE jobs SET remote_id = ? WHERE id = ?").run(requestId, job.id);
-          },
+          onRequestEnqueued: (requestId) => recordFalRequest(worker, db, job, requestId, falKey),
           onProgress: (_msg, prog) => {
             worker.notify({ jobId: job.id, status: "running", progress: Math.min(0.9, Math.max(0.05, prog ?? 0.5)) });
           },
@@ -290,9 +378,7 @@ export async function runFalJob(
           referenceAudioPaths: refAudioPaths,
           promptExpansionMode: "balanced",
           falKey,
-          onRequestEnqueued: (requestId) => {
-            db.prepare("UPDATE jobs SET remote_id = ? WHERE id = ?").run(requestId, job.id);
-          },
+          onRequestEnqueued: (requestId) => recordFalRequest(worker, db, job, requestId, falKey),
           onProgress: (_msg, prog) => {
             worker.notify({ jobId: job.id, status: "running", progress: Math.min(0.9, Math.max(0.05, prog ?? 0.5)) });
           },
@@ -318,7 +404,7 @@ export async function runFalJob(
         const startAnchor = snapshot.media.frame_anchors.start;
         const endAnchor = snapshot.media.frame_anchors.end;
 
-        if (!startAnchor && !endAnchor && snapshot.mode !== 'T2VA') {
+        if (!startAnchor && !endAnchor && snapshot.mode !== "T2VA") {
           throw new Error("This older queued job has no frame snapshot. Requeue it from the shot to preserve its references.");
         }
         const resolveAnchor = (value: string | null | undefined, expectedFp?: string | null) => {
@@ -350,9 +436,7 @@ export async function runFalJob(
           aspectRatio: params.aspect_ratio,
           promptExpansionMode: "balanced",
           falKey,
-          onRequestEnqueued: (requestId) => {
-            db.prepare("UPDATE jobs SET remote_id = ? WHERE id = ?").run(requestId, job.id);
-          },
+          onRequestEnqueued: (requestId) => recordFalRequest(worker, db, job, requestId, falKey),
           onProgress: (_msg, prog) => {
             worker.notify({ jobId: job.id, status: "running", progress: Math.min(0.9, Math.max(0.05, prog ?? 0.5)) });
           },
@@ -372,8 +456,14 @@ export async function runFalJob(
 
       worker.notify({ jobId: job.id, status: "running", progress: 0.92 });
       worker.assertLive(db, job);
-      await landFalVideo(worker, job, db, params, { url: String(videoUrl), expandedPrompt: (videoUrl as any)?.expandedPrompt },
-        { durationS, modelId: deliveredModelId, promptText });
+      await landFalVideo(
+        worker,
+        job,
+        db,
+        params,
+        { url: String(videoUrl), expandedPrompt: (videoUrl as any)?.expandedPrompt },
+        { durationS, modelId: deliveredModelId, promptText },
+      );
     } else if (job.type === "image_generate") {
       const rawModelId = routedModelId(params) || params.model_id || FAL_ENDPOINTS.imageTextToImage;
       const promptText = params.prompt || "";
@@ -390,9 +480,7 @@ export async function runFalJob(
 
       const modelId = rawModelId;
 
-      const targetResolution: "1080p" | "2K" = resolveFalImageResolution(
-        params.resolution ?? params.image_quality
-      );
+      const targetResolution: "1080p" | "2K" = resolveFalImageResolution(params.resolution ?? params.quality);
       // The same default the estimate prices (budget.ts), for a job queued without one.
       const targetQuality = params.fal_quality || "low";
 
@@ -404,9 +492,7 @@ export async function runFalJob(
         resolution: targetResolution,
         quality: targetQuality,
         falKey,
-        onRequestEnqueued: (requestId) => {
-          db.prepare("UPDATE jobs SET remote_id = ? WHERE id = ?").run(requestId, job.id);
-        },
+        onRequestEnqueued: (requestId) => recordFalRequest(worker, db, job, requestId, falKey),
         onProgress: (_msg, prog) => {
           worker.notify({ jobId: job.id, status: "running", progress: Math.min(0.9, Math.max(0.05, prog ?? 0.5)) });
         },
@@ -433,8 +519,7 @@ export async function runFalJob(
     console.error(`FAL.AI job ${job.id} failed:`, err);
 
     const currentJob = db.prepare("SELECT remote_id, status FROM jobs WHERE id = ?").get(job.id) as
-      | { remote_id: string | null; status: string }
-      | undefined;
+      { remote_id: string | null; status: string } | undefined;
     const recordedRequestId = currentJob?.remote_id;
 
     if (recordedRequestId && currentJob?.status !== "canceled" && !worker.cancelRequested.has(job.id)) {
@@ -465,7 +550,13 @@ export async function runFalJob(
 /** Clones under way, by embedding path: two lines in the same new voice pay for one clone. */
 const cloning = new Map<string, Promise<string>>();
 
-async function voiceEmbedding(worker: WorkerContext, voice: ResolvedVoice, falKey: string, db: Database.Database, job: QueueJob): Promise<string> {
+async function voiceEmbedding(
+  worker: WorkerContext,
+  voice: ResolvedVoice,
+  falKey: string,
+  db: Database.Database,
+  job: QueueJob,
+): Promise<string> {
   const cached = falEmbeddingPath(voice);
   if (fs.existsSync(cached)) return cached;
   const pending = cloning.get(cached);
@@ -489,19 +580,23 @@ async function voiceEmbedding(worker: WorkerContext, voice: ResolvedVoice, falKe
     return cached;
   })();
   cloning.set(cached, clone);
-  try { return await clone; } finally { cloning.delete(cached); }
+  try {
+    return await clone;
+  } finally {
+    cloning.delete(cached);
+  }
 }
 
 /** Ask FAL after an interrupted job: send its owed cancel, land what finished, or keep waiting. */
 export async function recoverFalRun(worker: WorkerContext, job: QueueJob, db: Database.Database): Promise<Recovery> {
   if (!job.remote_id) {
-    if (job.status === 'canceled') {
+    if (job.status === "canceled") {
       return "next";
     }
     worker.failJob(
       db,
       job,
-      "The app restarted before a remote FAL request ID was confirmed. Check your FAL dashboard before retrying to avoid duplicate charges."
+      "The app restarted before a remote FAL request ID was confirmed. Check your FAL dashboard before retrying to avoid duplicate charges.",
     );
     return "next";
   }
@@ -517,15 +612,18 @@ export async function recoverFalRun(worker: WorkerContext, job: QueueJob, db: Da
   const isImage = job.type === "image_generate";
   const isAudioTts = job.type === "audio_tts";
   let jobParams: any = {};
-  try { jobParams = JSON.parse(job.params_json); } catch {}
+  try {
+    jobParams = JSON.parse(job.params_json);
+  } catch {}
   let endpoint: string;
-  try { endpoint = falEndpointOf(job.type, jobParams); }
-  catch (error: any) {
+  try {
+    endpoint = falEndpointOf(job.type, jobParams);
+  } catch (error: any) {
     worker.failJob(db, job, `${error.message} Check your FAL dashboard for request ${job.remote_id} before retrying.`);
     return "next";
   }
 
-  if (job.status === 'canceled') {
+  if (job.status === "canceled") {
     try {
       await cancelFalJob(endpoint, job.remote_id, falKey);
       db.prepare("UPDATE jobs SET remote_id = NULL WHERE id = ? AND status = 'canceled'").run(job.id);
@@ -533,7 +631,7 @@ export async function recoverFalRun(worker: WorkerContext, job: QueueJob, db: Da
       return "next";
     } catch (err: any) {
       logWarn("fal", "Remote FAL cancel failed", err?.message);
-      // Defect 2 fix: Retain remote request ID on cancellation failure so work remains reconcilable.
+      // Retain the remote request ID on cancellation failure so work remains reconcilable.
       worker.setBackendAvailability(false, "FAL.ai", "https://fal.ai", `Remote cancellation failed: ${err.message}`, "fal");
       return "hold";
     }
@@ -556,7 +654,7 @@ export async function recoverFalRun(worker: WorkerContext, job: QueueJob, db: Da
         };
         worker.falCostJobId = job.id;
       }
-      if (job.type === 'audio_generate' && (rec.audioUrl || rec.videoUrl)) {
+      if (job.type === "audio_generate" && (rec.audioUrl || rec.videoUrl)) {
         await storeGeneratedAudio(worker, job, db, jobParams, rec);
       } else if (isAudioTts && rec.audioUrl) {
         await landFalSpeech(worker, job, db, jobParams, rec.audioUrl, endpoint);
@@ -564,22 +662,39 @@ export async function recoverFalRun(worker: WorkerContext, job: QueueJob, db: Da
         await landFalStill(worker, job, db, jobParams, rec.imageUrl);
       } else if (rec.videoUrl) {
         const snapshot = jobParams.snapshot as GenerationSnapshot | undefined;
-        await landFalVideo(worker, job, db, jobParams, { url: rec.videoUrl, expandedPrompt: rec.expandedPrompt }, {
-          durationS: snapshot?.output.duration_s || jobParams.duration_s || 5, modelId: endpoint, promptText: snapshot?.text.prompt || "",
-        });
+        await landFalVideo(
+          worker,
+          job,
+          db,
+          jobParams,
+          { url: rec.videoUrl, expandedPrompt: rec.expandedPrompt },
+          {
+            durationS: snapshot?.output.duration_s || jobParams.duration_s || 5,
+            modelId: endpoint,
+            promptText: snapshot?.text.prompt || "",
+          },
+        );
       } else {
         worker.failJob(db, job, "Remote FAL generation completed but returned no media URL.");
       }
     } else if (rec.status === "FAILED") {
       worker.failJob(db, job, rec.error || "Remote FAL execution reported failure.");
     } else {
-      // IN_QUEUE or IN_PROGRESS - remote is still running
-      return "hold";
+      // Still rendering there: asked again next tick. The others are checked meanwhile, and a running row keeps this slot busy.
+      return "next";
     }
   } catch (err: any) {
     // A download that was not recorded was already removed where it landed (landFalResult).
     if (err instanceof JobCanceledError || !worker.isLive(db, job)) {
       return "hold";
+    }
+    if (outputIsGone(job.id, err)) {
+      worker.failJob(
+        db,
+        job,
+        `FAL finished this request but its file is gone: ${err.message} Check your FAL dashboard for request ${job.remote_id}.`,
+      );
+      return "next";
     }
     if (isAuthFalError(err)) {
       const pauseReason = `FAL authentication error: ${err.message} — recovery paused until credentials are corrected.`;

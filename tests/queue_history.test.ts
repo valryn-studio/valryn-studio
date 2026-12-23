@@ -11,7 +11,9 @@ import { DELETE, GET } from "../app/api/queue/route";
 beforeEach(() => {
   db = new Database(":memory:");
   db.exec(getSchemaSql());
-  db.prepare("INSERT INTO project_roots (project_id, absolute_path, name, last_opened_at) VALUES ('p', 'registration-only-p', 'Project', 'now')").run();
+  db.prepare(
+    "INSERT INTO project_roots (project_id, absolute_path, name, last_opened_at) VALUES ('p', 'registration-only-p', 'Project', 'now')",
+  ).run();
   const insert = db.prepare(`INSERT INTO jobs (id, project_id, type, status, params_json, created_at)
     VALUES (?, 'p', 'assemble', 'done', '{}', ?)`);
   for (let i = 0; i < 60; i++) insert.run(`job-${i}`, new Date(Date.UTC(2026, 0, 1, 0, 0, i)).toISOString());
@@ -26,8 +28,12 @@ it("loads complete terminal history for Queue while keeping the ordinary respons
 });
 
 it("clears finished jobs and their cost records but keeps queued work", async () => {
-  db.prepare("INSERT INTO jobs (id, project_id, type, status, params_json, created_at) VALUES ('waiting', 'p', 'assemble', 'queued', '{}', 'now')").run();
-  const event = db.prepare("INSERT INTO activity_events (at, level, source, message, cost_json, project_id, job_id) VALUES ('now', 'info', 'cost', 'm', '{}', 'p', ?)");
+  db.prepare(
+    "INSERT INTO jobs (id, project_id, type, status, params_json, created_at) VALUES ('waiting', 'p', 'assemble', 'queued', '{}', 'now')",
+  ).run();
+  const event = db.prepare(
+    "INSERT INTO activity_events (at, level, source, message, cost_json, project_id, job_id) VALUES ('now', 'info', 'cost', 'm', '{}', 'p', ?)",
+  );
   event.run("job-1");
   event.run(null);
   event.run("waiting");
@@ -42,29 +48,67 @@ it("clears finished jobs and their cost records but keeps queued work", async ()
 
 it("keeps a project budget's spend and a pending provider cancel when history is cleared", async () => {
   const { setBudget, getBudget } = await import("../src/server/queue/budget");
-  setBudget(db, 'p', 20);
+  setBudget(db, "p", 20);
   const later = new Date(Date.now() + 1000).toISOString();
-  db.prepare(`INSERT INTO jobs (id, project_id, type, status, params_json, cost_usd, created_at, started_at)
-    VALUES ('paid', 'p', 'image_generate', 'done', '{"routing":{"provider":"fal"}}', 19, ?, ?)`).run(later, later);
+  db.prepare(
+    `INSERT INTO jobs (id, project_id, type, status, params_json, cost_usd, created_at, started_at)
+    VALUES ('paid', 'p', 'image_generate', 'done', '{"routing":{"provider":"fal"}}', 19, ?, ?)`,
+  ).run(later, later);
   // Canceled, but its FAL cancel has not gone through: recovery needs the row to send it.
-  db.prepare(`INSERT INTO jobs (id, project_id, type, status, params_json, remote_id, created_at)
-    VALUES ('stopping', 'p', 'image_generate', 'canceled', '{"routing":{"provider":"fal"}}', 'req-9', ?)`).run(later);
-  expect(getBudget(db, 'p').known_spent_usd).toBe(19);
+  db.prepare(
+    `INSERT INTO jobs (id, project_id, type, status, params_json, remote_id, created_at)
+    VALUES ('stopping', 'p', 'image_generate', 'canceled', '{"routing":{"provider":"fal"}}', 'req-9', ?)`,
+  ).run(later);
+  expect(getBudget(db, "p").known_spent_usd).toBe(19);
 
   await DELETE(new Request("http://localhost/api/queue?history=1&projectId=p"));
 
   expect(db.prepare("SELECT id FROM jobs WHERE id IN ('paid', 'stopping')").all()).toEqual([{ id: "stopping" }]);
-  expect(getBudget(db, 'p')).toMatchObject({ known_spent_usd: 19, budget_usd: 20 });
+  expect(getBudget(db, "p")).toMatchObject({ known_spent_usd: 19, budget_usd: 20 });
   // Changing the cap keeps what was carried.
-  expect(setBudget(db, 'p', 25).known_spent_usd).toBe(19);
+  expect(setBudget(db, "p", 25).known_spent_usd).toBe(19);
 });
 
 it("lists a job without its ComfyUI graph, keeping the params the screens read", async () => {
-  db.prepare(`INSERT INTO jobs (id, project_id, type, status, params_json, created_at) VALUES ('graphed', 'p', 'image_generate', 'queued', ?, 'now')`)
-    .run(JSON.stringify({ routing: { provider: "local" }, prompt: "a lantern", width: 1344, promptGraph: { "1": { class_type: "KSampler" } } }));
-  for (const query of ["projectId=p", "projectId=p&history=all", ""]) {
+  db.prepare(
+    `INSERT INTO jobs (id, project_id, type, status, params_json, created_at) VALUES ('graphed', 'p', 'image_generate', 'queued', ?, 'now')`,
+  ).run(
+    JSON.stringify({ routing: { provider: "local" }, prompt: "a lantern", width: 1344, promptGraph: { "1": { class_type: "KSampler" } } }),
+  );
+  for (const query of ["projectId=p", ""]) {
     const { jobs } = await (await GET(new Request(`http://localhost/api/queue?${query}`))).json();
     const params = JSON.parse(jobs.find((job: { id: string }) => job.id === "graphed").params_json);
     expect(params).toEqual({ routing: { provider: "local" }, prompt: "a lantern", width: 1344 });
+  }
+});
+
+it("lists the whole history with only the params the Jobs table reads, so a long one stays small", async () => {
+  const graph = { "1": { class_type: "KSampler", inputs: { text: "x".repeat(100_000) } } };
+  db.prepare(
+    `INSERT INTO jobs (id, project_id, type, status, params_json, created_at) VALUES ('big', 'p', 'video_generate', 'done', ?, 'now')`,
+  ).run(
+    JSON.stringify({
+      routing: { provider: "local", model_id: "m" },
+      prompt: "y".repeat(100_000),
+      promptGraph: graph,
+      folder: { target_id: "s", target_kind: "shot" },
+      snapshot: { text: { prompt: "z" }, output: { width: 1344, height: 768, duration_s: 5 } },
+    }),
+  );
+  db.prepare(
+    `INSERT INTO jobs (id, project_id, type, status, params_json, created_at) VALUES ('broken', 'p', 'assemble', 'done', 'not json', 'now')`,
+  ).run();
+  for (const query of ["projectId=p&history=all", "history=all"]) {
+    const body = await (await GET(new Request(`http://localhost/api/queue?${query}`))).text();
+    expect(body.length).toBeLessThan(40_000);
+    const { jobs } = JSON.parse(body);
+    expect(JSON.parse(jobs.find((job: { id: string }) => job.id === "big").params_json)).toEqual({
+      routing: { provider: "local" },
+      folder: { target_id: "s", target_kind: "shot" },
+      width: 1344,
+      height: 768,
+      duration_s: 5,
+    });
+    expect(jobs.find((job: { id: string }) => job.id === "broken").params_json).toBe("{}");
   }
 });

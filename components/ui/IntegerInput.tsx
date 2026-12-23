@@ -9,7 +9,15 @@ import React, { useEffect, useState } from "react";
  * returns to the last good value when it loses focus. An empty field reports
  * null when `allowEmpty` is set.
  */
-export function IntegerInput({ value, onChange, min, max, allowEmpty = false, className, ...rest }: {
+export function IntegerInput({
+  value,
+  onChange,
+  min,
+  max,
+  allowEmpty = false,
+  className,
+  ...rest
+}: {
   value: number | null;
   onChange: (value: number | null) => void;
   min: number;
@@ -23,7 +31,10 @@ export function IntegerInput({ value, onChange, min, max, allowEmpty = false, cl
 
   const report = (next: string) => {
     setText(next);
-    if (next === "") { if (allowEmpty) onChange(null); return; }
+    if (next === "") {
+      if (allowEmpty) onChange(null);
+      return;
+    }
     const count = Number(next);
     if (count >= min && count <= max) onChange(count);
   };

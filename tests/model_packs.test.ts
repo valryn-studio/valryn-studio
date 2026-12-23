@@ -1,9 +1,7 @@
 import { describe, it, expect } from "vitest";
 import Database from "better-sqlite3";
 import { migrate } from "../src/server/db/migrate";
-import {
-  allPackIds, defaultPackIds, loadManifest, modelUrl, modelsForPacks, packBytes, resolvePacks,
-} from "../src/server/comfy/manifest";
+import { allPackIds, defaultPackIds, loadManifest, modelUrl, modelsForPacks, packBytes, resolvePacks } from "../src/server/comfy/manifest";
 import { loadConnectionModels, packPresence, presenceRow } from "../src/server/comfy/preflight";
 
 /**
@@ -82,19 +80,31 @@ describe("model manifest", () => {
 
   it("installs H3 References alone at minimum, with Frames and its Turbo packages of their own", () => {
     // The least that renders a take with its sound from characters and locations.
-    expect(modelsForPacks([], manifest).map((m) => m.id).sort()).toEqual(
-      ["h3-audio-vae", "h3-ref2v-turbo", "h3-ref2va", "h3-text-encoder", "h3-video-vae"],
-    );
-    expect(modelsForPacks(["video"], manifest).filter((m) => m.pack === "video").map((m) => m.id)).toEqual(["h3-fl2va"]);
-    expect(modelsForPacks(["turbo"], manifest).filter((m) => m.pack === "turbo").map((m) => m.id)).toEqual(["h3-fl2v-turbo"]);
+    expect(
+      modelsForPacks([], manifest)
+        .map((m) => m.id)
+        .sort(),
+    ).toEqual(["h3-audio-vae", "h3-ref2v-turbo", "h3-ref2va", "h3-text-encoder", "h3-video-vae"]);
+    expect(
+      modelsForPacks(["video"], manifest)
+        .filter((m) => m.pack === "video")
+        .map((m) => m.id),
+    ).toEqual(["h3-fl2va"]);
+    expect(
+      modelsForPacks(["turbo"], manifest)
+        .filter((m) => m.pack === "turbo")
+        .map((m) => m.id),
+    ).toEqual(["h3-fl2v-turbo"]);
     // Nothing but References: Frames, stills, audio and the editor stay packages of their own.
     expect(modelsForPacks([], manifest).every((m) => m.pack === "references")).toBe(true);
-    expect(packBytes("references", manifest)).toBeLessThan(modelsForPacks(allPackIds(manifest), manifest).reduce((n, m) => n + m.size_bytes, 0));
+    expect(packBytes("references", manifest)).toBeLessThan(
+      modelsForPacks(allPackIds(manifest), manifest).reduce((n, m) => n + m.size_bytes, 0),
+    );
   });
 
-  it("marks References, Qwen Image, Qwen3-TTS and YuE2 default, and installs defaults with the required pack", () => {
-    expect(defaultPackIds(manifest)).toEqual(["references", "images", "speech", "music"]);
-    expect(resolvePacks(defaultPackIds(manifest), manifest).map((p) => p.id)).toEqual(["references", "images", "speech", "music"]);
+  it("marks References, Qwen Image, Qwen3-TTS and ACE Music Flash default, and installs defaults with the required pack", () => {
+    expect(defaultPackIds(manifest)).toEqual(["references", "images", "speech", "ace-music"]);
+    expect(resolvePacks(defaultPackIds(manifest), manifest).map((p) => p.id)).toEqual(["references", "images", "speech", "ace-music"]);
   });
 
   it("reports a connection broken only for a pack it cannot render without", () => {
@@ -147,10 +157,12 @@ describe("model_downloads", () => {
     return database;
   }
   const queue = (d: Database.Database, id: string, modelId: string) =>
-    d.prepare(
-      "INSERT INTO model_downloads (id, model_id, backend_id, pack, bytes_total, created_at)" +
-        " VALUES (?, ?, 'local-default', 'video', 1024, datetime('now'))"
-    ).run(id, modelId);
+    d
+      .prepare(
+        "INSERT INTO model_downloads (id, model_id, backend_id, pack, bytes_total, created_at)" +
+          " VALUES (?, ?, 'local-default', 'video', 1024, datetime('now'))",
+      )
+      .run(id, modelId);
 
   it("refuses a second live download of one weight on one connection", () => {
     const d = open();
@@ -161,7 +173,9 @@ describe("model_downloads", () => {
       expect(() => queue(d, "d2", "h3-fl2va")).toThrow(/UNIQUE/i);
       // A different weight is fine.
       expect(() => queue(d, "d3", "h3-text-encoder")).not.toThrow();
-    } finally { d.close(); }
+    } finally {
+      d.close();
+    }
   });
 
   it("allows asking again once a download is no longer live", () => {
@@ -170,7 +184,9 @@ describe("model_downloads", () => {
       queue(d, "d1", "h3-fl2va");
       d.prepare("UPDATE model_downloads SET status = 'failed' WHERE id = 'd1'").run();
       expect(() => queue(d, "d2", "h3-fl2va")).not.toThrow();
-    } finally { d.close(); }
+    } finally {
+      d.close();
+    }
   });
 
   it("keeps unverified apart from failed verification", () => {
@@ -180,7 +196,9 @@ describe("model_downloads", () => {
       const row = d.prepare("SELECT sha256_ok FROM model_downloads WHERE id = 'd1'").get() as { sha256_ok: number | null };
       // Not 0: nothing has been hashed yet, and a folder entry never will be.
       expect(row.sha256_ok).toBeNull();
-    } finally { d.close(); }
+    } finally {
+      d.close();
+    }
   });
 
   it("gives a local connection a models folder column, null until it is known", () => {
@@ -189,6 +207,8 @@ describe("model_downloads", () => {
       const row = d.prepare("SELECT models_dir FROM backends WHERE id = 'local-default'").get() as { models_dir: string | null };
       // A backend URL says where to send prompts, never where its disk is.
       expect(row.models_dir).toBeNull();
-    } finally { d.close(); }
+    } finally {
+      d.close();
+    }
   });
 });

@@ -12,7 +12,17 @@ import {
   queueDownload,
   reconcileRemoteDownloads,
 } from "../db/accessors/model-downloads";
-import { allPackIds, defaultPackIds, hostEntries, hostEntryName, hostEntryUrl, loadManifest, modelUrl, modelsForPacks, resolvePacks } from "../comfy/manifest";
+import {
+  allPackIds,
+  defaultPackIds,
+  hostEntries,
+  hostEntryName,
+  hostEntryUrl,
+  loadManifest,
+  modelUrl,
+  modelsForPacks,
+  resolvePacks,
+} from "../comfy/manifest";
 import { HOST_NAME, missingHostEntries } from "../models/host";
 import { logCost } from "../logs";
 import { probeComfyModels, probeModalVolume } from "../comfy/preflight";
@@ -118,50 +128,63 @@ async function installedIds(
  */
 async function hostPackRows(ctx: StudioContext) {
   const queue = listDownloads(null, ctx.db).filter((row) => row.status === "queued" || row.status === "running");
-  return Promise.all(loadManifest().host_packs.map(async (pack) => {
-    const entries = hostEntries(pack.id);
-    const missing = new Set((await missingHostEntries(pack.id)).map((entry) => entry.id));
-    const live = queue.filter((row) => row.pack === pack.id);
-    return {
-      id: pack.id, name: pack.name, unlocks: pack.unlocks, category: pack.category, required: false, default: false, requires: [] as string[],
-      /** Installed on this machine for Valryn itself, whatever the connection. */
-      host: true,
-      size_bytes: entries.reduce((sum, entry) => sum + entry.size_bytes, 0),
-      entry_count: entries.length,
-      available: true,
-      installed_count: entries.length - missing.size,
-      installed: missing.size === 0,
-      downloading: live.length,
-      bytes_done: live.reduce((sum, row) => sum + row.bytes_done, 0),
-      restricted: entries.some((entry) => entry.license_type === "restricted"),
-      entries: entries.map((entry) => {
-        const row = live.find((download) => download.model_id === entry.id);
-        return {
-          id: entry.id,
-          filename: hostEntryName(entry),
-          // A node or the portable build is a folder, named by its folder rather than its proving file.
-          kind: entry.kind === "file" || entry.kind === "binary" ? "file" as const : "folder" as const,
-          directory: entry.directory,
-          size_bytes: entry.size_bytes,
-          license: entry.license,
-          license_type: entry.license_type,
-          url: hostEntryUrl(entry),
-          present: !missing.has(entry.id),
-          downloading: row ? { status: row.status, bytes_done: row.bytes_done } : null,
-        };
-      }),
-    };
-  }));
+  return Promise.all(
+    loadManifest().host_packs.map(async (pack) => {
+      const entries = hostEntries(pack.id);
+      const missing = new Set((await missingHostEntries(pack.id)).map((entry) => entry.id));
+      const live = queue.filter((row) => row.pack === pack.id);
+      return {
+        id: pack.id,
+        name: pack.name,
+        unlocks: pack.unlocks,
+        category: pack.category,
+        required: false,
+        default: false,
+        requires: [] as string[],
+        /** Installed on this machine for Valryn itself, whatever the connection. */
+        host: true,
+        size_bytes: entries.reduce((sum, entry) => sum + entry.size_bytes, 0),
+        entry_count: entries.length,
+        available: true,
+        installed_count: entries.length - missing.size,
+        installed: missing.size === 0,
+        downloading: live.length,
+        bytes_done: live.reduce((sum, row) => sum + row.bytes_done, 0),
+        restricted: entries.some((entry) => entry.license_type === "restricted"),
+        entries: entries.map((entry) => {
+          const row = live.find((download) => download.model_id === entry.id);
+          return {
+            id: entry.id,
+            filename: hostEntryName(entry),
+            // A node or the portable build is a folder, named by its folder rather than its proving file.
+            kind: entry.kind === "file" || entry.kind === "binary" ? ("file" as const) : ("folder" as const),
+            directory: entry.directory,
+            size_bytes: entry.size_bytes,
+            license: entry.license,
+            license_type: entry.license_type,
+            url: hostEntryUrl(entry),
+            present: !missing.has(entry.id),
+            downloading: row ? { status: row.status, bytes_done: row.bytes_done } : null,
+          };
+        }),
+      };
+    }),
+  );
 }
 
 /** Queue what this machine lacks of the named host packs; nothing else is installed with them. */
 async function installHostPacks(packIds: string[], ctx: StudioContext) {
-  const queued: string[] = [], already: string[] = [], installed: string[] = [];
+  const queued: string[] = [],
+    already: string[] = [],
+    installed: string[] = [];
   let bytes = 0;
   for (const packId of packIds) {
     const missing = new Set((await missingHostEntries(packId)).map((entry) => entry.id));
     for (const entry of hostEntries(packId)) {
-      if (!missing.has(entry.id)) { installed.push(entry.id); continue; }
+      if (!missing.has(entry.id)) {
+        installed.push(entry.id);
+        continue;
+      }
       const result = queueDownload({ model_id: entry.id, backend_id: null, pack: entry.pack, bytes_total: entry.size_bytes }, ctx.db);
       (result.queued ? queued : already).push(entry.id);
       if (result.queued) bytes += entry.size_bytes;
@@ -169,8 +192,16 @@ async function installHostPacks(packIds: string[], ctx: StudioContext) {
   }
   void startInstaller(ctx.db).catch(() => {});
   return {
-    backend_id: "host", kind: "host", backend_name: HOST_NAME, packs: packIds, started: queued.length > 0, progress: "bytes" as const,
-    queued, already_queued: already, already_installed: installed, bytes_total: bytes,
+    backend_id: "host",
+    kind: "host",
+    backend_name: HOST_NAME,
+    packs: packIds,
+    started: queued.length > 0,
+    progress: "bytes" as const,
+    queued,
+    already_queued: already,
+    already_installed: installed,
+    bytes_total: bytes,
   };
 }
 
@@ -194,7 +225,8 @@ function comfyuiUse(ctx: StudioContext) {
 
 export const listModelPacks = defineStudioOp({
   name: "list_model_packs",
-  description: "The installable weight packs, their size, and what a connection already has. Packs marked host (Whisper transcripts, DeepFilterNet clean-up, ComfyUI) install on this computer for Valryn itself, whatever the connection, and read the same for each. Each pack names its category and the custom nodes it needs (nodes, GitHub owner/repo) (categories lists them in order: engine, video, images, speech, audio, finishing); comfyui says which ComfyUI the Local connection runs on (own: true when it is not the bundled one, which then needs no install); runtime gives the connection's ComfyUI version and custom nodes, measured where it can be asked and pinned where Valryn pins them, null when unknown.",
+  description:
+    "The installable weight packs, their size, and what a connection already has. Packs marked host (Whisper transcripts, DeepFilterNet clean-up, ComfyUI) install on this computer for Valryn itself, whatever the connection, and read the same for each. Each pack names its category and the custom nodes it needs (nodes, GitHub owner/repo) (categories lists them in order: engine, video, images, speech, audio, finishing); comfyui says which ComfyUI the Local connection runs on (own: true when it is not the bundled one, which then needs no install); runtime gives the connection's ComfyUI version and custom nodes, measured where it can be asked and pinned where Valryn pins them, null when unknown.",
   kind: "read",
   input: {
     backend_id: z.string().min(1).optional().describe("Defaults to the active connection."),
@@ -203,13 +235,17 @@ export const listModelPacks = defineStudioOp({
     const backend = resolveBackend(input.backend_id, ctx);
     const manifest = loadManifest();
     let modalReport: Awaited<ReturnType<typeof probeModalVolume>> = null;
-    const present = await installedIds(backend, ctx, (report) => { modalReport = report; });
+    const present = await installedIds(backend, ctx, (report) => {
+      modalReport = report;
+    });
     const comfyui = comfyuiUse(ctx);
     // The same status call answers Modal's; a local ComfyUI is asked itself.
     const runtime =
-      backend.kind === "modal" ? modalRuntime(modalReport)
-      : backend.kind === "local" ? await localRuntime(new ComfyClient(backend.url), { key: backend.url, bundled: !comfyui.own })
-      : null;
+      backend.kind === "modal"
+        ? modalRuntime(modalReport)
+        : backend.kind === "local"
+          ? await localRuntime(new ComfyClient(backend.url), { key: backend.url, bundled: !comfyui.own })
+          : null;
     /*
       Settle the rows this machine recorded for a connection it does not run.
       Only when something was actually measured: an unmeasured connection has
@@ -240,67 +276,69 @@ export const listModelPacks = defineStudioOp({
       can_install: backend.kind === "modal" || (backend.kind === "local" && Boolean(backend.models_dir)),
       /** Null when nothing could be measured, never an invented false. */
       measured: present !== null,
-      packs: [...manifest.packs.map((pack) => {
-        const entries = manifest.models.filter((model) => model.pack === pack.id);
-        // A pack whose custom nodes this connection's image does not pin is never staged there: no Install, nothing measured.
-        const available = connectionRunsPack(backend.kind, pack);
-        const installed = present ? entries.filter((entry) => present.has(entry.id)).length : null;
-        const live = queue.filter(
-          (row) => row.pack === pack.id && (row.status === "queued" || row.status === "running"),
-        );
-        return {
-          id: pack.id,
-          name: pack.name,
-          unlocks: pack.unlocks,
-          category: pack.category,
-          required: pack.required,
-          /** Marked default: what `defaults: true` installs. */
-          default: pack.default === true || pack.required,
-          requires: pack.requires,
-          /** The custom nodes (GitHub owner/repo) its graphs need; runtime.nodes says whether each is installed. */
-          nodes: pack.nodes,
-          size_bytes: entries.reduce((sum, entry) => sum + entry.size_bytes, 0),
-          entry_count: entries.length,
-          available,
-          installed_count: available ? installed : null,
-          installed: !available || installed === null ? null : installed === entries.length,
-          downloading: live.length,
-          bytes_done: live.reduce((sum, row) => sum + row.bytes_done, 0),
-          /*
+      packs: [
+        ...manifest.packs.map((pack) => {
+          const entries = manifest.models.filter((model) => model.pack === pack.id);
+          // A pack whose custom nodes this connection's image does not pin is never staged there: no Install, nothing measured.
+          const available = connectionRunsPack(backend.kind, pack);
+          const installed = present ? entries.filter((entry) => present.has(entry.id)).length : null;
+          const live = queue.filter((row) => row.pack === pack.id && (row.status === "queued" || row.status === "running"));
+          return {
+            id: pack.id,
+            name: pack.name,
+            unlocks: pack.unlocks,
+            category: pack.category,
+            required: pack.required,
+            /** Marked default: what `defaults: true` installs. */
+            default: pack.default === true || pack.required,
+            requires: pack.requires,
+            /** The custom nodes (GitHub owner/repo) its graphs need; runtime.nodes says whether each is installed. */
+            nodes: pack.nodes,
+            size_bytes: entries.reduce((sum, entry) => sum + entry.size_bytes, 0),
+            entry_count: entries.length,
+            available,
+            installed_count: available ? installed : null,
+            installed: !available || installed === null ? null : installed === entries.length,
+            downloading: live.length,
+            bytes_done: live.reduce((sum, row) => sum + row.bytes_done, 0),
+            /*
             A pack carrying any restricted weight is marked, because that is
             the line the project already draws: restricted licences are why
             Modal and local stay development routes and FAL serves published
             work. Shown before anything is fetched, not after.
           */
-          restricted: entries.some((entry) => entry.license_type === "restricted"),
-          /*
+            restricted: entries.some((entry) => entry.license_type === "restricted"),
+            /*
             Every weight of the pack, so someone can see exactly what lands
             where — and, on a connection Valryn cannot write to, fetch it by
             hand from the same source this would have used.
           */
-          entries: entries.map((entry) => {
-            const row = queue.find(
-              (download) => download.model_id === entry.id && (download.status === "queued" || download.status === "running"),
-            );
-            return {
-              id: entry.id,
-              /** The name ComfyUI reports for a file; a folder's proving file. */
-              filename: entry.kind === "file" ? entry.filename : entry.key_file,
-              kind: entry.kind,
-              directory: entry.directory,
-              size_bytes: entry.size_bytes,
-              license: entry.license,
-              license_type: entry.license_type,
-              /** A folder is staged whole, so it has no single file to link. */
-              url: entry.kind === "file" ? modelUrl(entry) : `https://huggingface.co/${entry.repo}/tree/${entry.revision}`,
-              /** Null where nothing could be measured, never an invented false. */
-              present: present ? present.has(entry.id) : null,
-              downloading: row ? { status: row.status, bytes_done: row.bytes_done } : null,
-            };
-          }),
-        };
-      }), ...hostPacks],
-      total_bytes: manifest.models.reduce((sum, entry) => sum + entry.size_bytes, 0) + hostPacks.reduce((sum, pack) => sum + pack.size_bytes, 0),
+            entries: entries.map((entry) => {
+              const row = queue.find(
+                (download) => download.model_id === entry.id && (download.status === "queued" || download.status === "running"),
+              );
+              return {
+                id: entry.id,
+                /** The name ComfyUI reports for a file; a folder's proving file. */
+                filename: entry.kind === "file" ? entry.filename : entry.key_file,
+                kind: entry.kind,
+                directory: entry.directory,
+                size_bytes: entry.size_bytes,
+                license: entry.license,
+                license_type: entry.license_type,
+                /** A folder is staged whole, so it has no single file to link. */
+                url: entry.kind === "file" ? modelUrl(entry) : `https://huggingface.co/${entry.repo}/tree/${entry.revision}`,
+                /** Null where nothing could be measured, never an invented false. */
+                present: present ? present.has(entry.id) : null,
+                downloading: row ? { status: row.status, bytes_done: row.bytes_done } : null,
+              };
+            }),
+          };
+        }),
+        ...hostPacks,
+      ],
+      total_bytes:
+        manifest.models.reduce((sum, entry) => sum + entry.size_bytes, 0) + hostPacks.reduce((sum, pack) => sum + pack.size_bytes, 0),
       active_downloads: countActiveDownloads(backend.id, ctx.db),
       /** Host pack entries downloading to this computer, whichever connection is asked. */
       host_downloads: countActiveDownloads(null, ctx.db),
@@ -310,13 +348,17 @@ export const listModelPacks = defineStudioOp({
 
 export const installModelPacks = defineStudioOp({
   name: "install_model_packs",
-  description: "Install the named weight packs, the ones marked default (defaults: true), or all of them, for a connection. Required packs always come along. A host pack (Whisper transcripts: whisper.cpp and its weights; DeepFilterNet clean-up) installs on this computer whatever the connection, free, and brings no other pack. Free on a local ComfyUI. On Modal the staging runs as Modal CPU time whose cost is unknown before it runs, so it needs allow_unknown_cost: true (ask the user first); a pack whose custom nodes the connection's image does not pin is refused there.",
+  description:
+    "Install the named weight packs, the ones marked default (defaults: true), or all of them, for a connection. Required packs always come along. A host pack (Whisper transcripts: whisper.cpp and its weights; DeepFilterNet clean-up) installs on this computer whatever the connection, free, and brings no other pack. Free on a local ComfyUI. On Modal the staging runs as Modal CPU time whose cost is unknown before it runs, so it needs allow_unknown_cost: true (ask the user first); a pack whose custom nodes the connection's image does not pin is refused there.",
   kind: "paid",
   input: {
     backend_id: z.string().min(1).optional().describe("Defaults to the active connection."),
     packs: packIdInput,
     all: z.boolean().optional().describe("Install every pack. Use instead of listing them."),
-    defaults: z.boolean().optional().describe("Install the packs list_model_packs marks default (on a cloud connection, the ones it runs). Use instead of listing them."),
+    defaults: z
+      .boolean()
+      .optional()
+      .describe("Install the packs list_model_packs marks default (on a cloud connection, the ones it runs). Use instead of listing them."),
     ...spendInput,
   },
   async run(input, ctx) {
@@ -335,9 +377,15 @@ export const installModelPacks = defineStudioOp({
     if (host && !input.all && !input.defaults && !named.length) return host;
     const backend = resolveBackend(input.backend_id, ctx);
     const modal = backend.kind === "modal";
-    const runsHere = (id: string) => connectionRunsPack(backend.kind, manifest.packs.find((pack) => pack.id === id)!);
+    const runsHere = (id: string) =>
+      connectionRunsPack(
+        backend.kind,
+        manifest.packs.find((pack) => pack.id === id)!,
+      );
     // `all` and `defaults` mean what this connection runs; a pack named outright that it does not run is refused below, never quietly dropped.
-    const selected = input.all ? allPackIds(manifest).filter(runsHere) : [...new Set([...(input.defaults ? defaultPackIds(manifest).filter(runsHere) : []), ...named])];
+    const selected = input.all
+      ? allPackIds(manifest).filter(runsHere)
+      : [...new Set([...(input.defaults ? defaultPackIds(manifest).filter(runsHere) : []), ...named])];
     let packs;
     try {
       packs = resolvePacks(selected, manifest);
@@ -347,7 +395,10 @@ export const installModelPacks = defineStudioOp({
     const unrun = packs.filter((pack) => !connectionRunsPack(backend.kind, pack));
     if (unrun.length) {
       const nodes = [...new Set(unrun.flatMap((pack) => pack.nodes))];
-      throw opError(400, `${backend.name} does not run the custom node${nodes.length === 1 ? "" : "s"} ${nodes.join(", ")} that ${unrun.map((pack) => pack.name).join(", ")} need${unrun.length === 1 ? "s" : ""}; nothing was staged.`);
+      throw opError(
+        400,
+        `${backend.name} does not run the custom node${nodes.length === 1 ? "" : "s"} ${nodes.join(", ")} that ${unrun.map((pack) => pack.name).join(", ")} need${unrun.length === 1 ? "s" : ""}; nothing was staged.`,
+      );
     }
     const packIds = packs.map((pack) => pack.id);
     const entries = modelsForPacks(selected, manifest);
@@ -370,8 +421,15 @@ export const installModelPacks = defineStudioOp({
       const already_installed = entries.filter((entry) => measured?.has(entry.id)).map((entry) => entry.id);
       if (!wanted.length) {
         return {
-          backend_id: backend.id, kind: backend.kind, packs: packIds, started: false, progress: "per_entry" as const,
-          queued: [], already_installed, entry_count: entries.length, bytes_total: 0,
+          backend_id: backend.id,
+          kind: backend.kind,
+          packs: packIds,
+          started: false,
+          progress: "per_entry" as const,
+          queued: [],
+          already_installed,
+          entry_count: entries.length,
+          bytes_total: 0,
           message: "Everything in those packages is already on the Volume.",
         };
       }
@@ -379,10 +437,7 @@ export const installModelPacks = defineStudioOp({
       checkSpend(null, input);
       const rows = wanted
         .map((entry) =>
-          queueDownload(
-            { model_id: entry.id, backend_id: backend.id, pack: entry.pack, bytes_total: entry.size_bytes },
-            ctx.db,
-          ),
+          queueDownload({ model_id: entry.id, backend_id: backend.id, pack: entry.pack, bytes_total: entry.size_bytes }, ctx.db),
         )
         .filter((row) => row.queued);
 
@@ -405,7 +460,11 @@ export const installModelPacks = defineStudioOp({
         counts it among its unknown spend, and the Jobs log shows it.
       */
       const formula = `Modal CPU staging of ${packIds.join(", ")} (${wanted.length} weight${wanted.length === 1 ? "" : "s"}); Modal reports the cost on its dashboard.`;
-      logCost({ system: "modal", kind: "other", status: "done", usd: null, basis: null, formula }, "Modal weight staging · cost unavailable", formula);
+      logCost(
+        { system: "modal", kind: "other", status: "done", usd: null, basis: null, formula },
+        "Modal weight staging · cost unavailable",
+        formula,
+      );
 
       return {
         backend_id: backend.id,
@@ -443,10 +502,7 @@ export const installModelPacks = defineStudioOp({
         installed.push(entry.id);
         continue;
       }
-      const result = queueDownload(
-        { model_id: entry.id, backend_id: backend.id, pack: entry.pack, bytes_total: entry.size_bytes },
-        ctx.db,
-      );
+      const result = queueDownload({ model_id: entry.id, backend_id: backend.id, pack: entry.pack, bytes_total: entry.size_bytes }, ctx.db);
       (result.queued ? queued : already).push(entry.id);
     }
 
@@ -465,9 +521,7 @@ export const installModelPacks = defineStudioOp({
       already_queued: already,
       /** Already on disk and verified; nothing was fetched for these. */
       already_installed: installed,
-      bytes_total: entries
-        .filter((entry) => queued.includes(entry.id))
-        .reduce((sum, entry) => sum + entry.size_bytes, 0),
+      bytes_total: entries.filter((entry) => queued.includes(entry.id)).reduce((sum, entry) => sum + entry.size_bytes, 0),
     };
   },
 });
@@ -485,15 +539,16 @@ export const cancelModelInstall = defineStudioOp({
     if (input.pack && loadManifest().host_packs.some((pack) => pack.id === input.pack)) {
       const stopped = cancelDownloads({ backend_id: null, pack: input.pack, id: input.download_id }, ctx.db);
       return {
-        backend_id: "host", canceled: stopped, stops_remote_work: true,
-        message: stopped ? `Stopped ${stopped} download${stopped === 1 ? "" : "s"}. Part files are kept, so asking again resumes.` : "Nothing was downloading.",
+        backend_id: "host",
+        canceled: stopped,
+        stops_remote_work: true,
+        message: stopped
+          ? `Stopped ${stopped} download${stopped === 1 ? "" : "s"}. Part files are kept, so asking again resumes.`
+          : "Nothing was downloading.",
       };
     }
     const backend = resolveBackend(input.backend_id, ctx);
-    const canceled = cancelDownloads(
-      { backend_id: backend.id, pack: input.pack, id: input.download_id },
-      ctx.db,
-    );
+    const canceled = cancelDownloads({ backend_id: backend.id, pack: input.pack, id: input.download_id }, ctx.db);
     /*
       For Modal this clears the rows and nothing else: the staging runs on
       Modal and only Modal can stop it. Said plainly rather than refused,
@@ -531,11 +586,7 @@ export const setModelsFolder = defineStudioOp({
   kind: "write",
   input: {
     backend_id: z.string().min(1).optional().describe("Defaults to the active connection."),
-    path: z
-      .string()
-      .min(1)
-      .nullable()
-      .describe("Absolute path to ComfyUI's models/ folder. Null forgets it."),
+    path: z.string().min(1).nullable().describe("Absolute path to ComfyUI's models/ folder. Null forgets it."),
   },
   async run(input, ctx) {
     const backend = resolveBackend(input.backend_id, ctx);

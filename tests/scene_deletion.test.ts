@@ -4,17 +4,10 @@ import crypto from "crypto";
 import { migrate } from "../src/server/db/migrate";
 import { vi } from "vitest";
 import { createProject, generationOf, writeProjectMedia } from "./helpers/project";
-import { getShot, setPinnedTake } from "../src/server/db/accessors/shots";
+import { getShot, setPinnedTake } from "../src/server/project/shots";
 import { projectModel } from "../src/server/project-fs/model";
-import {
-  listScenes,
-  createScene,
-  getScene,
-  updateScene,
-  deleteScene,
-  getSceneDeletionImpact,
-} from "../src/server/db/accessors/scenes";
-import { createShot } from "../src/server/db/accessors/shots";
+import { listScenes, createScene, getScene, updateScene, deleteScene, getSceneDeletionImpact } from "../src/server/project/scenes";
+import { createShot } from "../src/server/project/shots";
 import { sceneDeletionDetail } from "../components/workspace/scene-deletion";
 
 /**
@@ -84,7 +77,9 @@ describe("scene deletion", () => {
   it("describes every part of a scene delete in one sentence", () => {
     expect(sceneDeletionDetail({ shots: 0, takes: 0, cues: 0 })).toBe("This scene has no shots.");
     expect(sceneDeletionDetail({ shots: 2, takes: 0, cues: 0 })).toBe("This will delete 2 shots.");
-    expect(sceneDeletionDetail({ shots: 1, takes: 3, cues: 2 })).toBe("This will delete 1 shot and move 3 takes and 2 music or sound cues to the trash.");
+    expect(sceneDeletionDetail({ shots: 1, takes: 3, cues: 2 })).toBe(
+      "This will delete 1 shot and move 3 takes and 2 music or sound cues to the trash.",
+    );
   });
 
   it("refuses to touch a scene addressed under the wrong project", () => {

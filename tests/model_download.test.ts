@@ -26,10 +26,20 @@ const SHA = createHash("sha256").update(BODY).digest("hex");
 
 function fileEntry(overrides: Partial<FileEntry> = {}): FileEntry {
   return {
-    id: "test-weight", pack: "video", kind: "file", role: "Test", type: "diffusion",
-    directory: "diffusion_models", filename: "test.safetensors",
-    repo: "Org/Repo", revision: "a".repeat(40), repo_path: "diffusion_models/test.safetensors",
-    size_bytes: BODY.length, sha256: SHA, license: "MIT", license_type: "open",
+    id: "test-weight",
+    pack: "video",
+    kind: "file",
+    role: "Test",
+    type: "diffusion",
+    directory: "diffusion_models",
+    filename: "test.safetensors",
+    repo: "Org/Repo",
+    revision: "a".repeat(40),
+    repo_path: "diffusion_models/test.safetensors",
+    size_bytes: BODY.length,
+    sha256: SHA,
+    license: "MIT",
+    license_type: "open",
     ...overrides,
   } as FileEntry;
 }
@@ -212,9 +222,20 @@ describe("downloadFileEntry", () => {
   */
   it("fails a transfer that stops sending, keeping what arrived for a resume", async () => {
     const dir = await tempDir();
-    vi.stubGlobal("fetch", vi.fn(async () => new Response(new ReadableStream({
-      start(controller) { controller.enqueue(new Uint8Array(BODY.subarray(0, 5))); },
-    }), { status: 200, headers: { "content-length": String(BODY.length) } })));
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        async () =>
+          new Response(
+            new ReadableStream({
+              start(controller) {
+                controller.enqueue(new Uint8Array(BODY.subarray(0, 5)));
+              },
+            }),
+            { status: 200, headers: { "content-length": String(BODY.length) } },
+          ),
+      ),
+    );
 
     await expect(downloadFileEntry(fileEntry(), dir, { stallMs: 50 })).rejects.toThrow(/sent nothing/);
     const part = path.join(dir, "diffusion_models", "test.safetensors.part");
@@ -223,13 +244,24 @@ describe("downloadFileEntry", () => {
 });
 
 describe("folder entries", () => {
-  const folder = (overrides: Partial<FolderEntry> = {}): FolderEntry => ({
-    id: "bigvgan-44khz", pack: "sfx", kind: "folder", role: "Vocoder", type: "vocoder",
-    directory: "mmaudio/nvidia/bigvgan", repo: "nvidia/bigvgan", revision: "b".repeat(40),
-    key_file: "bigvgan_generator.pt", allow: ["bigvgan_generator.pt", "config.json"],
-    size_bytes: 1024, license: "MIT", license_type: "open", sha256: null,
-    ...overrides,
-  } as FolderEntry);
+  const folder = (overrides: Partial<FolderEntry> = {}): FolderEntry =>
+    ({
+      id: "bigvgan-44khz",
+      pack: "sfx",
+      kind: "folder",
+      role: "Vocoder",
+      type: "vocoder",
+      directory: "mmaudio/nvidia/bigvgan",
+      repo: "nvidia/bigvgan",
+      revision: "b".repeat(40),
+      key_file: "bigvgan_generator.pt",
+      allow: ["bigvgan_generator.pt", "config.json"],
+      size_bytes: 1024,
+      license: "MIT",
+      license_type: "open",
+      sha256: null,
+      ...overrides,
+    }) as FolderEntry;
 
   it("matches the manifest's prefix patterns and nothing else", () => {
     expect(matchesPattern("speech_tokenizer/*", "speech_tokenizer/model.safetensors")).toBe(true);
@@ -258,23 +290,39 @@ describe("folder entries", () => {
     const tokenizer = Buffer.alloc(2 * 1024 * 1024, 3);
     const tokenizerSha = createHash("sha256").update(tokenizer).digest("hex");
     const weight = Buffer.alloc(2 * 1024 * 1024, 9);
-    const tts = () => folder({
-      id: "qwen3-tts-12hz-1.7b-base", directory: "qwen-tts/Base", allow: undefined,
-      key_file: "model.safetensors", links: { "speech_tokenizer/": "qwen-tts/Tokenizer/" },
-    });
+    const tts = () =>
+      folder({
+        id: "qwen3-tts-12hz-1.7b-base",
+        directory: "qwen-tts/Base",
+        allow: undefined,
+        key_file: "model.safetensors",
+        links: { "speech_tokenizer/": "qwen-tts/Tokenizer/" },
+      });
     function serveTts(fetched: string[]) {
-      vi.stubGlobal("fetch", vi.fn(async (input: any) => {
-        const url = String(input);
-        if (url.includes("/api/models/")) {
-          return new Response(JSON.stringify([
-            { type: "file", path: "speech_tokenizer/model.safetensors", size: tokenizer.length, oid: "x", lfs: { oid: tokenizerSha, size: tokenizer.length } },
-            { type: "file", path: "model.safetensors", size: weight.length },
-          ]), { status: 200 });
-        }
-        fetched.push(url.split("/resolve/")[1].split("/").slice(1).join("/"));
-        const body = url.includes("speech_tokenizer") ? tokenizer : weight;
-        return new Response(new Uint8Array(body), { status: 200, headers: { "content-length": String(body.length) } });
-      }));
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async (input: any) => {
+          const url = String(input);
+          if (url.includes("/api/models/")) {
+            return new Response(
+              JSON.stringify([
+                {
+                  type: "file",
+                  path: "speech_tokenizer/model.safetensors",
+                  size: tokenizer.length,
+                  oid: "x",
+                  lfs: { oid: tokenizerSha, size: tokenizer.length },
+                },
+                { type: "file", path: "model.safetensors", size: weight.length },
+              ]),
+              { status: 200 },
+            );
+          }
+          fetched.push(url.split("/resolve/")[1].split("/").slice(1).join("/"));
+          const body = url.includes("speech_tokenizer") ? tokenizer : weight;
+          return new Response(new Uint8Array(body), { status: 200, headers: { "content-length": String(body.length) } });
+        }),
+      );
     }
 
     it("hard-links a bundled file the standalone entry already holds", async () => {
@@ -317,20 +365,26 @@ describe("folder entries", () => {
     const key = Buffer.alloc(2 * 1024 * 1024, 7);
     const config = Buffer.from("{}", "utf8");
     const order: string[] = [];
-    vi.stubGlobal("fetch", vi.fn(async (input: any) => {
-      const url = String(input);
-      if (url.includes("/api/models/")) {
-        return new Response(JSON.stringify([
-          { type: "file", path: "config.json", size: config.length },
-          { type: "file", path: "bigvgan_generator.pt", size: key.length },
-          { type: "file", path: "bigvgan_discriminator_optimizer.pt", size: 999 },
-        ]), { status: 200 });
-      }
-      const name = url.split("/").pop()!;
-      order.push(name);
-      const body = name === "config.json" ? config : key;
-      return new Response(new Uint8Array(body), { status: 200, headers: { "content-length": String(body.length) } });
-    }));
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: any) => {
+        const url = String(input);
+        if (url.includes("/api/models/")) {
+          return new Response(
+            JSON.stringify([
+              { type: "file", path: "config.json", size: config.length },
+              { type: "file", path: "bigvgan_generator.pt", size: key.length },
+              { type: "file", path: "bigvgan_discriminator_optimizer.pt", size: 999 },
+            ]),
+            { status: 200 },
+          );
+        }
+        const name = url.split("/").pop()!;
+        order.push(name);
+        const body = name === "config.json" ? config : key;
+        return new Response(new Uint8Array(body), { status: 200, headers: { "content-length": String(body.length) } });
+      }),
+    );
 
     await downloadFolderEntry(folder(), dir);
 
@@ -342,15 +396,21 @@ describe("folder entries", () => {
   it("writes an empty file the revision lists instead of failing on it", async () => {
     const dir = await tempDir();
     const key = Buffer.alloc(2 * 1024 * 1024, 7);
-    vi.stubGlobal("fetch", vi.fn(async (input: any) => {
-      if (String(input).includes("/api/models/")) {
-        return new Response(JSON.stringify([
-          { type: "file", path: "config.json", size: 0 },
-          { type: "file", path: "bigvgan_generator.pt", size: key.length },
-        ]), { status: 200 });
-      }
-      return new Response(new Uint8Array(key), { status: 200, headers: { "content-length": String(key.length) } });
-    }));
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: any) => {
+        if (String(input).includes("/api/models/")) {
+          return new Response(
+            JSON.stringify([
+              { type: "file", path: "config.json", size: 0 },
+              { type: "file", path: "bigvgan_generator.pt", size: key.length },
+            ]),
+            { status: 200 },
+          );
+        }
+        return new Response(new Uint8Array(key), { status: 200, headers: { "content-length": String(key.length) } });
+      }),
+    );
 
     await downloadFolderEntry(folder(), dir);
     expect((await fsp.stat(path.join(dir, "mmaudio/nvidia/bigvgan/config.json"))).size).toBe(0);
@@ -361,18 +421,28 @@ describe("folder entries", () => {
     const dir = await tempDir();
     const key = Buffer.alloc(2 * 1024 * 1024, 7);
     const config = Buffer.from("{}", "utf8");
-    const blob = createHash("sha1").update(`blob ${config.length}`).update(Buffer.from([0])).update(config).digest("hex");
-    vi.stubGlobal("fetch", vi.fn(async (input: any) => {
-      const url = String(input);
-      if (url.includes("/api/models/")) {
-        return new Response(JSON.stringify([
-          { type: "file", path: "config.json", size: config.length, oid: blob },
-          { type: "file", path: "bigvgan_generator.pt", size: key.length, oid: "x", lfs: { oid: "0".repeat(64), size: key.length } },
-        ]), { status: 200 });
-      }
-      const body = url.endsWith("config.json") ? config : key;
-      return new Response(new Uint8Array(body), { status: 200, headers: { "content-length": String(body.length) } });
-    }));
+    const blob = createHash("sha1")
+      .update(`blob ${config.length}`)
+      .update(Buffer.from([0]))
+      .update(config)
+      .digest("hex");
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: any) => {
+        const url = String(input);
+        if (url.includes("/api/models/")) {
+          return new Response(
+            JSON.stringify([
+              { type: "file", path: "config.json", size: config.length, oid: blob },
+              { type: "file", path: "bigvgan_generator.pt", size: key.length, oid: "x", lfs: { oid: "0".repeat(64), size: key.length } },
+            ]),
+            { status: 200 },
+          );
+        }
+        const body = url.endsWith("config.json") ? config : key;
+        return new Response(new Uint8Array(body), { status: 200, headers: { "content-length": String(body.length) } });
+      }),
+    );
 
     await expect(downloadFolderEntry(folder(), dir)).rejects.toBeInstanceOf(WeightIntegrityError);
     // The small file matched its git blob id and landed; the weight did not, and nothing claims the folder complete.
@@ -383,14 +453,19 @@ describe("folder entries", () => {
 
   it("refuses a revision whose tree has no key file", async () => {
     const dir = await tempDir();
-    vi.stubGlobal("fetch", vi.fn(async () =>
-      new Response(JSON.stringify([{ type: "file", path: "config.json", size: 2 }]), { status: 200 })));
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(JSON.stringify([{ type: "file", path: "config.json", size: 2 }]), { status: 200 })),
+    );
     await expect(downloadFolderEntry(folder(), dir)).rejects.toThrow(/could never be proven complete/);
   });
 
   it("reports a revision that no longer exists", async () => {
     const dir = await tempDir();
-    vi.stubGlobal("fetch", vi.fn(async () => new Response(null, { status: 404 })));
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(null, { status: 404 })),
+    );
     await expect(downloadFolderEntry(folder(), dir)).rejects.toThrow(/Could not list/);
   });
 });

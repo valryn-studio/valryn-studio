@@ -38,7 +38,9 @@ describe("motion render network fence", () => {
     expect(refusedBy("http.request({ socketPath: '/tmp/x.sock', path: '/' })")).toBe(true);
     expect(refusedBy("http.request('http://localhost:45678/', { lookup: (h, o, cb) => cb(null, '93.184.216.34', 4) })")).toBe(true);
     // ws opens Chrome's DevTools socket this way.
-    expect(refusedBy("http.request('http://127.0.0.1:45678/', { createConnection: () => new (require('node:net').Socket)() })")).toBe(false);
+    expect(refusedBy("http.request('http://127.0.0.1:45678/', { createConnection: () => new (require('node:net').Socket)() })")).toBe(
+      false,
+    );
     expect(refusedBy("http.request('http://example.com/', { createConnection: () => new (require('node:net').Socket)() })")).toBe(true);
   });
 });

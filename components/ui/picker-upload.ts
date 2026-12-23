@@ -20,10 +20,7 @@ interface PickerUploadResponse {
 }
 
 /** Upload routes return persisted rows; never invent an ID or guess a filename. */
-export function pickerItemFromUpload(
-  data: PickerUploadResponse,
-  file: { name: string; type: string },
-): UnifiedMediaItem {
+export function pickerItemFromUpload(data: PickerUploadResponse, file: { name: string; type: string }): UnifiedMediaItem {
   const row = data.image || data.generation;
   if (!row?.id || !row.file_path) {
     throw new Error(t("upload.missingRecord"));

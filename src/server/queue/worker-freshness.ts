@@ -25,8 +25,11 @@ const IMPORT = /(?:\bfrom\s*|\bimport\s*\(\s*|\bimport\s+)["']([^"']+)["']/g;
 
 /** A module specifier as a file in the install: relative, or `@/` from the root. Packages are not followed. */
 function resolveImport(specifier: string, fromFile: string, root: string): string | null {
-  const base = specifier.startsWith(".") ? path.resolve(path.dirname(fromFile), specifier)
-    : specifier.startsWith("@/") ? path.join(root, specifier.slice(2)) : null;
+  const base = specifier.startsWith(".")
+    ? path.resolve(path.dirname(fromFile), specifier)
+    : specifier.startsWith("@/")
+      ? path.join(root, specifier.slice(2))
+      : null;
   if (!base) return null;
   for (const candidate of [base, `${base}.ts`, `${base}.tsx`, path.join(base, "index.ts")]) {
     if (existsSync(candidate) && statSync(candidate).isFile()) return candidate;
@@ -44,7 +47,11 @@ export function workerSourceFiles(entry: string, root: string): string[] {
     seen.add(file);
     if (!/\.tsx?$/.test(file)) continue;
     let text: string;
-    try { text = readFileSync(file, "utf8"); } catch { continue; }
+    try {
+      text = readFileSync(file, "utf8");
+    } catch {
+      continue;
+    }
     for (const match of text.matchAll(IMPORT)) {
       const resolved = resolveImport(match[1], file, root);
       if (resolved && !seen.has(resolved)) pending.push(resolved);
@@ -58,7 +65,13 @@ export function workerFreshness(
   options: { development?: boolean; root?: string; entry?: string } = {},
 ): WorkerFreshness {
   if (workerCreatedMs === null) {
-    return { running: false, started_at: null, code_changed_at: null, stale: false, note: "Not started yet, which is normal after a restart: the queue worker starts with the first queued job and will run the current code." };
+    return {
+      running: false,
+      started_at: null,
+      code_changed_at: null,
+      stale: false,
+      note: "Not started yet, which is normal after a restart: the queue worker starts with the first queued job and will run the current code.",
+    };
   }
   const development = options.development ?? process.env.NODE_ENV !== "production";
   const started_at = new Date(workerCreatedMs).toISOString();
@@ -67,7 +80,11 @@ export function workerFreshness(
   const entry = options.entry ?? path.join(root, "src", "server", "queue", "worker.ts");
   let changed = 0;
   for (const file of workerSourceFiles(entry, root)) {
-    try { changed = Math.max(changed, statSync(file).mtimeMs); } catch { /* removed while walking */ }
+    try {
+      changed = Math.max(changed, statSync(file).mtimeMs);
+    } catch {
+      /* removed while walking */
+    }
   }
   const stale = changed > workerCreatedMs;
   return {
@@ -75,6 +92,8 @@ export function workerFreshness(
     started_at,
     code_changed_at: changed ? new Date(changed).toISOString() : null,
     stale,
-    note: stale ? "Code the queue worker runs changed after it started; it still runs the old code. Restart Valryn before queueing work: run start.bat again, which stops the running server and starts a fresh one. Closing the browser does not stop it." : null,
+    note: stale
+      ? "Code the queue worker runs changed after it started; it still runs the old code. Restart Valryn before queueing work: run start.bat again, which stops the running server and starts a fresh one. Closing the browser does not stop it."
+      : null,
   };
 }

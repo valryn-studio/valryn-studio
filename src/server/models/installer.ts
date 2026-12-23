@@ -59,11 +59,7 @@ function entryFor(row: ModelDownload): ModelEntry | HostEntry | null {
  * Exported so a test can drive a single step without the loop, and so the loop
  * below stays small enough to read.
  */
-export async function runOneDownload(
-  row: ModelDownload,
-  db: Database.Database,
-  hooks: InstallerHooks = {},
-): Promise<void> {
+export async function runOneDownload(row: ModelDownload, db: Database.Database, hooks: InstallerHooks = {}): Promise<void> {
   const fetchEntry = hooks.download ?? downloadEntry;
   const entry = entryFor(row);
   if (!entry) {
@@ -75,7 +71,7 @@ export async function runOneDownload(
 
   // A host entry installs under Valryn's own folder and needs no connection.
   const backend = row.backend_id === null ? null : getBackend(row.backend_id, db);
-  const modelsDir = row.backend_id === null ? hostRoot() : backend?.models_dir ?? null;
+  const modelsDir = row.backend_id === null ? hostRoot() : (backend?.models_dir ?? null);
   if (!modelsDir) {
     finishDownload(
       row.id,
@@ -125,7 +121,7 @@ export async function runOneDownload(
         // A file entry was verified against its recorded sha256 to get here. A
         // folder has no single hash, so this stays null rather than claiming a
         // check that never happened.
-        sha256_ok: entry.kind !== "folder" && entry.kind !== "node" ? true : null,
+        sha256_ok: entry.kind !== "folder" && entry.kind !== "node" && entry.kind !== "pip" ? true : null,
         bytes_done: entry.size_bytes,
       },
       db,
@@ -146,7 +142,8 @@ export async function runOneDownload(
         error: failed.message,
         // An integrity failure is a measured negative: the bytes arrived and
         // did not match. Anything else never got far enough to say.
-        sha256_ok: failed instanceof WeightIntegrityError && entry.kind !== "folder" && entry.kind !== "node" ? false : null,
+        sha256_ok:
+          failed instanceof WeightIntegrityError && entry.kind !== "folder" && entry.kind !== "node" && entry.kind !== "pip" ? false : null,
         bytes_done: lastBytes,
       },
       db,
@@ -169,7 +166,11 @@ export function startInstaller(db?: Database.Database, hooks: InstallerHooks = {
   if (!holdLease(database, INSTALLER_LEASE_KEY)) return Promise.resolve();
   running = (async () => {
     const renew = setInterval(() => {
-      try { holdLease(database, INSTALLER_LEASE_KEY); } catch { /* a busy database is a missed renewal; the next one tries again */ }
+      try {
+        holdLease(database, INSTALLER_LEASE_KEY);
+      } catch {
+        /* a busy database is a missed renewal; the next one tries again */
+      }
     }, LEASE_RENEW_MS);
     renew.unref?.();
     try {
@@ -178,11 +179,13 @@ export function startInstaller(db?: Database.Database, hooks: InstallerHooks = {
       if (resumed > 0) console.log(`Resuming ${resumed} interrupted weight download${resumed === 1 ? "" : "s"}.`);
       for (;;) {
         // Checked and released in one transaction, so a row queued meanwhile is never left with nobody to run it.
-        const row = database.transaction(() => {
-          const next = nextQueuedDownload(database);
-          if (!next) releaseLease(database, INSTALLER_LEASE_KEY);
-          return next;
-        }).immediate();
+        const row = database
+          .transaction(() => {
+            const next = nextQueuedDownload(database);
+            if (!next) releaseLease(database, INSTALLER_LEASE_KEY);
+            return next;
+          })
+          .immediate();
         if (!row) return;
         await runOneDownload(row, database, hooks);
       }

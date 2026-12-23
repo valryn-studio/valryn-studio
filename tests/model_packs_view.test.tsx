@@ -10,21 +10,39 @@ import { cleanup, render, screen } from "@testing-library/react";
 */
 
 const pack = (id: string, name: string, available: boolean, size: number) => ({
-  id, name, unlocks: "", category: "speech", required: false, default: false, requires: [], nodes: [],
-  available, size_bytes: size, entry_count: 1, installed_count: 0, installed: false, downloading: 0,
-  bytes_done: 0, restricted: false, entries: [],
+  id,
+  name,
+  unlocks: "",
+  category: "speech",
+  required: false,
+  default: false,
+  requires: [],
+  nodes: [],
+  available,
+  size_bytes: size,
+  entry_count: 1,
+  installed_count: 0,
+  installed: false,
+  downloading: 0,
+  bytes_done: 0,
+  restricted: false,
+  entries: [],
 });
 
 const report = (kind: "modal" | "local") => ({
   backend: { id: kind, name: kind === "modal" ? "Modal" : "Local", kind, models_dir: null },
-  can_install: true, measured: true,
+  can_install: true,
+  measured: true,
   categories: [{ id: "speech", name: "Speech" }],
-  comfyui: { url: null, models_dir: null, own: false }, runtime: null,
+  comfyui: { url: null, models_dir: null, own: false },
+  runtime: null,
   packs: [
     pack("drama", "Fish Audio Drama 3 (FP8)", kind === "modal", 41_500_000_000),
     pack("drama-local", "Fish Audio Drama 3 (W4A8)", kind === "local", 26_000_000_000),
   ],
-  total_bytes: 67_500_000_000, active_downloads: 0, host_downloads: 0,
+  total_bytes: 67_500_000_000,
+  active_downloads: 0,
+  host_downloads: 0,
 });
 
 vi.mock("../components/ui/ops", () => ({

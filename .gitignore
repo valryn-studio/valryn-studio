@@ -40,6 +40,7 @@ Thumbs.db
 .test-cache/
 .test-feedback/
 .test-logs/
+.test-workflows/
 
 # Python virtualenv for the Modal app — 76 MB of vendored packages
 modal/.venv/
@@ -60,12 +61,18 @@ modal/**/__pycache__/
 !.claude/skills/
 !.claude/launch.json
 
-# whisper.cpp with its weights, and DeepFilterNet: bundled in a release, fetched by their packs in a checkout
-/whisper/
+# Shipped third-party executables (bundled/) and on-demand downloaded packs (packs/)
+/bundled/
+/packs/
+# Legacy root paths (before migration to bundled/ and packs/, or if a locked folder stays in place)
+/node/
+/ffmpeg/
+/chrome/
 /deep-filter/
-/comfyui/
-# yt-dlp, fetched by `npm run fetch:ytdlp` and bundled in a release
 /yt-dlp/
+/whisper/
+/faces/
+/comfyui/
 
 # Temporary video processing scratch directory
 /temp/

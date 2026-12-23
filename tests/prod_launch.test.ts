@@ -27,7 +27,7 @@ function fakeInstall(options: { release?: string; stamp?: string; built?: boolea
   // prod.mjs imports next-build.mjs; a stub keeps the test from running Next.
   writeFileSync(
     path.join(dir, "scripts", "next-build.mjs"),
-    "export function buildInto() { console.log('STUB BUILD RAN'); return Promise.resolve(0); }\n"
+    "export function buildInto() { console.log('STUB BUILD RAN'); return Promise.resolve(0); }\n",
   );
   writeFileSync(path.join(dir, "scripts", "prod.mjs"), readFileSync(PROD, "utf8"));
 
@@ -126,12 +126,20 @@ describe("the launchers", () => {
 
   it("keep every .bat pure ASCII, which cmd.exe reads by byte offset", () => {
     const offenders: string[] = [];
-    for (const file of ["start.bat", "release.bat", "scripts/launch-prepare.bat", "scripts/open-when-ready.bat", "scripts/release/start.bat"]) {
-      const full = path.join(ROOT, file);
-      if (!existsSync(full)) continue;
-      const bytes = readFileSync(full);
+    const files = [
+      "start.bat",
+      "release.bat",
+      "scripts/launch-prepare.bat",
+      "scripts/open-when-ready.bat",
+      "scripts/release/start.bat",
+      "modal/deploy.bat",
+      "modal/download-models.bat",
+      "modal/install.bat",
+    ];
+    for (const file of files) {
+      const bytes = readFileSync(path.join(ROOT, file));
       for (const byte of bytes) {
-        if (byte > 0x7e || (byte < 0x09 && byte !== 0)) {
+        if (byte > 0x7e || byte < 0x09) {
           offenders.push(file);
           break;
         }

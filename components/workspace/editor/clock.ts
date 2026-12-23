@@ -18,7 +18,9 @@ export class PlayClock {
   subscribe(listener: (time: number, playing: boolean) => void) {
     this.listeners.add(listener);
     listener(this.time, this.playing);
-    return () => { this.listeners.delete(listener); };
+    return () => {
+      this.listeners.delete(listener);
+    };
   }
 
   private emit() {
@@ -27,7 +29,10 @@ export class PlayClock {
 
   seek(time: number) {
     this.time = Math.max(0, Math.min(this.total, time));
-    if (this.playing) { this.startedAt = performance.now(); this.startedFrom = this.time; }
+    if (this.playing) {
+      this.startedAt = performance.now();
+      this.startedFrom = this.time;
+    }
     this.emit();
   }
 
@@ -40,7 +45,11 @@ export class PlayClock {
     const tick = () => {
       if (!this.playing) return;
       this.time = Math.min(this.total, this.startedFrom + (performance.now() - this.startedAt) / 1000);
-      if (this.time >= this.total) { this.playing = false; this.emit(); return; }
+      if (this.time >= this.total) {
+        this.playing = false;
+        this.emit();
+        return;
+      }
       this.emit();
       this.frame = requestAnimationFrame(tick);
     };
@@ -56,7 +65,13 @@ export class PlayClock {
     this.emit();
   }
 
-  toggle() { if (this.playing) this.pause(); else this.play(); }
+  toggle() {
+    if (this.playing) this.pause();
+    else this.play();
+  }
 
-  dispose() { this.pause(); this.listeners.clear(); }
+  dispose() {
+    this.pause();
+    this.listeners.clear();
+  }
 }

@@ -14,9 +14,15 @@
 */
 
 type RGB = [number, number, number];
-interface Band { hue: number; width: number; shift?: number; sat?: number }
+interface Band {
+  hue: number;
+  width: number;
+  shift?: number;
+  sat?: number;
+}
 interface Recipe {
-  id: string; label: string;
+  id: string;
+  label: string;
   exposure?: number;
   /** Linear white-balance multipliers. */
   balance?: RGB;
@@ -40,17 +46,56 @@ interface Recipe {
 }
 
 export const LOOKS: Recipe[] = [
-  { id: 'natural', label: 'Natural', contrast: 0.12, saturation: 1.06, vibrance: 0.12, skin: 1 },
-  { id: 'vivid', label: 'Vivid', exposure: 0.08, contrast: 0.2, saturation: 1.22, vibrance: 0.25, skin: 1.04 },
-  { id: 'warm', label: 'Warm', balance: [1.07, 1.01, 0.9], contrast: 0.08, highlights: [0.025, 0.012, -0.015], saturation: 1.05, skin: 1.02 },
-  { id: 'cool', label: 'Cool', balance: [0.94, 1, 1.08], contrast: 0.12, shadows: [-0.01, 0.005, 0.02], saturation: 0.95, skin: 0.97 },
-  { id: 'cinematic', label: 'Cinematic', contrast: 0.35, shadows: [-0.03, 0.01, 0.045], highlights: [0.04, 0.015, -0.03],
-    bands: [{ hue: 110, width: 45, shift: 35, sat: 0.75 }, { hue: 215, width: 40, shift: -15, sat: 1.05 }, { hue: 30, width: 20, sat: 1.1 }], saturation: 1.02, skin: 1.05 },
-  { id: 'moody', label: 'Moody', exposure: -0.2, contrast: 0.3, blacks: 0.01, shadows: [-0.01, 0.012, 0.02],
-    bands: [{ hue: 110, width: 45, shift: 12, sat: 0.6 }], saturation: 0.7, skin: 0.85 },
-  { id: 'vintage', label: 'Vintage', balance: [1.07, 1, 0.88], contrast: 0.08, blacks: 0.06, whites: 0.92, shadows: [0.015, 0, -0.01], highlights: [0.025, 0.018, -0.01],
-    saturation: 0.82, skin: 0.92 },
-  { id: 'bw', label: 'B&W', contrast: 0.3, blacks: 0.01, mono: [0.36, 0.54, 0.1] },
+  { id: "natural", label: "Natural", contrast: 0.12, saturation: 1.06, vibrance: 0.12, skin: 1 },
+  { id: "vivid", label: "Vivid", exposure: 0.08, contrast: 0.2, saturation: 1.22, vibrance: 0.25, skin: 1.04 },
+  {
+    id: "warm",
+    label: "Warm",
+    balance: [1.07, 1.01, 0.9],
+    contrast: 0.08,
+    highlights: [0.025, 0.012, -0.015],
+    saturation: 1.05,
+    skin: 1.02,
+  },
+  { id: "cool", label: "Cool", balance: [0.94, 1, 1.08], contrast: 0.12, shadows: [-0.01, 0.005, 0.02], saturation: 0.95, skin: 0.97 },
+  {
+    id: "cinematic",
+    label: "Cinematic",
+    contrast: 0.35,
+    shadows: [-0.03, 0.01, 0.045],
+    highlights: [0.04, 0.015, -0.03],
+    bands: [
+      { hue: 110, width: 45, shift: 35, sat: 0.75 },
+      { hue: 215, width: 40, shift: -15, sat: 1.05 },
+      { hue: 30, width: 20, sat: 1.1 },
+    ],
+    saturation: 1.02,
+    skin: 1.05,
+  },
+  {
+    id: "moody",
+    label: "Moody",
+    exposure: -0.2,
+    contrast: 0.3,
+    blacks: 0.01,
+    shadows: [-0.01, 0.012, 0.02],
+    bands: [{ hue: 110, width: 45, shift: 12, sat: 0.6 }],
+    saturation: 0.7,
+    skin: 0.85,
+  },
+  {
+    id: "vintage",
+    label: "Vintage",
+    balance: [1.07, 1, 0.88],
+    contrast: 0.08,
+    blacks: 0.06,
+    whites: 0.92,
+    shadows: [0.015, 0, -0.01],
+    highlights: [0.025, 0.018, -0.01],
+    saturation: 0.82,
+    skin: 0.92,
+  },
+  { id: "bw", label: "B&W", contrast: 0.3, blacks: 0.01, mono: [0.36, 0.54, 0.1] },
 ];
 
 const clamp = (v: number) => Math.max(0, Math.min(1, v));
@@ -66,7 +111,10 @@ function toHsv([r, g, b]: RGB): RGB {
   return [(h * 60 + 360) % 360, max ? d / max : 0, max];
 }
 function fromHsv([h, s, v]: RGB): RGB {
-  const f = (n: number) => { const k = (n + h / 60) % 6; return v - v * s * Math.max(0, Math.min(k, 4 - k, 1)); };
+  const f = (n: number) => {
+    const k = (n + h / 60) % 6;
+    return v - v * s * Math.max(0, Math.min(k, 4 - k, 1));
+  };
   return [f(5), f(3), f(1)];
 }
 /** 1 at the band's centre, falling to 0 at its width, circularly. */
@@ -85,7 +133,7 @@ function tone(x: number, recipe: Recipe): number {
   const whites = recipe.whites ?? 1;
   // A shoulder: the top 15% eases into the white point instead of clipping into it.
   const shoulder = (v: number) => (v < 0.85 ? v : 0.85 + 0.15 * Math.tanh((v - 0.85) / 0.15));
-  return blacks + (whites - blacks) * shoulder(clamp(s)) / shoulder(1);
+  return blacks + ((whites - blacks) * shoulder(clamp(s))) / shoulder(1);
 }
 
 function apply(input: RGB, recipe: Recipe): RGB {

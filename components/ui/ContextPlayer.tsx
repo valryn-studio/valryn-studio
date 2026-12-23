@@ -48,14 +48,18 @@ export function ContextPlayer({ take, before, after }: { take: ContextClip; befo
     const el = players.current[index];
     if (!el) return;
     const start = starts.current[index] ?? 0;
-    try { el.currentTime = start; } catch {}
+    try {
+      el.currentTime = start;
+    } catch {}
     el.play().catch(() => {});
     // The next one waits on its first frame.
     const nextIndex = (index + 1) % segments.length;
     const next = players.current[nextIndex];
     if (next && nextIndex !== index) {
       next.pause();
-      try { next.currentTime = starts.current[nextIndex] ?? 0; } catch {}
+      try {
+        next.currentTime = starts.current[nextIndex] ?? 0;
+      } catch {}
     }
   }, [index, segments.length]);
 
@@ -66,7 +70,9 @@ export function ContextPlayer({ take, before, after }: { take: ContextClip; befo
       {segments.map((segment, i) => (
         <video
           key={`${i}:${segment.src}`}
-          ref={(el) => { players.current[i] = el; }}
+          ref={(el) => {
+            players.current[i] = el;
+          }}
           src={segment.src}
           preload="auto"
           playsInline
@@ -74,14 +80,18 @@ export function ContextPlayer({ take, before, after }: { take: ContextClip; befo
           onLoadedMetadata={(event) => {
             starts.current[i] = startOf(event.currentTarget, segment);
             if (i !== index) {
-              try { event.currentTarget.currentTime = starts.current[i]; } catch {}
+              try {
+                event.currentTarget.currentTime = starts.current[i];
+              } catch {}
             }
           }}
           onTimeUpdate={(event) => {
             if (i !== index || segment.span === null) return;
             if (event.currentTarget.currentTime >= (starts.current[i] ?? 0) + segment.span) advance();
           }}
-          onEnded={() => { if (i === index) advance(); }}
+          onEnded={() => {
+            if (i === index) advance();
+          }}
           className={`absolute max-h-full max-w-full rounded-2xl object-contain shadow-2xl bg-black/60 ${i === index ? "opacity-100" : "opacity-0 pointer-events-none"}`}
         />
       ))}

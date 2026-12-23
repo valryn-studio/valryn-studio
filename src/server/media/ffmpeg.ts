@@ -1,15 +1,9 @@
 import { existsSync } from "node:fs";
-import path from "node:path";
-import { installRoot } from "../install-root";
+import { bundledFile } from "./install-paths";
 
 /*
-  Where FFmpeg is, shaped like `deepFilterBinary()` in `deep-filter.ts`, which
-  already solves this problem for one executable.
-
-  Every ffmpeg and ffprobe call used to spawn the bare name, so resolution was
-  `PATH` and only `PATH`. That is fine on a developer machine and useless to a
-  release archive that ships its own copy, which is the whole point of bundling
-  it: FFmpeg is the dependency new users most often get wrong.
+  Where FFmpeg is, shaped like `deepFilterBinary()` in `deep-filter.ts`. The
+  release archive ships its own copy, so `PATH` is only the last resort.
 
   Resolution order, for each tool independently:
 
@@ -17,7 +11,7 @@ import { installRoot } from "../install-root";
        does not exist is NOT quietly replaced by the one on PATH — someone who
        names a binary wants that binary, and a spawn failure naming their path
        is a better answer than silently running a different build.
-    2. `<installRoot>/ffmpeg/`, where the release archive puts them.
+    2. `<installRoot>/bundled/ffmpeg/`, where the release archive and `npm run setup:bundled` put them.
     3. The bare name, left to `PATH`.
 
   Not memoized on purpose. The lookup is one `existsSync` against a spawn that
@@ -35,11 +29,7 @@ type Tool = "ffmpeg" | "ffprobe";
 function resolveTool(tool: Tool): string {
   const configured = process.env[OVERRIDE[tool]]?.trim();
   if (configured) return configured;
-  const bundled = path.join(
-    installRoot(),
-    "ffmpeg",
-    process.platform === "win32" ? `${tool}.exe` : tool
-  );
+  const bundled = bundledFile("ffmpeg", process.platform === "win32" ? `${tool}.exe` : tool);
   if (existsSync(bundled)) return bundled;
   return tool;
 }

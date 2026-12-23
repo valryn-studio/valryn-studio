@@ -6,8 +6,9 @@ import os from "os";
 import { execFileSync } from "child_process";
 import { migrate } from "../src/server/db/migrate";
 import { createProject, generationOf } from "./helpers/project";
-import { createScene } from "../src/server/db/accessors/scenes";
-import { createShot, getShot, listProjectVideos } from "../src/server/db/accessors/shots";
+import { createScene } from "../src/server/project/scenes";
+import { createShot, getShot } from "../src/server/project/shots";
+import { listProjectVideos } from "../src/server/project/media-library";
 // MEDIA_ROOT honours VALRYN_MEDIA_DIR; a hand-built data/assets path does not,
 // so an assertion against one was checking a directory nothing ever writes to.
 import { projectMediaDir } from "../src/server/media/paths";
@@ -33,11 +34,27 @@ describe("shot and video upload", () => {
 
   beforeAll(() => {
     execFileSync("ffmpeg", [
-      "-loglevel", "error", "-y",
-      "-f", "lavfi", "-i", "color=c=black:s=64x64:r=24",
-      "-f", "lavfi", "-i", "anullsrc=r=32000:cl=stereo",
-      "-t", "0.25", "-c:v", "libx264", "-pix_fmt", "yuv420p",
-      "-c:a", "aac", "-shortest", fixturePath,
+      "-loglevel",
+      "error",
+      "-y",
+      "-f",
+      "lavfi",
+      "-i",
+      "color=c=black:s=64x64:r=24",
+      "-f",
+      "lavfi",
+      "-i",
+      "anullsrc=r=32000:cl=stereo",
+      "-t",
+      "0.25",
+      "-c:v",
+      "libx264",
+      "-pix_fmt",
+      "yuv420p",
+      "-c:a",
+      "aac",
+      "-shortest",
+      fixturePath,
     ]);
     videoContent = Uint8Array.from(fs.readFileSync(fixturePath));
   });

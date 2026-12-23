@@ -28,10 +28,7 @@ describe("Modal CLI environment recovery", () => {
   it("lets uv rebuild a venv whose launcher points at a removed Python install", async () => {
     vi.mocked(spawn)
       .mockImplementationOnce(() =>
-        childResult(
-          101,
-          "Unable to create process using 'C:\\Users\\person\\Python312\\python.exe -m modal token new'"
-        )
+        childResult(101, "Unable to create process using 'C:\\Users\\person\\Python312\\python.exe -m modal token new'"),
       )
       .mockImplementationOnce(() => childResult(0));
 
@@ -41,7 +38,7 @@ describe("Modal CLI environment recovery", () => {
     expect(spawn).toHaveBeenCalledTimes(2);
     expect(vi.mocked(spawn).mock.calls[1][0]).toBe("uv");
     expect(vi.mocked(spawn).mock.calls[1][1]).toEqual(
-      expect.arrayContaining(["run", "--project", expect.any(String), "python", "-m", "modal"])
+      expect.arrayContaining(["run", "--project", expect.any(String), "python", "-m", "modal"]),
     );
     expect(vi.mocked(spawn).mock.calls[1][2]).toMatchObject({
       env: expect.objectContaining({
@@ -54,9 +51,7 @@ describe("Modal CLI environment recovery", () => {
   });
 
   it("does not repeat a real Modal authentication failure through uv", async () => {
-    vi.mocked(spawn).mockImplementationOnce(() =>
-      childResult(1, "Token authentication failed")
-    );
+    vi.mocked(spawn).mockImplementationOnce(() => childResult(1, "Token authentication failed"));
 
     const result = await runModalCli(["token", "new", "--no-verify"]);
 

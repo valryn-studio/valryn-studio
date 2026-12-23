@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
-import { getShot, updateShot } from "@/src/server/db/accessors/shots";
+import { getShot, updateShot } from "@/src/server/project/shots";
+import { routeError } from "@/src/server/route-error";
 
 export async function GET(_request: Request, { params }: { params: Promise<{ id: string; shotId: string }> }) {
   try {
@@ -9,8 +10,8 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
       return NextResponse.json({ error: "Shot not found" }, { status: 404 });
     }
     return NextResponse.json({ shot });
-  } catch (error: any) {
-    return NextResponse.json({ error: error.message }, { status: error.status || 500 });
+  } catch (error) {
+    return routeError(error);
   }
 }
 
@@ -41,8 +42,7 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
     const updated = getShot(shotId, undefined, id);
 
     return NextResponse.json({ shot: updated });
-  } catch (error: any) {
-    return NextResponse.json({ error: error.message }, { status: error.status || 500 });
+  } catch (error) {
+    return routeError(error);
   }
 }
-

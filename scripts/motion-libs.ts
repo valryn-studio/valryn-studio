@@ -8,9 +8,9 @@
 
   Run: npm run motion:libs
 */
-import { mkdir, rm, writeFile } from 'node:fs/promises';
-import path from 'node:path';
-import { LIBRARIES, MOTION_LIB_DIR } from '../src/server/motion/runtime';
+import { mkdir, rm, writeFile } from "node:fs/promises";
+import path from "node:path";
+import { LIBRARIES, MOTION_LIB_DIR } from "../src/server/motion/runtime";
 
 async function fetchBytes(url: string): Promise<Buffer> {
   const res = await fetch(url, { signal: AbortSignal.timeout(60_000) });
@@ -26,9 +26,12 @@ async function main() {
       await mkdir(path.dirname(target), { recursive: true });
       await writeFile(target, await fetchBytes(`https://cdn.jsdelivr.net/npm/${library.name}@${library.version}/${file}`));
     }
-    process.stdout.write('.');
+    process.stdout.write(".");
   }
   console.log(`\n${LIBRARIES.length} libraries vendored into ${path.relative(process.cwd(), MOTION_LIB_DIR)}.`);
 }
 
-main().catch((error) => { console.error(error); process.exit(1); });
+main().catch((error) => {
+  console.error(error);
+  process.exit(1);
+});

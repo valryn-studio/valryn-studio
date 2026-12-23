@@ -10,11 +10,7 @@ export default function WorkspacePage() {
   const projectId = params?.id as string | undefined;
 
   if (!projectId) {
-    return (
-      <div className="min-h-screen bg-bg text-ink flex items-center justify-center text-xs">
-        {t("workspace.noProjectId")}
-      </div>
-    );
+    return <div className="min-h-screen bg-bg text-ink flex items-center justify-center text-xs">{t("workspace.noProjectId")}</div>;
   }
 
   return <WorkspaceLayout projectId={projectId} />;

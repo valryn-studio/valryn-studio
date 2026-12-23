@@ -11,7 +11,7 @@ import {
   resolveGenerationRouting,
   deriveJobOperationalState,
 } from "../src/server/providers/routing";
-import { FAL_ENDPOINTS } from "../src/server/providers/fixtures";
+import { FAL_ENDPOINTS } from "../src/providers/fixtures";
 
 describe("Provider routing service", () => {
   let db: Database.Database;
@@ -51,15 +51,18 @@ describe("Provider routing service", () => {
 
     it("reports available only when last_status is connected", () => {
       setSetting("fal_api_key", "test-fal-key", db);
-      upsertBackend({
-        id: "fal-default",
-        name: "FAL.AI",
-        kind: "fal",
-        url: "https://queue.fal.run",
-        is_active: 0,
-        last_status: "connected",
-        last_seen_at: new Date().toISOString(),
-      }, db);
+      upsertBackend(
+        {
+          id: "fal-default",
+          name: "FAL.AI",
+          kind: "fal",
+          url: "https://queue.fal.run",
+          is_active: 0,
+          last_status: "connected",
+          last_seen_at: new Date().toISOString(),
+        },
+        db,
+      );
 
       const providers = listProviders(db);
       const fal = providers.find((p) => p.provider === "fal");
@@ -68,15 +71,18 @@ describe("Provider routing service", () => {
     });
 
     it("reports unavailable with error when last_status is failed", () => {
-      upsertBackend({
-        id: "local-default",
-        name: "Local",
-        kind: "local",
-        url: "http://127.0.0.1:8188",
-        is_active: 1,
-        last_status: "failed",
-        last_error: "ComfyUI not running",
-      }, db);
+      upsertBackend(
+        {
+          id: "local-default",
+          name: "Local",
+          kind: "local",
+          url: "http://127.0.0.1:8188",
+          is_active: 1,
+          last_status: "failed",
+          last_error: "ComfyUI not running",
+        },
+        db,
+      );
 
       const providers = listProviders(db);
       const local = providers.find((p) => p.provider === "local");
@@ -95,12 +101,9 @@ describe("Provider routing service", () => {
       expect(remembered).toHaveProperty("connection_id");
     });
 
-
     it("refuses an unknown connection id and keeps the previous selection", () => {
       const before = getRememberedProvider(db);
-      expect(() => setRememberedProvider("no-such-connection", db)).toThrow(
-        expect.objectContaining({ status: 400 })
-      );
+      expect(() => setRememberedProvider("no-such-connection", db)).toThrow(expect.objectContaining({ status: 400 }));
       expect(getRememberedProvider(db)).toEqual(before);
     });
 
@@ -114,7 +117,18 @@ describe("Provider routing service", () => {
     it("selects Local, never a paid provider, until the user picks one", () => {
       // FAL set up and tested, listed first: still not chosen for the user.
       setSetting("fal_api_key", "test-fal-key", db);
-      upsertBackend({ id: "fal-default", name: "FAL.AI", kind: "fal", url: "https://queue.fal.run", is_active: 0, last_status: "connected", last_seen_at: new Date().toISOString() }, db);
+      upsertBackend(
+        {
+          id: "fal-default",
+          name: "FAL.AI",
+          kind: "fal",
+          url: "https://queue.fal.run",
+          is_active: 0,
+          last_status: "connected",
+          last_seen_at: new Date().toISOString(),
+        },
+        db,
+      );
       expect(listProviders(db).find((p) => p.provider === "fal")?.status).toBe("available");
       expect(getRememberedProvider(db)).toEqual({ provider: "local", connection_id: "local-default" });
       setRememberedProvider("fal", db);
@@ -129,7 +143,7 @@ describe("Provider routing service", () => {
           method: "PATCH",
           headers: { "content-type": "application/json" },
           body: JSON.stringify({ generation_provider: JSON.stringify({ connection_id: "local-default" }) }),
-        })
+        }),
       );
       expect(res.status).toBe(400);
       expect((await res.json()).error).toMatch(/generation_provider.*not writable/);
@@ -140,25 +154,28 @@ describe("Provider routing service", () => {
   describe("resolveGenerationRouting", () => {
     beforeEach(() => {
       setSetting("fal_api_key", "test-fal-key", db);
-      upsertBackend({
-        id: "fal-default",
-        name: "FAL.AI",
-        kind: "fal",
-        url: "https://queue.fal.run",
-        is_active: 0,
-        last_status: "connected",
-        last_seen_at: new Date().toISOString(),
-      }, db);
+      upsertBackend(
+        {
+          id: "fal-default",
+          name: "FAL.AI",
+          kind: "fal",
+          url: "https://queue.fal.run",
+          is_active: 0,
+          last_status: "connected",
+          last_seen_at: new Date().toISOString(),
+        },
+        db,
+      );
     });
 
     it("routes FAL image: 0 refs -> text-to-image, >=1 ref -> edit", () => {
       const textToImage = resolveGenerationRouting({ kind: "image", referenceCount: 0, provider: "fal" }, db);
       expect(textToImage.provider).toBe("fal");
-      expect(textToImage.model_id).toBe("openai/gpt-image-2.5/sunburst/text-to-image");
+      expect(textToImage.model_id).toBe("openai/gpt-image-2.6/sunburst/text-to-image");
 
       const edit = resolveGenerationRouting({ kind: "image", referenceCount: 2, provider: "fal" }, db);
       expect(edit.provider).toBe("fal");
-      expect(edit.model_id).toBe("openai/gpt-image-2.5/sunburst/edit");
+      expect(edit.model_id).toBe("openai/gpt-image-2.6/sunburst/edit");
     });
 
     it("routes FAL video to MiniMax H3", () => {
@@ -179,15 +196,18 @@ describe("Provider routing service", () => {
     });
 
     it("routes Local and Modal images to Qwen Image 2.1 and video to MiniMax H3", () => {
-      upsertBackend({
-        id: "local-default",
-        name: "Local",
-        kind: "local",
-        url: "http://127.0.0.1:8188",
-        is_active: 1,
-        last_status: "connected",
-        last_seen_at: new Date().toISOString(),
-      }, db);
+      upsertBackend(
+        {
+          id: "local-default",
+          name: "Local",
+          kind: "local",
+          url: "http://127.0.0.1:8188",
+          is_active: 1,
+          last_status: "connected",
+          last_seen_at: new Date().toISOString(),
+        },
+        db,
+      );
 
       const img = resolveGenerationRouting({ kind: "image", provider: "local" }, db);
       expect(img.provider).toBe("local");
@@ -195,15 +215,18 @@ describe("Provider routing service", () => {
 
       setSetting("modal_token_id", "m-id", db);
       setSetting("modal_token_secret", "m-secret", db);
-      upsertBackend({
-        id: "modal-default",
-        name: "Modal",
-        kind: "modal",
-        url: "https://valryn-studio.modal.run",
-        is_active: 0,
-        last_status: "connected",
-        last_seen_at: new Date().toISOString(),
-      }, db);
+      upsertBackend(
+        {
+          id: "modal-default",
+          name: "Modal",
+          kind: "modal",
+          url: "https://valryn-studio.modal.run",
+          is_active: 0,
+          last_status: "connected",
+          last_seen_at: new Date().toISOString(),
+        },
+        db,
+      );
       expect(resolveGenerationRouting({ kind: "image", provider: "modal" }, db).model_id).toBe("qwen-image-2.1");
 
       const vid = resolveGenerationRouting({ kind: "video", provider: "local" }, db);
@@ -214,15 +237,18 @@ describe("Provider routing service", () => {
     it("refuses silent fallback: an unavailable provider throws 409 and never substitutes", () => {
       setSetting("modal_token_id", "m-id", db);
       setSetting("modal_token_secret", "m-secret", db);
-      upsertBackend({
-        id: "modal-default",
-        name: "Modal",
-        kind: "modal",
-        url: "https://valryn-studio.modal.run",
-        is_active: 0,
-        last_status: "failed",
-        last_error: "Modal app not deployed",
-      }, db);
+      upsertBackend(
+        {
+          id: "modal-default",
+          name: "Modal",
+          kind: "modal",
+          url: "https://valryn-studio.modal.run",
+          is_active: 0,
+          last_status: "failed",
+          last_error: "Modal app not deployed",
+        },
+        db,
+      );
 
       setSetting("generation_provider", JSON.stringify({ connection_id: "modal-default" }), db);
 
@@ -238,14 +264,17 @@ describe("Provider routing service", () => {
     });
 
     it("refuses when provider is not_setup with 409", () => {
-      upsertBackend({
-        id: "local-default",
-        name: "Local",
-        kind: "local",
-        url: "",
-        is_active: 1,
-        last_status: null,
-      }, db);
+      upsertBackend(
+        {
+          id: "local-default",
+          name: "Local",
+          kind: "local",
+          url: "",
+          is_active: 1,
+          last_status: null,
+        },
+        db,
+      );
 
       expect(() => {
         resolveGenerationRouting({ kind: "image", provider: "local" }, db);
@@ -259,14 +288,17 @@ describe("Provider routing service", () => {
     });
 
     it("refuses when provider is not_tested with 409", () => {
-      upsertBackend({
-        id: "local-default",
-        name: "Local",
-        kind: "local",
-        url: "http://127.0.0.1:8188",
-        is_active: 1,
-        last_status: null,
-      }, db);
+      upsertBackend(
+        {
+          id: "local-default",
+          name: "Local",
+          kind: "local",
+          url: "http://127.0.0.1:8188",
+          is_active: 1,
+          last_status: null,
+        },
+        db,
+      );
 
       expect(() => {
         resolveGenerationRouting({ kind: "image", provider: "local" }, db);
@@ -285,7 +317,13 @@ describe("Provider routing service", () => {
       expect(deriveJobOperationalState({ type: "assemble" }, db).ready).toBe(true);
     });
 
-    const falMatte = { type: "video_matte", params_json: JSON.stringify({ routing: { schema_version: 2, provider: "fal", connection_id: "fal-default", model_id: "fal-ai/birefnet/v2/video" }, source: "a.mp4" }) };
+    const falMatte = {
+      type: "video_matte",
+      params_json: JSON.stringify({
+        routing: { schema_version: 2, provider: "fal", connection_id: "fal-default", model_id: "fal-ai/birefnet/v2/video" },
+        source: "a.mp4",
+      }),
+    };
 
     it("marks background removal on FAL paused when the FAL API key is missing", () => {
       delete process.env.FAL_KEY;
@@ -311,7 +349,7 @@ describe("Provider routing service", () => {
             schema_version: 2,
             provider: "fal",
             connection_id: "non-existent-backend",
-            model_id: "openai/gpt-image-2.5/sunburst/text-to-image",
+            model_id: "openai/gpt-image-2.6/sunburst/text-to-image",
           },
         }),
       };
@@ -330,7 +368,7 @@ describe("Provider routing service", () => {
             schema_version: 2,
             provider: "fal",
             connection_id: "fal-default",
-            model_id: "openai/gpt-image-2.5/sunburst/text-to-image",
+            model_id: "openai/gpt-image-2.6/sunburst/text-to-image",
           },
         }),
       };

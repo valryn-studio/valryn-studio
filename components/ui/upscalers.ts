@@ -8,11 +8,18 @@ import type { MessageKey } from "@/src/i18n";
 */
 
 export type UpscalerChoice = "auto" | "topaz-proteus" | "rtx-vsr";
+export type DetailChoice = "none" | "starlight" | "seedvr2";
 
 export const UPSCALER_OPTIONS: Array<{ value: UpscalerChoice; label: MessageKey }> = [
   { value: "auto", label: "upscale.auto" },
   { value: "topaz-proteus", label: "upscale.proteus" },
   { value: "rtx-vsr", label: "upscale.rtxVsr" },
+];
+
+export const DETAIL_OPTIONS: Array<{ value: DetailChoice; label: MessageKey }> = [
+  { value: "none", label: "upscale.detailNone" },
+  { value: "starlight", label: "upscale.detailStarlight" },
+  { value: "seedvr2", label: "upscale.detailSeedvr2" },
 ];
 
 /**
@@ -27,6 +34,7 @@ export interface UpscalerStatus {
   topaz: {
     installed: boolean;
     proteus: boolean;
+    starlight: boolean;
     app_open: boolean | null;
     last_test: { status: "passed" | "failed"; checked_at: string; ms: number; error: string | null } | null;
   };

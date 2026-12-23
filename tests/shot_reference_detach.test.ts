@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import Database from "better-sqlite3";
 import { migrate } from "../src/server/db/migrate";
 import { createProject, stageFile, writeProjectMedia } from "./helpers/project";
-import { createScene } from "../src/server/db/accessors/scenes";
+import { createScene } from "../src/server/project/scenes";
 import {
   createShot,
   getShot,
@@ -10,8 +10,8 @@ import {
   detachReferenceFromShot,
   listShotReferences,
   attachAssetToShot,
-} from "../src/server/db/accessors/shots";
-import { createAsset, createAssetImage } from "../src/server/db/accessors/assets";
+} from "../src/server/project/shots";
+import { createAsset, createAssetImage } from "../src/server/project/assets";
 
 let db: Database.Database;
 
@@ -42,7 +42,7 @@ describe("shot reference detachment and API routing", () => {
         duration_s: 5,
         intent: { action: "Character cuts DNA" },
       },
-      db
+      db,
     );
   });
 
@@ -86,7 +86,7 @@ describe("shot reference detachment and API routing", () => {
         file_path: videoFilePath,
         label: "04b",
       },
-      db
+      db,
     );
 
     expect(listShotReferences(shot.id, db)).toHaveLength(1);
@@ -117,7 +117,7 @@ describe("shot reference detachment and API routing", () => {
         file_path: imageFilePath,
         label: "DNA Reference",
       },
-      db
+      db,
     );
 
     expect(listShotReferences(shot.id, db)).toHaveLength(1);
@@ -126,7 +126,7 @@ describe("shot reference detachment and API routing", () => {
       `http://localhost/api/projects/${project.id}/shots/${shot.id}/references?filePath=${encodeURIComponent(imageFilePath)}&refId=${imageRefId}`,
       {
         method: "DELETE",
-      }
+      },
     );
 
     const res = await deleteShotReference(req, {
@@ -145,7 +145,7 @@ describe("shot reference detachment and API routing", () => {
         role: "view",
         file_path: stageFile(project.id, "scientist.png"),
       },
-      db
+      db,
     );
     const stillPath = image.file_path;
 
@@ -157,7 +157,7 @@ describe("shot reference detachment and API routing", () => {
       `http://localhost/api/projects/${project.id}/shots/${shot.id}/assets?assetId=${asset.id}&assetImageId=${encodeURIComponent(stillPath)}`,
       {
         method: "DELETE",
-      }
+      },
     );
 
     const res = await deleteShotAsset(req, {
@@ -177,4 +177,3 @@ describe("shot reference detachment and API routing", () => {
     expect(listShotReferences(shot.id, db).map((ref) => ref.file_path)).toEqual([refs[0].stored, refs[2].stored]);
   });
 });
-

@@ -3,8 +3,9 @@ import { deriveModalCheckStatusUrl } from "../src/server/comfy/preflight";
 import { ComfyClient, modalAuthHeaders, modalControlPlaneOrigin } from "../src/server/comfy/client";
 
 describe("ComfyClient Auth & Configuration", () => {
-  it.each(["null", "", "false", "0", "{}", "[]", "not JSON", '{"name":"x","type":"input"}'])
-    ("rejects malformed successful upload response %j without waiting for cancellation", async (response) => {
+  it.each(["null", "", "false", "0", "{}", "[]", "not JSON", '{"name":"x","type":"input"}'])(
+    "rejects malformed successful upload response %j without waiting for cancellation",
+    async (response) => {
       const fs = await import("fs/promises");
       const os = await import("os");
       const path = await import("path");
@@ -30,7 +31,8 @@ describe("ComfyClient Auth & Configuration", () => {
         await new Promise<void>((resolve) => server.close(() => resolve()));
         await fs.rm(directory, { recursive: true, force: true });
       }
-    });
+    },
+  );
 
   it("initializes without options and produces clean websocket URL", () => {
     const client = new ComfyClient("http://127.0.0.1:8188");
@@ -96,9 +98,10 @@ describe("ComfyClient Auth & Configuration", () => {
   });
 
   it("sends Modal proxy auth as the two headers Modal actually reads", () => {
-    expect(
-      modalAuthHeaders({ modalTokenId: "ak-test-id", modalTokenSecret: "as-test-secret" })
-    ).toEqual({ "Modal-Key": "ak-test-id", "Modal-Secret": "as-test-secret" });
+    expect(modalAuthHeaders({ modalTokenId: "ak-test-id", modalTokenSecret: "as-test-secret" })).toEqual({
+      "Modal-Key": "ak-test-id",
+      "Modal-Secret": "as-test-secret",
+    });
 
     // No invented Authorization scheme, and nothing at all without both halves.
     expect(modalAuthHeaders({ modalTokenId: "ak-test-id" })).toEqual({});
@@ -112,7 +115,9 @@ describe("ComfyClient Auth & Configuration", () => {
 
   it("never derives a control plane from a plain-HTTP Modal address, which would carry the keys in clear", () => {
     expect(modalControlPlaneOrigin("http://example-ws--valryn-studio-proxy.modal.run")).toBeNull();
-    expect(modalControlPlaneOrigin("https://example-ws--valryn-studio-proxy.modal.run")).toBe("https://example-ws--valryn-studio-job-control.modal.run");
+    expect(modalControlPlaneOrigin("https://example-ws--valryn-studio-proxy.modal.run")).toBe(
+      "https://example-ws--valryn-studio-job-control.modal.run",
+    );
   });
 
   it("returns a non-Modal URL unchanged so the caller can tell there is no status endpoint", () => {
@@ -164,7 +169,9 @@ describe("ComfyClient request encoding", () => {
     let headers: Record<string, string | string[] | undefined> = {};
     const server = (await import("http")).createServer((req, res) => {
       headers = req.headers;
-      req.on("data", (chunk) => { body = Buffer.concat([body, chunk]); });
+      req.on("data", (chunk) => {
+        body = Buffer.concat([body, chunk]);
+      });
       req.on("end", () => {
         res.setHeader("Content-Type", "application/json");
         res.end(JSON.stringify({ name: "reference.bin", subfolder: "valryn", type: "input" }));
@@ -187,7 +194,9 @@ describe("ComfyClient request encoding", () => {
     let seen: { method?: string; url?: string; body: string } = { body: "" };
     const server = (await import("http")).createServer((req, res) => {
       seen = { method: req.method, url: req.url, body: "" };
-      req.on("data", (chunk) => { seen.body += chunk; });
+      req.on("data", (chunk) => {
+        seen.body += chunk;
+      });
       // ComfyUI answers /free with an empty 200.
       req.on("end", () => res.end());
     });

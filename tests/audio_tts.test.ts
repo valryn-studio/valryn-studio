@@ -6,7 +6,7 @@ vi.mock("../src/server/db/connection", () => ({ getDb: () => db }));
 
 const { migrate } = await import("../src/server/db/migrate");
 const { createProject } = await import("./helpers/project");
-const { createAsset, updateAsset } = await import("../src/server/db/accessors/assets");
+const { createAsset, updateAsset } = await import("../src/server/project/assets");
 const { updateProject } = await import("../src/server/db/accessors/projects");
 const { enqueueAudioTts, enqueueVoiceDesign } = await import("../src/server/queue/intake");
 const { STOCK_VOICES, voicePassage } = await import("../src/server/voices/stock");
@@ -22,7 +22,9 @@ describe("Qwen3-TTS speech intake on FAL", () => {
     migrate(db);
     db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('fal_api_key', 'test')").run();
     db.prepare("UPDATE backends SET last_status = 'connected' WHERE id = 'fal-default'").run();
-    db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('generation_provider', ?)").run(JSON.stringify({ connection_id: 'fal-default' }));
+    db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('generation_provider', ?)").run(
+      JSON.stringify({ connection_id: "fal-default" }),
+    );
   });
 
   afterEach(() => db.close());
@@ -50,23 +52,26 @@ describe("Qwen3-TTS speech intake on FAL", () => {
     fs.writeFileSync(embedding, "speaker-embedding");
     try {
       const again = enqueueAudioTts({ projectId: project.id, assetId: character.id, text: "Opening line.", notify: false, db });
-      expect(JSON.parse((db.prepare("SELECT params_json FROM jobs WHERE id = ?").get(again.jobId) as any).params_json).cost)
-        .toMatchObject({ estimated_usd: 0.0012 });
-    } finally { fs.rmSync(embedding, { force: true }); }
+      expect(JSON.parse((db.prepare("SELECT params_json FROM jobs WHERE id = ?").get(again.jobId) as any).params_json).cost).toMatchObject({
+        estimated_usd: 0.0012,
+      });
+    } finally {
+      fs.rmSync(embedding, { force: true });
+    }
   });
 
   it("refuses speech until a character has a voice, and never lends it the default", () => {
     const project = createProject({ name: "Voices" }, db);
     updateProject(project.id, { narrator: { stock: STOCK_VOICES[1].id } }, db);
     const character = createAsset({ project_id: project.id, kind: "character", name: "Actor" }, db);
-    expect(() => enqueueAudioTts({ projectId: project.id, assetId: character.id, text: "Line", notify: false, db }))
-      .toThrow(/Give Actor a voice first/);
+    expect(() => enqueueAudioTts({ projectId: project.id, assetId: character.id, text: "Line", notify: false, db })).toThrow(
+      /Give Actor a voice first/,
+    );
   });
 
   it("speaks a line with no character in the project's narrator", () => {
     const project = createProject({ name: "Narration" }, db);
-    expect(() => enqueueAudioTts({ projectId: project.id, text: "Previously…", notify: false, db }))
-      .toThrow(/narrator/);
+    expect(() => enqueueAudioTts({ projectId: project.id, text: "Previously…", notify: false, db })).toThrow(/narrator/);
     const voice = STOCK_VOICES[1];
     updateProject(project.id, { narrator: { stock: voice.id } }, db);
     const result = enqueueAudioTts({ projectId: project.id, text: "Previously…", notify: false, db });
@@ -84,7 +89,13 @@ describe("Qwen3-TTS speech intake on FAL", () => {
 
   it("designs a voice reading its language's fixed passage into the project's voices/", () => {
     const project = createProject({ name: "Design" }, db);
-    const result = enqueueVoiceDesign({ projectId: project.id, description: "A hoarse old ferryman", language: "Chinese", notify: false, db });
+    const result = enqueueVoiceDesign({
+      projectId: project.id,
+      description: "A hoarse old ferryman",
+      language: "Chinese",
+      notify: false,
+      db,
+    });
     const params = JSON.parse((db.prepare("SELECT params_json FROM jobs WHERE id = ?").get(result.jobId) as any).params_json);
     expect(params).toMatchObject({
       text: voicePassage("Chinese"),
@@ -92,7 +103,9 @@ describe("Qwen3-TTS speech intake on FAL", () => {
       language_code: "Chinese",
       folder: { target_id: null, subfolder: "voices", role: "voice" },
     });
-    expect(() => enqueueVoiceDesign({ projectId: project.id, description: " ", language: "English", notify: false, db })).toThrow(/Describe/);
+    expect(() => enqueueVoiceDesign({ projectId: project.id, description: " ", language: "English", notify: false, db })).toThrow(
+      /Describe/,
+    );
   });
 
   it("records voice name, sex, and age metadata when designing a voice", () => {

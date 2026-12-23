@@ -25,8 +25,13 @@ export function resolveVoice(projectId: string, voice: QwenVoice): ResolvedVoice
     const absolute = stockVoiceFile(stock.id);
     if (!absolute) return `The stock voice '${stock.name}' is missing from this install's voices/ folder.`;
     return {
-      id: qwenVoiceId(voice), name: stock.name, input: stockVoiceInput(stock.id), absolute,
-      transcript: voicePassage(stock.language), fingerprint: computeFileFingerprint(absolute)!, voice,
+      id: qwenVoiceId(voice),
+      name: stock.name,
+      input: stockVoiceInput(stock.id),
+      absolute,
+      transcript: voicePassage(stock.language),
+      fingerprint: computeFileFingerprint(absolute)!,
+      voice,
     };
   }
   const input = storedFolderMediaPath(projectId, voice.reference_audio);
@@ -34,7 +39,15 @@ export function resolveVoice(projectId: string, voice: QwenVoice): ResolvedVoice
   const fingerprint = absolute && /\.(wav|mp3|flac|ogg|m4a)$/i.test(absolute) ? computeFileFingerprint(absolute) : null;
   if (!absolute || !fingerprint) return "The voice sample must be an audio file in this project.";
   return {
-    id: qwenVoiceId(voice), name: voice.reference_audio.split("/").pop()!.replace(/\.[^.]+$/, ""), input, absolute,
-    transcript: voice.reference_text, fingerprint, voice,
+    id: qwenVoiceId(voice),
+    name: voice.reference_audio
+      .split("/")
+      .pop()!
+      .replace(/\.[^.]+$/, ""),
+    input,
+    absolute,
+    transcript: voice.reference_text,
+    fingerprint,
+    voice,
   };
 }

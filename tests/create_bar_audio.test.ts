@@ -9,8 +9,8 @@ import {
   unvoicedReason,
 } from "@/components/workspace/create-bar/audio";
 import { audioGenerationRequest } from "@/components/workspace/create-bar/submit";
-import { AUDIO_GENERATION } from "@/src/server/providers/fixtures";
-import { FOLEY_DURATION_RANGE_S } from "@/src/server/comfy/graphs/hunyuan_foley";
+import { AUDIO_GENERATION } from "@/src/providers/fixtures";
+import { FOLEY_DURATION_RANGE_S } from "@/src/media/dims";
 
 describe("audio lengths", () => {
   it("caps a sound at the provider's longest: Foley off FAL, FAL's endpoint on it", () => {
@@ -35,8 +35,18 @@ describe("audio lengths", () => {
 
 describe("reusedVoice", () => {
   it("keeps the labels the chips offer and drops the rest", () => {
-    expect(reusedVoice({ name: "Low", language: "English", sex: "female", age: "60+" })).toMatchObject({ name: "Low", language: "English", sex: "female", age: "60+" });
-    expect(reusedVoice({ name: "X", language: "French", sex: "robot", age: "ancient" })).toEqual({ name: "X", language: null, sex: null, age: null });
+    expect(reusedVoice({ name: "Low", language: "English", sex: "female", age: "60+" })).toMatchObject({
+      name: "Low",
+      language: "English",
+      sex: "female",
+      age: "60+",
+    });
+    expect(reusedVoice({ name: "X", language: "French", sex: "robot", age: "ancient" })).toEqual({
+      name: "X",
+      language: null,
+      sex: null,
+      age: null,
+    });
   });
 });
 
@@ -59,7 +69,13 @@ describe("unvoicedReason", () => {
 describe("sourceTakeReference", () => {
   it("draws the take a sound follows as a video reference", () => {
     expect(sourceTakeReference({ id: "take", name: "Take 1", duration_s: 4 })).toEqual({
-      id: "take", name: "Take 1", url: "", filePath: "take", kind: "video", thumbUrl: undefined, duration_s: 4,
+      id: "take",
+      name: "Take 1",
+      url: "",
+      filePath: "take",
+      kind: "video",
+      thumbUrl: undefined,
+      duration_s: 4,
     });
   });
 });
@@ -83,38 +99,52 @@ describe("audioGenerationRequest", () => {
   it("sends speech as the trimmed line, naming only what is set", () => {
     expect(audioGenerationRequest(base)).toEqual({ op: "generate_speech", input: { text: "Hello there." } });
     expect(audioGenerationRequest({ ...base, provider: "local", speechEngine: "breeze", speakerId: "c", shotId: "s" })).toEqual({
-      op: "generate_speech", input: { text: "Hello there.", provider: "local", engine: "breeze", character: "c", shot: "s" },
+      op: "generate_speech",
+      input: { text: "Hello there.", provider: "local", engine: "breeze", character: "c", shot: "s" },
     });
     expect(audioGenerationRequest({ ...base, provider: "modal", speechEngine: "drama" })).toEqual({
-      op: "generate_speech", input: { text: "Hello there.", provider: "modal", engine: "drama" },
+      op: "generate_speech",
+      input: { text: "Hello there.", provider: "modal", engine: "drama" },
     });
   });
 
   it("sends a designed voice with its language and labels, never a shot", () => {
-    const request = audioGenerationRequest({ ...base, kind: "voice", shotId: "s", voice: { name: " Low ", language: "Chinese", sex: "female", age: "60+" } });
+    const request = audioGenerationRequest({
+      ...base,
+      kind: "voice",
+      shotId: "s",
+      voice: { name: " Low ", language: "Chinese", sex: "female", age: "60+" },
+    });
     expect(request).toEqual({
-      op: "generate_voice", input: { description: "Hello there.", language: "Chinese", name: "Low", sex: "female", age: "60+" },
+      op: "generate_voice",
+      input: { description: "Hello there.", language: "Chinese", name: "Low", sex: "female", age: "60+" },
     });
   });
 
   it("sends music with its length and seed, and lyrics only with words", () => {
     expect(audioGenerationRequest({ ...base, kind: "music", seed: "7", shotId: "s" })).toEqual({
-      op: "generate_music", input: { prompt: "  Hello there.  ", duration_s: 30, seed: 7, instrumental: true, shot_id: "s" },
+      op: "generate_music",
+      input: { prompt: "  Hello there.  ", duration_s: 30, seed: 7, instrumental: true, shot_id: "s" },
     });
     expect(audioGenerationRequest({ ...base, kind: "music", instrumental: false }).input).toEqual({
-      prompt: "  Hello there.  ", duration_s: 30, instrumental: false, lyrics: "la la",
+      prompt: "  Hello there.  ",
+      duration_s: 30,
+      instrumental: false,
+      lyrics: "la la",
     });
   });
 
   it("sends a prompt-only model the prompt and nothing it would ignore", () => {
     expect(audioGenerationRequest({ ...base, kind: "music", promptOnly: true, seed: "7", provider: "fal" }).input).toEqual({
-      prompt: "  Hello there.  ", provider: "fal",
+      prompt: "  Hello there.  ",
+      provider: "fal",
     });
   });
 
   it("sends a sound with the take it follows", () => {
     expect(audioGenerationRequest({ ...base, kind: "sfx", sourceTakeId: "take" })).toEqual({
-      op: "generate_sfx", input: { prompt: "  Hello there.  ", duration_s: 30, source_take_id: "take" },
+      op: "generate_sfx",
+      input: { prompt: "  Hello there.  ", duration_s: 30, source_take_id: "take" },
     });
   });
 });

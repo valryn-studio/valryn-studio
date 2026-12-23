@@ -81,7 +81,10 @@ export function VoiceDesignControls({
         />
         <div className="w-36 flex-none">
           <Segmented
-            options={[{ value: "Chinese", label: t("voice.chinese") }, { value: "English", label: t("voice.english") }]}
+            options={[
+              { value: "Chinese", label: t("voice.chinese") },
+              { value: "English", label: t("voice.english") },
+            ]}
             value={language}
             onChange={(value) => onTraitsChange(sex, age, value as VoiceLanguage)}
           />
@@ -92,18 +95,33 @@ export function VoiceDesignControls({
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5">
         <div className="flex items-center gap-1.5">
           <span className="text-2xs text-ink-faint">{t("voice.sex")}</span>
-          <Chips label={t("createBar.voiceSex")} options={VOICE_SEX_OPTIONS.map((option) => ({ ...option, label: option.value === "female" ? t("voice.female") : t("voice.male") }))} value={sex}
-            onChange={(value) => onTraitsChange(sex === value ? null : value, age, language)} />
+          <Chips
+            label={t("createBar.voiceSex")}
+            options={VOICE_SEX_OPTIONS.map((option) => ({
+              ...option,
+              label: option.value === "female" ? t("voice.female") : t("voice.male"),
+            }))}
+            value={sex}
+            onChange={(value) => onTraitsChange(sex === value ? null : value, age, language)}
+          />
         </div>
         <div className="flex items-center gap-1.5">
           <span className="text-2xs text-ink-faint">{t("voice.age")}</span>
-          <Chips label={t("createBar.voiceAge")} options={VOICE_AGE_OPTIONS.map((option) => ({ ...option, label: option.value === "child" ? t("voice.age.child") : option.value === "teen" ? t("voice.age.teen") : option.label }))} value={age}
-            onChange={(value) => onTraitsChange(sex, age === value ? null : value, language)} />
+          <Chips
+            label={t("createBar.voiceAge")}
+            options={VOICE_AGE_OPTIONS.map((option) => ({
+              ...option,
+              label: option.value === "child" ? t("voice.age.child") : option.value === "teen" ? t("voice.age.teen") : option.label,
+            }))}
+            value={age}
+            onChange={(value) => onTraitsChange(sex, age === value ? null : value, language)}
+          />
         </div>
       </div>
 
       <p className="text-2xs leading-relaxed text-ink-dim" aria-label={t("createBar.passageAria")}>
-        <span className="text-ink-faint">{t("createBar.reads")}</span>{passage}
+        <span className="text-ink-faint">{t("createBar.reads")}</span>
+        {passage}
       </p>
     </div>
   );
@@ -113,15 +131,7 @@ export function VoiceDesignControls({
  * The take an SFX follows, picked from the project's videos. It opens outside
  * the positioned bar, where the image and video pickers open.
  */
-export function TakePicker({
-  projectId,
-  onClose,
-  onPick,
-}: {
-  projectId: string;
-  onClose: () => void;
-  onPick: (take: SourceTake) => void;
-}) {
+export function TakePicker({ projectId, onClose, onPick }: { projectId: string; onClose: () => void; onPick: (take: SourceTake) => void }) {
   const t = useT();
   return (
     <UnifiedMediaPickerModal
@@ -134,7 +144,15 @@ export function TakePicker({
       actionLabel={t("createBar.useTake")}
       onAdd={(items) => {
         const item = items[0];
-        if (item) onPick({ id: item.id, name: item.name, duration_s: item.duration_s, url: item.url, filePath: item.filePath, thumbUrl: item.thumbUrl });
+        if (item)
+          onPick({
+            id: item.id,
+            name: item.name,
+            duration_s: item.duration_s,
+            url: item.url,
+            filePath: item.filePath,
+            thumbUrl: item.thumbUrl,
+          });
         onClose();
       }}
     />

@@ -81,7 +81,11 @@ export function stepNameFor(mode: string | null | undefined, originalFilename?: 
  * A shot's storyboard folder name, fixed when the folder is made: "S14 · Shot 01 ·
  * description". Renaming the folder is the user's; this never runs over it.
  */
-export function storyboardFolderName(sceneNumber: number | null | undefined, shotNumber: number | null | undefined, description?: string | null): string {
+export function storyboardFolderName(
+  sceneNumber: number | null | undefined,
+  shotNumber: number | null | undefined,
+  description?: string | null,
+): string {
   const label = shotLabel(sceneNumber, shotNumber);
   return description?.trim() ? `${label} · ${description.trim()}` : label;
 }

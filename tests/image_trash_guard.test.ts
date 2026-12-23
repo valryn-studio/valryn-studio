@@ -32,9 +32,7 @@ const { migrate } = await import("../src/server/db/migrate");
 const { createProject, imageOf, projectRoot, writeProjectMedia } = await import("./helpers/project");
 const { deleteMediaBatch } = await import("../src/server/ops/lib/selections");
 const { writeAsset, writeScene, writeShot, readProjectJson } = await import("./helpers/project");
-const { createAsset, deleteAsset, deleteAssetImage } = await import(
-  "../src/server/db/accessors/assets"
-);
+const { createAsset, deleteAsset, deleteAssetImage } = await import("../src/server/project/assets");
 const { projectModel } = await import("../src/server/project-fs/model");
 
 describe("deleting a still never loses its record while keeping the file", () => {
@@ -42,7 +40,9 @@ describe("deleting a still never loses its record while keeping the file", () =>
   let otherProjectId: string;
 
   const addImage = (project: string, assetId: string | null) => {
-    const folder = assetId ? `${projectModel(project, db)!.assets.find((asset) => asset.id === assetId)!.folder}/images` : "unassigned/images";
+    const folder = assetId
+      ? `${projectModel(project, db)!.assets.find((asset) => asset.id === assetId)!.folder}/images`
+      : "unassigned/images";
     const written = writeProjectMedia(project, `${folder}/${crypto.randomUUID().slice(0, 8)}.png`, {}, { db });
     return { ...written, absolute: path.join(projectRoot(project, db), ...written.path.split("/")) };
   };
@@ -108,21 +108,30 @@ describe("deleting a still never loses its record while keeping the file", () =>
     const place = writeAsset(projectId, "location", "Harbor", {}, db);
     const still = writeProjectMedia(projectId, `${place.folder}/images/view-01.png`, {}, { db });
     const scene = writeScene(projectId, "Dock", { location: "Harbor" }, db);
-    const shot = writeShot(projectId, scene.folder, { cast: { locations: ["Harbor"] }, conditioning: { mode: "start", start: still.path } }, db);
+    const shot = writeShot(
+      projectId,
+      scene.folder,
+      { cast: { locations: ["Harbor"] }, conditioning: { mode: "start", start: still.path } },
+      db,
+    );
 
     trashRefuses = true;
     expect(() => deleteAsset(place.id, projectId, db)).toThrow(/Trash/i);
-    expect(readProjectJson(projectId, `${shot.folder}/shot.json`, db)).toMatchObject({ cast: { locations: ["Harbor"] }, conditioning: { mode: "start", start: still.path } });
+    expect(readProjectJson(projectId, `${shot.folder}/shot.json`, db)).toMatchObject({
+      cast: { locations: ["Harbor"] },
+      conditioning: { mode: "start", start: still.path },
+    });
     expect(readProjectJson(projectId, `${scene.folder}/scene.json`, db).location).toBe("Harbor");
   });
 
-  it("leaves a shot without a start frame that went with the asset's folder", () => {
+  it("refuses delete_asset while a shot's conditioning names a still in the asset's folder", async () => {
+    const { deleteAssetFolder } = await import("../src/server/ops/lib/selections");
     const place = writeAsset(projectId, "location", "Harbor", {}, db);
     const still = writeProjectMedia(projectId, `${place.folder}/images/view-01.png`, {}, { db });
     const scene = writeScene(projectId, "Dock", {}, db);
     const shot = writeShot(projectId, scene.folder, { conditioning: { mode: "start", start: still.path } }, db);
 
-    expect(deleteAsset(place.id, projectId, db)).toBe(true);
-    expect(readProjectJson(projectId, `${shot.folder}/shot.json`, db).conditioning ?? null).toBeNull();
+    await expect(deleteAssetFolder(projectId, place.id, db)).rejects.toThrow(/still used by/);
+    expect(readProjectJson(projectId, `${shot.folder}/shot.json`, db).conditioning).toEqual({ mode: "start", start: still.path });
   });
 });

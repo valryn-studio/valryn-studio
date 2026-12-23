@@ -2,11 +2,11 @@ import { describe, it, expect, beforeEach } from "vitest";
 import Database from "better-sqlite3";
 import fs from "fs";
 import path from "path";
-import { createShot, getShot, updateShot, attachReferenceToShot } from "../src/server/db/accessors/shots";
+import { createShot, getShot, updateShot, attachReferenceToShot } from "../src/server/project/shots";
 import { composeShot } from "../src/server/prompt/compose";
 import { resolveShotMode, resolveBaseMode, generatorKindForMode } from "../src/prompt/shot-mode";
 import { vi } from "vitest";
-import { createScene } from "../src/server/db/accessors/scenes";
+import { createScene } from "../src/server/project/scenes";
 import { projectModel } from "../src/server/project-fs/model";
 import { createProject, projectRoot, writeProjectMedia } from "./helpers/project";
 
@@ -16,9 +16,11 @@ vi.mock("../src/server/db/connection", () => ({ getDb: () => db }));
 function setupInMemoryDb(): Database.Database {
   const db = new Database(":memory:");
   db.exec(fs.readFileSync(path.resolve(process.cwd(), "src/server/db/schema.sql"), "utf-8"));
-  db.prepare(
-    "INSERT INTO backends (id, name, kind, url, is_active) VALUES (?, ?, 'local', ?, 0)"
-  ).run("test-local", "Test ComfyUI", "http://127.0.0.1:8188");
+  db.prepare("INSERT INTO backends (id, name, kind, url, is_active) VALUES (?, ?, 'local', ?, 0)").run(
+    "test-local",
+    "Test ComfyUI",
+    "http://127.0.0.1:8188",
+  );
   return db;
 }
 
@@ -45,7 +47,7 @@ describe("Frames generator — the frame-anchored H3 modes", () => {
         duration_s: 5,
         intent: { action: "The platform empties.", frame_anchors: anchors },
       },
-      db
+      db,
     );
 
   it("maps which anchors are filled onto the four base modes", () => {

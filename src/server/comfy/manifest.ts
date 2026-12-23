@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { z } from "zod";
 import { installRoot } from "../install-root";
@@ -119,6 +119,17 @@ const folderEntry = z.object({
     with `replace`, for a bug the pinned commit has (`why`). A commit pins the
     content, so there is no sha256; `size_bytes` is an estimate for progress.
     It needs the `portable` entry `needs` installed first.
+  - `pip`: Python packages, each pinned to one version (`packages`), installed
+    with `--no-deps` into `directory` alone (`pip install --target`) by the
+    Python a tool runs on (`python`: `faces`, the face tools' Python). That
+    Python's own packages are never touched; the tool puts `directory` first on
+    its path when it is there. `key_file`, relative to `directory`, proves it
+    complete, and a marker naming the pins is written last, so a changed pin
+    installs again.
+
+  An entry with `gpu` (`nvidia`) is offered only on a machine with that GPU,
+  and is a speed-up rather than a requirement: its pack works without it (the
+  program or tool runs on the CPU), so it is never what refuses a job.
 
   A pack with `on_request` installs only when named: `all` leaves it out.
 */
@@ -130,9 +141,13 @@ const hostPack = z.object({
   on_request: z.boolean().optional(),
 });
 
+/** A speed-up for machines with this GPU; see above. */
+const gpu = z.literal("nvidia").optional();
+
 const archiveEntry = z.object({
   ...common,
   kind: z.literal("archive"),
+  gpu,
   repo_path: z.string().min(1),
   sha256: z.string().regex(/^[a-f0-9]{64}$/),
   key_file: z.string().min(1),
@@ -158,6 +173,16 @@ const portableEntry = z.object({
   platform: z.string().regex(/^[a-z0-9]+-[a-z0-9]+$/),
 });
 
+const pipEntry = z.object({
+  ...common,
+  kind: z.literal("pip"),
+  packages: z.array(z.string().regex(/^[A-Za-z0-9_.-]+==[A-Za-z0-9_.+!-]+$/)).min(1),
+  key_file: z.string().min(1),
+  python: z.literal("faces"),
+  platform: z.string().regex(/^[a-z0-9]+-[a-z0-9]+$/),
+  gpu,
+});
+
 const nodeEntry = z.object({
   ...common,
   kind: z.literal("node"),
@@ -178,11 +203,12 @@ const manifestSchema = z.object({
   packs: z.array(pack).min(1),
   models: z.array(z.discriminatedUnion("kind", [fileEntry, folderEntry])).min(1),
   host_packs: z.array(hostPack).default([]),
-  host_models: z.array(z.discriminatedUnion("kind", [fileEntry, archiveEntry, binaryEntry, portableEntry, nodeEntry])).default([]),
+  host_models: z
+    .array(z.discriminatedUnion("kind", [fileEntry, archiveEntry, binaryEntry, portableEntry, nodeEntry, pipEntry]))
+    .default([]),
 });
 
 export type ModelPack = z.output<typeof pack>;
-export type ModelCategory = z.output<typeof category>;
 export type FileEntry = z.output<typeof fileEntry>;
 export type FolderEntry = z.output<typeof folderEntry>;
 export type ModelEntry = FileEntry | FolderEntry;
@@ -190,7 +216,8 @@ export type ArchiveEntry = z.output<typeof archiveEntry>;
 export type BinaryEntry = z.output<typeof binaryEntry>;
 export type PortableEntry = z.output<typeof portableEntry>;
 export type NodeEntry = z.output<typeof nodeEntry>;
-export type HostEntry = FileEntry | ArchiveEntry | BinaryEntry | PortableEntry | NodeEntry;
+export type PipEntry = z.output<typeof pipEntry>;
+export type HostEntry = FileEntry | ArchiveEntry | BinaryEntry | PortableEntry | NodeEntry | PipEntry;
 export type Manifest = z.output<typeof manifestSchema>;
 
 export function manifestPath(): string {
@@ -198,7 +225,7 @@ export function manifestPath(): string {
 }
 
 /*
-  Read and validate on every call, like `loadModelManifest` did before it.
+  Read and validate on every call.
   The file is a few kilobytes and immutable at runtime; a cache would only make
   the one failure that matters — a manifest edited into an invalid shape — show
   up at a different time in tests than in the app.
@@ -239,9 +266,36 @@ export function hostPlatform(): string {
   return `${process.platform}-${process.arch}`;
 }
 
-/** A host pack's entries that apply on this machine: every weight, and the program built for this platform. */
+/**
+ * This machine's GPU, as an entry's `gpu` names it: `nvidia` when NVIDIA's
+ * driver is installed (its CUDA library, which every program built for CUDA
+ * loads), else null. Read from the disk, without starting a program.
+ */
+export function hostGpu(): "nvidia" | null {
+  const override = process.env.VALRYN_HOST_GPU?.trim();
+  if (override) return override === "nvidia" ? "nvidia" : null;
+  if (process.platform === "win32")
+    return existsSync(path.join(process.env.SystemRoot ?? "C:\\Windows", "System32", "nvcuda.dll")) ? "nvidia" : null;
+  if (process.platform === "linux") return existsSync("/proc/driver/nvidia/version") ? "nvidia" : null;
+  return null;
+}
+
+/** Whether an entry is a speed-up for one GPU rather than something its pack needs. */
+export function isSpeedUp(entry: HostEntry): boolean {
+  return "gpu" in entry && !!entry.gpu;
+}
+
+/**
+ * A host pack's entries that apply on this machine: every weight, the program
+ * built for this platform, and a speed-up only where its GPU is.
+ */
 export function hostEntries(packId?: string, manifest = loadManifest()): HostEntry[] {
-  return manifest.host_models.filter((entry) => (!packId || entry.pack === packId) && (entry.kind === "file" || entry.platform === hostPlatform()));
+  return manifest.host_models.filter(
+    (entry) =>
+      (!packId || entry.pack === packId) &&
+      (entry.kind === "file" || entry.platform === hostPlatform()) &&
+      (!isSpeedUp(entry) || ("gpu" in entry && entry.gpu === hostGpu())),
+  );
 }
 
 /** Where an archive, binary or portable entry is fetched from: its repository's release asset. Derived, like `modelUrl`. */
@@ -262,6 +316,10 @@ export function hostEntryName(entry: HostEntry): string {
 /** Where a host entry is fetched from. */
 export function hostEntryUrl(entry: HostEntry): string {
   if (entry.kind === "file") return modelUrl(entry);
+  if (entry.kind === "pip") {
+    const [name, version] = entry.packages[0].split("==");
+    return `https://pypi.org/project/${name}/${version}/`;
+  }
   return entry.kind === "node" ? nodeArchiveUrl(entry) : releaseUrl(entry);
 }
 

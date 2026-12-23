@@ -24,16 +24,18 @@ describe("unconfigured development compute pauses instead of falling back", () =
   });
 
   it("derives paused with a setup reason for a connectionless dev routing snapshot, and dispatches nothing", async () => {
-    db.prepare("INSERT INTO project_roots (project_id, absolute_path, name, last_opened_at) VALUES ('p1', 'registration-only-p1', 'P1', 'now')").run();
+    db.prepare(
+      "INSERT INTO project_roots (project_id, absolute_path, name, last_opened_at) VALUES ('p1', 'registration-only-p1', 'P1', 'now')",
+    ).run();
 
     const jobId = "job-unconfigured-1";
     db.prepare(
       `INSERT INTO jobs (id, project_id, type, status, params_json, progress, created_at)
-       VALUES (?, 'p1', 'video_generate', 'queued', ?, 0, ?)`
+       VALUES (?, 'p1', 'video_generate', 'queued', ?, 0, ?)`,
     ).run(
       jobId,
       JSON.stringify({ routing: { provider: "modal", connection_id: undefined, model_id: "MiniMax-H3" } }),
-      new Date().toISOString()
+      new Date().toISOString(),
     );
 
     const job = db.prepare("SELECT * FROM jobs WHERE id = ?").get(jobId) as any;
@@ -51,17 +53,19 @@ describe("unconfigured development compute pauses instead of falling back", () =
   });
 
   it("still dispatches when a development connection is actually configured", () => {
-    db.prepare("INSERT INTO project_roots (project_id, absolute_path, name, last_opened_at) VALUES ('p1', 'registration-only-p1', 'P1', 'now')").run();
+    db.prepare(
+      "INSERT INTO project_roots (project_id, absolute_path, name, last_opened_at) VALUES ('p1', 'registration-only-p1', 'P1', 'now')",
+    ).run();
     db.prepare("INSERT INTO backends (id, name, kind, url, is_active) VALUES ('modal-1', 'Modal', 'modal', 'https://modal.run', 1)").run();
 
     const jobId = "job-configured-1";
     db.prepare(
       `INSERT INTO jobs (id, project_id, type, status, params_json, progress, created_at)
-       VALUES (?, 'p1', 'video_generate', 'queued', ?, 0, ?)`
+       VALUES (?, 'p1', 'video_generate', 'queued', ?, 0, ?)`,
     ).run(
       jobId,
       JSON.stringify({ routing: { provider: "modal", connection_id: "modal-1", model_id: "MiniMax-H3" } }),
-      new Date().toISOString()
+      new Date().toISOString(),
     );
 
     const job = db.prepare("SELECT * FROM jobs WHERE id = ?").get(jobId) as any;

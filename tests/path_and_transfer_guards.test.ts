@@ -62,12 +62,7 @@ describe("a stored path cannot escape its project", () => {
   });
 
   it("refuses another project's directory through every accepted prefix", () => {
-    for (const candidate of [
-      `/data/assets/other/clip.mp4`,
-      `/api/media/other/clip.mp4`,
-      `../other/clip.mp4`,
-      `../../etc/passwd`,
-    ]) {
+    for (const candidate of [`/data/assets/other/clip.mp4`, `/api/media/other/clip.mp4`, `../other/clip.mp4`, `../../etc/passwd`]) {
       expect(paths.resolveProjectMediaPath(candidate, project), candidate).toBeNull();
     }
   });
@@ -84,9 +79,7 @@ describe("a stored path cannot escape its project", () => {
     expect(paths.resolveMediaRequestPath(["proj", ""])).toBeNull();
     expect(paths.resolveMediaRequestPath(["C:", "Windows"])).toBeNull();
     expect(paths.resolveMediaRequestPath(["..", "..", "secrets"])).toBeNull();
-    expect(paths.resolveMediaRequestPath(["proj", "clip.mp4"])).toBe(
-      path.resolve(mediaDir, "proj", "clip.mp4")
-    );
+    expect(paths.resolveMediaRequestPath(["proj", "clip.mp4"])).toBe(path.resolve(mediaDir, "proj", "clip.mp4"));
   });
 });
 
@@ -106,22 +99,17 @@ describe("a media download refuses an unsafe URL before it opens a socket", () =
   */
   it("refuses a URL carrying embedded credentials", async () => {
     const fetcher = vi.spyOn(globalThis, "fetch");
-    for (const url of [
-      "https://user:pass@provider.example/f.mp4",
-      "https://user@provider.example/f.mp4",
-    ]) {
-      await expect(
-        download.downloadToFile(url, path.join(mediaDir, "out.bin"))
-      ).rejects.toThrow(/approved HTTP\(S\) URL/);
+    for (const url of ["https://user:pass@provider.example/f.mp4", "https://user@provider.example/f.mp4"]) {
+      await expect(download.downloadToFile(url, path.join(mediaDir, "out.bin"))).rejects.toThrow(/approved HTTP\(S\) URL/);
     }
     expect(fetcher, "no request may be made for a rejected URL").not.toHaveBeenCalled();
   });
 
   it("refuses plain HTTP unless the caller opted in", async () => {
     const fetcher = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("ok"));
-    await expect(
-      download.downloadToFile("http://provider.example/f.mp4", path.join(mediaDir, "a.bin"))
-    ).rejects.toThrow(/approved HTTP\(S\) URL/);
+    await expect(download.downloadToFile("http://provider.example/f.mp4", path.join(mediaDir, "a.bin"))).rejects.toThrow(
+      /approved HTTP\(S\) URL/,
+    );
     expect(fetcher).not.toHaveBeenCalled();
 
     // allowHttp exists for a loopback ComfyUI, and only that.
@@ -133,30 +121,23 @@ describe("a media download refuses an unsafe URL before it opens a socket", () =
 
   it("refuses a redirect that names no destination", async () => {
     vi.spyOn(globalThis, "fetch").mockResolvedValue(
-      new Response(null, { status: 302 }) // no location header
+      new Response(null, { status: 302 }), // no location header
     );
-    await expect(
-      download.downloadToFile("https://provider.example/f.mp4", path.join(mediaDir, "c.bin"))
-    ).rejects.toThrow(/redirects/);
+    await expect(download.downloadToFile("https://provider.example/f.mp4", path.join(mediaDir, "c.bin"))).rejects.toThrow(/redirects/);
   });
 
   it("stops after a bounded number of redirects", async () => {
     vi.spyOn(globalThis, "fetch").mockResolvedValue(
-      new Response(null, { status: 302, headers: { location: "https://provider.example/again" } })
+      new Response(null, { status: 302, headers: { location: "https://provider.example/again" } }),
     );
-    await expect(
-      download.downloadToFile("https://provider.example/f.mp4", path.join(mediaDir, "d.bin"))
-    ).rejects.toThrow(/Too many/);
+    await expect(download.downloadToFile("https://provider.example/f.mp4", path.join(mediaDir, "d.bin"))).rejects.toThrow(/Too many/);
   });
 
   it("leaves no partial file behind when a URL is refused", async () => {
-    await expect(
-      download.downloadToFile("https://u:p@provider.example/f.mp4", path.join(mediaDir, "e.bin"))
-    ).rejects.toThrow();
+    await expect(download.downloadToFile("https://u:p@provider.example/f.mp4", path.join(mediaDir, "e.bin"))).rejects.toThrow();
     expect(await fs.promises.readdir(mediaDir)).toEqual([]);
   });
 });
-
 
 describe("pathWithin, the one containment test", () => {
   it("keeps a child, refuses a sibling and the parent, and counts the root only when asked", async () => {

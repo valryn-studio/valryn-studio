@@ -48,6 +48,8 @@
     "node_modules",
     ".next-build",
     "release",
+    "bundled",
+    "packs",
     "comfyui"
   ]
 }

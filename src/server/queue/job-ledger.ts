@@ -12,27 +12,29 @@ import type { QueueJob } from "./job-types";
 
 /** What the user calls this kind of job, for a line they read rather than parse. */
 export function jobLabel(type: string): string {
-  if (type === 'audio_generate') return 'Music / SFX';
-  if (type === 'audio_tts') return 'Speech';
-  if (type === 'audio_enhance') return 'Clean voice';
-  if (type === 'audio_transcribe') return 'Transcript';
+  if (type === "audio_generate") return "Music / SFX";
+  if (type === "audio_tts") return "Speech";
+  if (type === "audio_enhance") return "Clean voice";
+  if (type === "audio_transcribe") return "Transcript";
+  if (type === "face_check") return "Face check";
+  if (type === "face_fix") return "Face fix";
   return type === "image_generate"
     ? "Image"
     : type === "video_generate"
-    ? "Video"
-    : type === "video_matte"
-    ? "Remove BG"
-    : type === "video_upscale"
-    ? "Upscale"
-    : type === "motion_render"
-    ? "Motion"
-    : type === "assemble"
-    ? "Assemble"
-    : type === "modal_warmup"
-    ? "Modal warm-up"
-    : type === "modal_idle"
-    ? "Modal idle"
-    : type;
+      ? "Video"
+      : type === "video_matte"
+        ? "Remove BG"
+        : type === "video_upscale"
+          ? "Upscale"
+          : type === "motion_render"
+            ? "Motion"
+            : type === "assemble"
+              ? "Assemble"
+              : type === "modal_warmup"
+                ? "Modal warm-up"
+                : type === "modal_idle"
+                  ? "Modal idle"
+                  : type;
 }
 
 export function costKind(type: string): CostEvent["kind"] {
@@ -43,15 +45,20 @@ export function costKind(type: string): CostEvent["kind"] {
 }
 
 export function jobProvider(job: QueueJob): string | undefined {
-  try { return JSON.parse(job.params_json || "{}").routing?.provider; }
-  catch { return undefined; }
+  try {
+    return JSON.parse(job.params_json || "{}").routing?.provider;
+  } catch {
+    return undefined;
+  }
 }
 
 export function jobShotId(job: QueueJob): string | undefined {
   try {
     const params = JSON.parse(job.params_json || "{}");
     return params.shot_id || (params.folder?.target_kind === "shot" ? params.folder.target_id : undefined) || undefined;
-  } catch { return undefined; }
+  } catch {
+    return undefined;
+  }
 }
 
 /**
@@ -96,30 +103,61 @@ export function clipSecondsOf(job: QueueJob): number | null {
 }
 
 /** Ledger line for a finished Modal job, from the cost its GPU attempts recorded on the row. */
-export function logModalJobCost(db: Database.Database, job: QueueJob, status: 'done' | 'failed'): void {
-  db.prepare('UPDATE jobs SET cost_reason = COALESCE(cost_reason, ?) WHERE id = ? AND cost_usd IS NULL')
-    .run(measuredModalCost({}).reason, job.id);
-  const recorded = db.prepare('SELECT cost_usd, cost_basis, cost_reason, gpu_attempts_json FROM jobs WHERE id = ?').get(job.id) as
-    { cost_usd: number | null; cost_basis: 'measured' | 'estimated' | null; cost_reason: string | null; gpu_attempts_json: string | null };
+export function logModalJobCost(db: Database.Database, job: QueueJob, status: "done" | "failed"): void {
+  db.prepare("UPDATE jobs SET cost_reason = COALESCE(cost_reason, ?) WHERE id = ? AND cost_usd IS NULL").run(
+    measuredModalCost({}).reason,
+    job.id,
+  );
+  const recorded = db.prepare("SELECT cost_usd, cost_basis, cost_reason, gpu_attempts_json FROM jobs WHERE id = ?").get(job.id) as {
+    cost_usd: number | null;
+    cost_basis: "measured" | "estimated" | null;
+    cost_reason: string | null;
+    gpu_attempts_json: string | null;
+  };
   let formula: string | null = null;
-  try { formula = modalJobFormula(JSON.parse(recorded.gpu_attempts_json ?? '[]')); } catch { formula = null; }
-  logCost({ system: 'modal', kind: costKind(job.type), status, usd: recorded.cost_usd,
-    basis: recorded.cost_usd === null ? null : recorded.cost_basis,
-    job_id: job.id, project_id: job.project_id, request_id: requestIdOf(db, job),
-    formula: recorded.cost_reason ?? formula ?? 'GPU seconds across all attempts × billed container rate' },
-    status === 'done' ? jobCostTitle(jobLabel(job.type), recorded.cost_usd, clipSecondsOf(job)) : `${jobLabel(job.type)} failed`,
-    recorded.cost_reason ?? job.id);
+  try {
+    formula = modalJobFormula(JSON.parse(recorded.gpu_attempts_json ?? "[]"));
+  } catch {
+    formula = null;
+  }
+  logCost(
+    {
+      system: "modal",
+      kind: costKind(job.type),
+      status,
+      usd: recorded.cost_usd,
+      basis: recorded.cost_usd === null ? null : recorded.cost_basis,
+      job_id: job.id,
+      project_id: job.project_id,
+      request_id: requestIdOf(db, job),
+      formula: recorded.cost_reason ?? formula ?? "GPU seconds across all attempts × billed container rate",
+    },
+    status === "done" ? jobCostTitle(jobLabel(job.type), recorded.cost_usd, clipSecondsOf(job)) : `${jobLabel(job.type)} failed`,
+    recorded.cost_reason ?? job.id,
+  );
 }
 
 /** Ledger line for a finished RunningHub job, from the credits its task reported and recorded on the row. */
-export function logRunningHubJobCost(db: Database.Database, job: QueueJob, status: 'done' | 'failed'): void {
-  const recorded = db.prepare('SELECT cost_usd, cost_basis, cost_reason FROM jobs WHERE id = ?').get(job.id) as
-    { cost_usd: number | null; cost_basis: 'measured' | 'estimated' | null; cost_reason: string | null };
-  logCost({ system: 'runninghub', kind: costKind(job.type), status, usd: recorded.cost_usd,
-    basis: recorded.cost_usd === null ? null : recorded.cost_basis,
-    clip_s: clipSecondsOf(job) ?? undefined,
-    job_id: job.id, project_id: job.project_id, request_id: requestIdOf(db, job),
-    formula: recorded.cost_reason ?? "Credits the task used × the plan's price per credit" },
-    status === 'done' ? jobCostTitle(jobLabel(job.type), recorded.cost_usd, clipSecondsOf(job)) : `${jobLabel(job.type)} failed`,
-    recorded.cost_reason ?? job.id);
+export function logRunningHubJobCost(db: Database.Database, job: QueueJob, status: "done" | "failed"): void {
+  const recorded = db.prepare("SELECT cost_usd, cost_basis, cost_reason FROM jobs WHERE id = ?").get(job.id) as {
+    cost_usd: number | null;
+    cost_basis: "measured" | "estimated" | null;
+    cost_reason: string | null;
+  };
+  logCost(
+    {
+      system: "runninghub",
+      kind: costKind(job.type),
+      status,
+      usd: recorded.cost_usd,
+      basis: recorded.cost_usd === null ? null : recorded.cost_basis,
+      clip_s: clipSecondsOf(job) ?? undefined,
+      job_id: job.id,
+      project_id: job.project_id,
+      request_id: requestIdOf(db, job),
+      formula: recorded.cost_reason ?? "Credits the task used × the plan's price per credit",
+    },
+    status === "done" ? jobCostTitle(jobLabel(job.type), recorded.cost_usd, clipSecondsOf(job)) : `${jobLabel(job.type)} failed`,
+    recorded.cost_reason ?? job.id,
+  );
 }

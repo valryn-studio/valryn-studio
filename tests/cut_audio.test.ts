@@ -5,8 +5,10 @@ import path from "node:path";
 import Database from "better-sqlite3";
 import { migrate } from "../src/server/db/migrate";
 import { createProject, projectRoot, readProjectJson, writeAsset, writeProjectMedia, writeScene, writeShot } from "./helpers/project";
-import { assignCutAudio, assignShotTake, countProjectAudio, listProjectAudio, unassignGeneration } from "../src/server/db/accessors/shots";
-import { reorderScenes } from "../src/server/db/accessors/scenes";
+import { assignShotTake } from "../src/server/project/shots";
+import { assignCutAudio, unassignGeneration } from "../src/server/project/filing";
+import { countProjectAudio, listProjectAudio } from "../src/server/project/media-library";
+import { reorderScenes } from "../src/server/project/scenes";
 import { landFolderMedia } from "../src/server/project-fs/land";
 import { assignCutAudioFiles } from "../src/server/ops/lib/selections";
 import { listMedia } from "../src/server/ops/lib/projects";
@@ -44,7 +46,9 @@ describe("The cut's own audio in cut/audio/", () => {
     const cues = readProjectJson(projectId, "cut.json", db).cues;
     expect(cues.map((entry: { path: string }) => entry.path)).toEqual([moved.to, other.path]);
     expect(listProjectAudio(projectId, "unassigned", db).map((item) => item.id)).toEqual([other.id]);
-    expect(listProjectAudio(projectId, "assigned", db)).toEqual([expect.objectContaining({ id: music.id, in_cut: true, can_add_to_cut: false })]);
+    expect(listProjectAudio(projectId, "assigned", db)).toEqual([
+      expect.objectContaining({ id: music.id, in_cut: true, can_add_to_cut: false }),
+    ]);
     expect(countProjectAudio(projectId, db)).toEqual({ all: 2, assigned: 1, unassigned: 1 });
   });
 
@@ -73,14 +77,22 @@ describe("The cut's own audio in cut/audio/", () => {
   it("counts a voice a character speaks in as that character's, in the Audio view and through the ops", async () => {
     const used = writeProjectMedia(projectId, "voices/voice-01.mp3", { role: "voice", prompt: "Hello there." }, { db });
     const spare = writeProjectMedia(projectId, "voices/voice-02.mp3", { role: "voice", prompt: "Hello again." }, { db });
-    const mother = writeAsset(projectId, "character", "Mother", { qwen_voice: { reference_audio: used.path, reference_text: "Hello there." } }, db);
+    const mother = writeAsset(
+      projectId,
+      "character",
+      "Mother",
+      { qwen_voice: { reference_audio: used.path, reference_text: "Hello there." } },
+      db,
+    );
 
     expect(listProjectAudio(projectId, "unassigned", db).map((item) => item.id)).toEqual([spare.id]);
     expect(listProjectAudio(projectId, "assigned", db)).toEqual([expect.objectContaining({ id: used.id, voice_of: [mother.id] })]);
     expect(countProjectAudio(projectId, db)).toEqual({ all: 2, assigned: 1, unassigned: 1 });
 
     const listed = await listMedia(projectId, db, { owner: "voices" });
-    expect(listed.media.find((row) => row.path === used.path)).toEqual(expect.objectContaining({ selected: true, voice_of: [{ id: mother.id, name: "Mother" }] }));
+    expect(listed.media.find((row) => row.path === used.path)).toEqual(
+      expect.objectContaining({ selected: true, voice_of: [{ id: mother.id, name: "Mother" }] }),
+    );
     expect(listed.media.find((row) => row.path === spare.path)).toEqual(expect.objectContaining({ selected: false, voice_of: [] }));
     expect((await listMedia(projectId, db, { owner: mother.id })).media.map((row) => row.path)).toEqual([used.path]);
   });
@@ -106,7 +118,9 @@ describe("The cut's own audio in cut/audio/", () => {
     try {
       const source = path.join(staging, "out.mp3");
       fs.writeFileSync(source, "music");
-      const landed = landFolderMedia(root, { target_id: null, target_kind: null, subfolder: "cut", role: "music" }, source, { kind: "audio" } as never);
+      const landed = landFolderMedia(root, { target_id: null, target_kind: null, subfolder: "cut", role: "music" }, source, {
+        kind: "audio",
+      } as never);
       expect(landed.path).toBe("cut/audio/music-01.mp3");
     } finally {
       fs.rmSync(staging, { recursive: true, force: true });
@@ -120,7 +134,9 @@ describe("The cut's own audio in cut/audio/", () => {
     const added = await assignCutAudioFiles(projectId, { media_ids: [music.path], folder: "narration" }, db);
     expect(added).toEqual({ moved: [{ id: music.id, from: music.path, to: "cut/audio/narration/speech-01.mp3" }] });
     const listed = await listMedia(projectId, db, { owner: "cut" });
-    expect(listed.media.map((item: { path: string; owner_kind: string }) => [item.path, item.owner_kind])).toEqual([["cut/audio/narration/speech-01.mp3", "cut"]]);
+    expect(listed.media.map((item: { path: string; owner_kind: string }) => [item.path, item.owner_kind])).toEqual([
+      ["cut/audio/narration/speech-01.mp3", "cut"],
+    ]);
 
     const removed = await assignCutAudioFiles(projectId, { media_ids: [music.id], remove: true }, db);
     const back = (removed as { removed: Array<{ to: string }> }).removed[0].to;
@@ -154,13 +170,22 @@ describe("cut.json follows the files it names when folders are renumbered or med
     const take = writeProjectMedia(projectId, `${shot.folder}/takes/take-01.mp4`, {}, { db });
     const still = writeProjectMedia(projectId, `${shot.folder}/storyboards/opening-01.png`, {}, { db });
     const cut = {
-      edit: [{ id: uuid(), take: take.path, backdrop: { image: still.path } }, { id: uuid(), image: still.path, duration_s: 2 }],
-      cues: [{ id: uuid(), kind: "dialogue", path: take.path, start_s: 0 }, { id: uuid(), kind: "music", path: "cut/audio/music-01.mp3", start_s: 0 }],
+      edit: [
+        { id: uuid(), take: take.path, backdrop: { image: still.path } },
+        { id: uuid(), image: still.path, duration_s: 2 },
+      ],
+      cues: [
+        { id: uuid(), kind: "dialogue", path: take.path, start_s: 0 },
+        { id: uuid(), kind: "music", path: "cut/audio/music-01.mp3", start_s: 0 },
+      ],
       layers: { overlay: [{ id: uuid(), path: take.path, start_s: 0 }] },
     };
     fs.writeFileSync(path.join(root, "cut.json"), JSON.stringify(cut));
     fs.mkdirSync(undoDir(), { recursive: true });
-    fs.writeFileSync(path.join(undoDir(), "0001.json"), JSON.stringify({ text: JSON.stringify({ edit: [{ id: uuid(), take: take.path }] }) }));
+    fs.writeFileSync(
+      path.join(undoDir(), "0001.json"),
+      JSON.stringify({ text: JSON.stringify({ edit: [{ id: uuid(), take: take.path }] }) }),
+    );
 
     reorderScenes(projectId, [second.id, first.id], db);
 
@@ -183,10 +208,13 @@ describe("cut.json follows the files it names when folders are renumbered or med
     const shot = writeShot(projectId, first.folder, {}, db);
     const take = writeProjectMedia(projectId, `${shot.folder}/takes/take-01.mp4`, {}, { db });
     const itemId = uuid();
-    fs.writeFileSync(path.join(root, "cut.json"), JSON.stringify({
-      edit: [{ id: itemId, take: take.path, mute: true, muted_on: take.path, grade: { match: true, matched_on: take.path } }],
-      subtitles: { path: "cut/subtitles.srt", timed_on: { [itemId]: take.path } },
-    }));
+    fs.writeFileSync(
+      path.join(root, "cut.json"),
+      JSON.stringify({
+        edit: [{ id: itemId, take: take.path, mute: true, muted_on: take.path, grade: { match: true, matched_on: take.path } }],
+        subtitles: { path: "cut/subtitles.srt", timed_on: { [itemId]: take.path } },
+      }),
+    );
 
     reorderScenes(projectId, [second.id, first.id], db);
 

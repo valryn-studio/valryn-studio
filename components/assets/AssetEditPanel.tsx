@@ -1,9 +1,11 @@
 "use client";
 
-import React, { useState } from "react";
+import React from "react";
 import { useProjectVoices, VoiceListenButton, VoicePicker, type VoiceRef } from "../ui/VoicePicker";
-import { SaveChangesButton } from "../ui/SaveChanges";
-import { useSyncedForm } from "../ui/useSyncedForm";
+import { DetailsField, DetailsPanel, DETAILS_INPUT } from "../ui/DetailsPanel";
+import { useAutosaveForm } from "../ui/useAutosaveForm";
+import { Icon, ICON_STROKE } from "../ui/icons";
+import type { AssociatedTarget } from "../sequence/take-chains";
 import { useT } from "@/src/i18n";
 
 /*
@@ -11,86 +13,109 @@ import { useT } from "@/src/i18n";
   designed for the project. This panel only chooses it; voices are designed
   in the Create bar's Voice mode.
 */
-export function AssetEditPanel({
-  projectId,
-  asset,
-  onSaved,
-}: {
+interface AssetEditPanelProps {
   projectId: string;
   asset: any | null;
   onSaved: () => void;
-}) {
+  onNavigateAssociated?: (target: AssociatedTarget) => void;
+}
+
+export function AssetEditPanel(props: AssetEditPanelProps) {
+  // One form per asset: a draft never carries over to the next one opened.
+  return props.asset ? <AssetForm key={props.asset.id} {...props} /> : null;
+}
+
+function AssetForm({ projectId, asset, onSaved, onNavigateAssociated }: AssetEditPanelProps) {
   const t = useT();
-  const [name, setName] = useState("");
-  const [description, setDescription] = useState("");
-  const [voice, setVoice] = useState<VoiceRef | null>(null);
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
   const { voices } = useProjectVoices(projectId);
-
-  useSyncedForm(
-    asset?.id,
-    asset ? { name: asset.name || "", description: asset.description || asset.appearance_notes || "", voice: (asset.qwen_voice ?? null) as VoiceRef | null } : null,
-    { name, description, voice },
-    (saved) => { setName(saved.name); setDescription(saved.description); setVoice(saved.voice); setError(null); },
-  );
-
-  if (!asset) return null;
   const isCharacter = asset.kind === "character";
-  const dirty = name.trim() !== (asset.name || "")
-    || description.trim() !== (asset.description || asset.appearance_notes || "").trim()
-    || (isCharacter && JSON.stringify(voice ?? null) !== JSON.stringify(asset.qwen_voice ?? null));
+  const form = useAutosaveForm<{ name: string; description: string; voice: VoiceRef | null }>({
+    saved: {
+      name: asset.name || "",
+      description: asset.description || asset.appearance_notes || "",
+      voice: (asset.qwen_voice ?? null) as VoiceRef | null,
+    },
+    required: ["name"],
+    save: async (changed) => {
+      const response = await fetch(`/api/projects/${projectId}/assets/${asset.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          ...("name" in changed ? { name: changed.name!.trim() } : {}),
+          ...("description" in changed ? { description: changed.description!.trim() || null } : {}),
+          ...("voice" in changed ? { qwen_voice: changed.voice } : {}),
+        }),
+      });
+      if (!response.ok) throw new Error((await response.json().catch(() => null))?.error || t("asset.saveFailed"));
+      onSaved();
+    },
+  });
+  const { values } = form;
 
   return (
-    <>
-    <form
-      className="space-y-5"
-      onSubmit={async (event) => {
-        event.preventDefault();
-        if (!name.trim()) return;
-        setSaving(true);
-        setError(null);
-        try {
-          const response = await fetch(`/api/projects/${projectId}/assets/${asset.id}`, {
-            method: "PATCH",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              name: name.trim(),
-              description: description.trim() || null,
-              ...(isCharacter ? { qwen_voice: voice } : {}),
-            }),
-          });
-          if (response.ok) {
-            onSaved();
-          } else {
-            const data = await response.json().catch(() => null);
-            setError(data?.error || t("asset.saveFailed"));
-          }
-        } finally {
-          setSaving(false);
-        }
-      }}
-    >
-      <div>
-        <label className="block text-2xs text-ink-dim uppercase tracking-wider mb-1.5">{t("common.name")}</label>
-        <input value={name} onChange={(event) => setName(event.target.value)} required className="w-full rounded-block bg-surface-2 border border-hairline px-3 py-2 text-sm text-ink outline-none focus:border-ink-faint" />
-      </div>
-      <div>
-        <label className="block text-2xs text-ink-dim uppercase tracking-wider mb-1.5">{t("asset.description")}</label>
-        <textarea value={description} onChange={(event) => setDescription(event.target.value)} rows={7} className="w-full rounded-block bg-surface-2 border border-hairline px-3 py-2 text-xs leading-relaxed text-ink outline-none focus:border-ink-faint resize-y" />
-      </div>
-      {isCharacter && (
-        <div>
-          <label className="block text-2xs text-ink-dim uppercase tracking-wider mb-1.5">{t("asset.voice")}</label>
-          <div className="flex gap-2 items-center">
-            <VoicePicker voices={voices} value={voice} emptyLabel={t("speaker.noVoice")} onChange={setVoice} />
-            {voice && <VoiceListenButton voice={voice} voices={voices} />}
+    <DetailsPanel
+      form={form}
+      after={
+        Array.isArray(asset.used_in) &&
+        asset.used_in.length > 0 && (
+          <div className="pt-4 border-t border-hairline">
+            <div className="text-2xs text-ink-dim uppercase tracking-wider mb-2">
+              {t("asset.usedIn")} ({asset.used_in.length})
+            </div>
+            <div className="grid gap-1.5">
+              {asset.used_in.map((ref: { kind: "scene" | "shot"; id: string; scene_id: string; label: string }) => {
+                const target: AssociatedTarget =
+                  ref.kind === "shot" ? { kind: "shot", sceneId: ref.scene_id, shotId: ref.id } : { kind: "scene", sceneId: ref.scene_id };
+                return onNavigateAssociated ? (
+                  <button
+                    key={`${ref.kind}:${ref.id}`}
+                    type="button"
+                    onClick={() => onNavigateAssociated(target)}
+                    className="flex w-full items-center gap-2 px-2.5 py-1.5 rounded-lg bg-surface-2 hover:bg-surface-3 border border-hairline text-left text-xs text-ink transition-colors cursor-pointer"
+                  >
+                    <Icon.film size={12} strokeWidth={ICON_STROKE} className="text-ink-dim flex-none" />
+                    <span className="truncate flex-1">{ref.label}</span>
+                    <Icon.stepForward size={12} strokeWidth={ICON_STROKE} className="text-ink-faint flex-none" />
+                  </button>
+                ) : (
+                  <div
+                    key={`${ref.kind}:${ref.id}`}
+                    className="flex items-center gap-2 px-2.5 py-1.5 rounded-lg bg-surface-2 border border-hairline text-xs text-ink-dim"
+                  >
+                    <Icon.film size={12} strokeWidth={ICON_STROKE} className="text-ink-faint flex-none" />
+                    <span className="truncate flex-1">{ref.label}</span>
+                  </div>
+                );
+              })}
+            </div>
           </div>
-        </div>
+        )
+      }
+    >
+      <DetailsField label={t("common.name")}>
+        <input value={values.name} onChange={(event) => form.set("name", event.target.value)} className={DETAILS_INPUT} />
+      </DetailsField>
+      {isCharacter && (
+        <DetailsField label={t("asset.voice")} group>
+          <div className="flex gap-2 items-center">
+            <VoicePicker
+              voices={voices}
+              value={values.voice}
+              emptyLabel={t("speaker.noVoice")}
+              onChange={(voice) => form.choose("voice", voice)}
+            />
+            {values.voice && <VoiceListenButton voice={values.voice} voices={voices} />}
+          </div>
+        </DetailsField>
       )}
-      {error && <p role="alert" className="text-2xs text-warn">{error}</p>}
-      <SaveChangesButton dirty={dirty} saving={saving} disabled={!name.trim()} />
-    </form>
-    </>
+      <DetailsField label={t("asset.description")}>
+        <textarea
+          rows={8}
+          value={values.description}
+          onChange={(event) => form.set("description", event.target.value)}
+          className={`${DETAILS_INPUT} resize-y`}
+        />
+      </DetailsField>
+    </DetailsPanel>
   );
 }

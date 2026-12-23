@@ -46,7 +46,7 @@ async function edge(status: number): Promise<{ url: string; requests: http.Incom
 describe("a Modal availability check never wakes a container", () => {
   it("checks the consolidated job-control edge when the proxy URL is stored", () => {
     expect(deriveModalJobControlEdgeUrl("https://workspace--valryn-studio-proxy.modal.run")).toBe(
-      "https://workspace--valryn-studio-job-control.modal.run/"
+      "https://workspace--valryn-studio-job-control.modal.run/",
     );
   });
   it("sends no credential header of any kind", async () => {
@@ -103,10 +103,7 @@ describe("a Modal availability check never wakes a container", () => {
   });
 
   it("reports an unreachable endpoint without throwing", async () => {
-    const result = await checkAvailability(
-      { kind: "modal", url: "http://127.0.0.1:1" },
-      null
-    );
+    const result = await checkAvailability({ kind: "modal", url: "http://127.0.0.1:1" }, null);
     expect(result).toMatchObject({ deployed: false, container: "stopped", free: true });
     expect(result.reason).toBeTruthy();
   });
@@ -254,9 +251,7 @@ describe("POST /api/backends/test route", () => {
     const fs = await import("fs");
     const path = await import("path");
     const { ComfyClient } = await import("../src/server/comfy/client");
-    const models = JSON.parse(
-      fs.readFileSync(path.resolve(process.cwd(), "config/models.json"), "utf-8")
-    ).models;
+    const models = JSON.parse(fs.readFileSync(path.resolve(process.cwd(), "config/models.json"), "utf-8")).models;
     const modelFilenames = models.map((m: any) => m.filename);
 
     vi.spyOn(ComfyClient.prototype, "getSystemStats").mockResolvedValue({ devices: [] } as any);
@@ -312,17 +307,32 @@ describe("POST /api/backends/test route", () => {
 
     vi.spyOn(ComfyClient.prototype, "getSystemStats").mockResolvedValue({ devices: [] } as any);
     const info: Record<string, any> = { UNETLoader: { input: { required: { unet_name: [pictureAndVideo] } } } };
-    for (const node of ["MiniMaxH3ReferenceToVideo", "MiniMaxH3ImageToVideo", "CLIPLoader", "VAELoader", "VAEDecode", "VAEDecodeAudio",
-      "CreateVideo", "SaveVideo", "KSamplerSelect", "SamplerCustomAdvanced", "BasicScheduler", "BasicGuider", "RandomNoise"]) {
+    for (const node of [
+      "MiniMaxH3ReferenceToVideo",
+      "MiniMaxH3ImageToVideo",
+      "CLIPLoader",
+      "VAELoader",
+      "VAEDecode",
+      "VAEDecodeAudio",
+      "CreateVideo",
+      "SaveVideo",
+      "KSamplerSelect",
+      "SamplerCustomAdvanced",
+      "BasicScheduler",
+      "BasicGuider",
+      "RandomNoise",
+    ]) {
       info[node] = { input: { required: {} } };
     }
     vi.spyOn(ComfyClient.prototype, "getObjectInfo").mockResolvedValue(info);
 
-    const res = await handleBackendTestPost(new Request("http://localhost/api/backends/test", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ kind: "local", url: "http://127.0.0.1:8188" }),
-    }));
+    const res = await handleBackendTestPost(
+      new Request("http://localhost/api/backends/test", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ kind: "local", url: "http://127.0.0.1:8188" }),
+      }),
+    );
     expect((await res.json()).ok).toBe(true);
   });
 
@@ -330,7 +340,9 @@ describe("POST /api/backends/test route", () => {
     const { setSetting } = await import("../src/server/db/accessors/settings");
     setSetting("modal_token_id", "wk-test", db);
     setSetting("modal_token_secret", "ws-test", db);
-    db.prepare("INSERT INTO backends (id, name, kind, url, is_active) VALUES ('modal-default', 'Modal', 'modal', 'https://workspace--valryn-studio-proxy.modal.run', 0)").run();
+    db.prepare(
+      "INSERT INTO backends (id, name, kind, url, is_active) VALUES ('modal-default', 'Modal', 'modal', 'https://workspace--valryn-studio-proxy.modal.run', 0)",
+    ).run();
 
     const calledUrls: string[] = [];
     vi.spyOn(globalThis, "fetch").mockImplementation(async (url: any) => {
@@ -348,7 +360,7 @@ describe("POST /api/backends/test route", () => {
               nodes: ["UNETLoader"],
             },
           }),
-          { status: 200 }
+          { status: 200 },
         );
       }
       return new Response("OK", { status: 200 });
@@ -397,7 +409,7 @@ describe("a connection's check result is never set without checking it", () => {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ kind: "local", url: "http://127.0.0.1:8188" }),
-      })
+      }),
     );
     expect((await res.json()).ok).toBe(false);
     expect(probed.map((url) => url.replace(/\/+$/, ""))).toEqual(["http://127.0.0.1:9999"]);
@@ -412,7 +424,7 @@ describe("a connection's check result is never set without checking it", () => {
           method: "PATCH",
           headers: { "content-type": "application/json" },
           body: JSON.stringify({ [key]: "connected" }),
-        })
+        }),
       );
       expect(res.status).toBe(400);
     }
@@ -430,17 +442,15 @@ describe("a Modal connection test names a wrong-kind credential", () => {
   */
   it("diagnoses an API token from its prefix, before any request leaves", async () => {
     const fetchSpy = vi.spyOn(globalThis, "fetch");
-    db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('modal_token_id', ?)")
-      .run("ak-FakeTokenId0123456789A");
-    db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('modal_token_secret', ?)")
-      .run("as-secret");
+    db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('modal_token_id', ?)").run("ak-FakeTokenId0123456789A");
+    db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('modal_token_secret', ?)").run("as-secret");
 
     const res = await handleBackendTestPost(
       new Request("http://localhost:3000/api/backends/test", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ kind: "modal", url: "https://x--valryn-studio-proxy.modal.run" }),
-      })
+      }),
     );
     const body = await res.json();
 
@@ -459,9 +469,13 @@ describe("a connection test never reports a credential", () => {
     upsertBackend({ id: "local-test", name: "Local", kind: "local", url: "http://127.0.0.1:65530", is_active: 1 } as any, db);
     vi.spyOn(ComfyClient.prototype, "getSystemStats").mockResolvedValue({} as any);
     vi.spyOn(ComfyClient.prototype, "getObjectInfo").mockRejectedValue(new Error("Upstream refused: token=sk-live-abcdefghijklmnop"));
-    const response = await handleBackendTestPost(new Request("http://127.0.0.1:3000/api/backends/test", {
-      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ connection_id: "local-test" }),
-    }));
+    const response = await handleBackendTestPost(
+      new Request("http://127.0.0.1:3000/api/backends/test", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ connection_id: "local-test" }),
+      }),
+    );
     const body = await response.json();
     expect(body.ok).toBe(false);
     expect(body.error).toContain("[redacted]");

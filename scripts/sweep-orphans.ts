@@ -10,22 +10,20 @@
   Run with --quarantine <dir> to move the staged leftovers somewhere
   reversible, or --apply to delete them. Without either, nothing is touched.
 */
-import fs from 'fs';
-import path from 'path';
-import Database from 'better-sqlite3';
-import { MEDIA_ROOT, resolveStoredMediaPath } from '../src/server/media/paths';
-import { thumbnailPathFor } from '../src/server/media/video-thumb';
+import fs from "fs";
+import path from "path";
+import Database from "better-sqlite3";
+import { MEDIA_ROOT, resolveStoredMediaPath } from "../src/server/media/paths";
+import { thumbnailPathFor } from "../src/server/media/video-thumb";
 
-const apply = process.argv.includes('--apply');
-const quarantineAt = process.argv.includes('--quarantine')
-  ? process.argv[process.argv.indexOf('--quarantine') + 1]
-  : null;
-const db = new Database('data/valryn.db', { readonly: true });
+const apply = process.argv.includes("--apply");
+const quarantineAt = process.argv.includes("--quarantine") ? process.argv[process.argv.indexOf("--quarantine") + 1] : null;
+const db = new Database("data/valryn.db", { readonly: true });
 
-console.log('=== Staged media (data/assets) ===');
+console.log("=== Staged media (data/assets) ===");
 const referenced = new Set<string>();
 const add = (stored: unknown) => {
-  if (typeof stored !== 'string' || !stored.startsWith('/data/assets/')) return;
+  if (typeof stored !== "string" || !stored.startsWith("/data/assets/")) return;
   const absolute = resolveStoredMediaPath(stored);
   referenced.add(absolute);
   const thumb = thumbnailPathFor(absolute);
@@ -33,12 +31,16 @@ const add = (stored: unknown) => {
 };
 // Every stored path a live job's params carry: its inputs and anything staged for it.
 const walkParams = (value: unknown): void => {
-  if (typeof value === 'string') add(value);
+  if (typeof value === "string") add(value);
   else if (Array.isArray(value)) value.forEach(walkParams);
-  else if (value && typeof value === 'object') Object.values(value).forEach(walkParams);
+  else if (value && typeof value === "object") Object.values(value).forEach(walkParams);
 };
 for (const r of db.prepare("SELECT params_json FROM jobs WHERE status IN ('queued', 'running')").all() as any[]) {
-  try { walkParams(JSON.parse(r.params_json)); } catch { /* unreadable params name nothing */ }
+  try {
+    walkParams(JSON.parse(r.params_json));
+  } catch {
+    /* unreadable params name nothing */
+  }
 }
 
 /** Bytes under a folder, or 0 when it is missing. */
@@ -71,14 +73,14 @@ console.log(`unreferenced:    ${orphans.length}  (${(bytes / 1048576).toFixed(1)
 for (const f of orphans) console.log(`  ${path.relative(MEDIA_ROOT, f)}  ${(fs.statSync(f).size / 1048576).toFixed(2)} MB`);
 
 // Per-project folder orphans
-console.log('\n=== Project Roots ===');
-const projectRoots = db.prepare('SELECT project_id, name, absolute_path FROM project_roots').all() as Array<{
+console.log("\n=== Project Roots ===");
+const projectRoots = db.prepare("SELECT project_id, name, absolute_path FROM project_roots").all() as Array<{
   project_id: string;
   name: string;
   absolute_path: string;
 }>;
 
-const MEDIA_EXTS = new Set(['.mp4', '.mov', '.webm', '.png', '.jpg', '.jpeg', '.webp', '.mp3', '.wav', '.m4a', '.flac']);
+const MEDIA_EXTS = new Set([".mp4", ".mov", ".webm", ".png", ".jpg", ".jpeg", ".webp", ".mp3", ".wav", ".m4a", ".flac"]);
 
 for (const proj of projectRoots) {
   if (!fs.existsSync(proj.absolute_path)) {
@@ -88,13 +90,14 @@ for (const proj of projectRoots) {
   const projFiles: string[] = [];
   const walkProject = (dir: string) => {
     for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-      if (entry.name === '.git' || entry.name === 'node_modules' || entry.name === '.claude') continue;
+      if (entry.name === ".git" || entry.name === "node_modules" || entry.name === ".claude") continue;
       const full = path.join(dir, entry.name);
       // Contact sheets and image notes are documented files that carry no sidecar; neither do an upscale's
-      // kept segments (.valryn/upscale), QA bundles (.valryn/qa) or a motion composition's own sources (cut/motion, a shot's motion/).
-      const rel = path.relative(proj.absolute_path, full).split(path.sep).join('/');
-      if (rel === '.valryn/previews' || rel === '.valryn/upscale' || rel === '.valryn/qa' || rel === 'notes') continue;
-      if (entry.isDirectory() && (rel === 'cut/motion' || /^scenes\/[^/]+\/shots\/[^/]+\/motion$/.test(rel))) continue;
+      // kept segments (.valryn/upscale), QA bundles (.valryn/qa), face reports (.valryn/faces) or a motion composition's own sources (cut/motion, a shot's motion/).
+      const rel = path.relative(proj.absolute_path, full).split(path.sep).join("/");
+      if (rel === ".valryn/previews" || rel === ".valryn/upscale" || rel === ".valryn/qa" || rel === ".valryn/faces" || rel === "notes")
+        continue;
+      if (entry.isDirectory() && (rel === "cut/motion" || /^scenes\/[^/]+\/shots\/[^/]+\/motion$/.test(rel))) continue;
       if (entry.isDirectory()) walkProject(full);
       else projFiles.push(full);
     }
@@ -126,14 +129,14 @@ for (const proj of projectRoots) {
     console.log(`    ${path.relative(proj.absolute_path, f)} (${(fs.statSync(f).size / 1024).toFixed(1)} KB)`);
   }
   // Disposable folders the app keeps for itself: reported so their size is seen, never touched here.
-  for (const rel of ['.valryn/upscale', '.valryn/previews', '.valryn/qa', '.valryn/history']) {
-    const size = folderBytes(path.join(proj.absolute_path, ...rel.split('/')));
+  for (const rel of [".valryn/upscale", ".valryn/previews", ".valryn/qa", ".valryn/faces", ".valryn/history"]) {
+    const size = folderBytes(path.join(proj.absolute_path, ...rel.split("/")));
     if (size) console.log(`  ${rel}: ${(size / 1048576).toFixed(1)} MB (disposable)`);
   }
 }
 
-console.log('\n=== Caches (rebuilt on demand; FAL voice embeddings cost a new clone) ===');
-const cacheRoot = process.env.VALRYN_CACHE_DIR ? path.resolve(process.env.VALRYN_CACHE_DIR) : path.resolve('data', 'cache');
+console.log("\n=== Caches (rebuilt on demand; FAL voice embeddings cost a new clone) ===");
+const cacheRoot = process.env.VALRYN_CACHE_DIR ? path.resolve(process.env.VALRYN_CACHE_DIR) : path.resolve("data", "cache");
 for (const entry of fs.existsSync(cacheRoot) ? fs.readdirSync(cacheRoot, { withFileTypes: true }) : []) {
   if (entry.isDirectory()) console.log(`  ${entry.name}: ${(folderBytes(path.join(cacheRoot, entry.name)) / 1048576).toFixed(1)} MB`);
 }
@@ -143,16 +146,26 @@ if (quarantineAt) {
   for (const f of orphans) {
     const target = path.join(quarantineAt, path.relative(MEDIA_ROOT, f));
     fs.mkdirSync(path.dirname(target), { recursive: true });
-    try { fs.renameSync(f, target); moved++; } catch (err) { console.error(`could not move ${f}:`, err); }
+    try {
+      fs.renameSync(f, target);
+      moved++;
+    } catch (err) {
+      console.error(`could not move ${f}:`, err);
+    }
   }
   console.log(`\nmoved ${moved} file(s) to ${quarantineAt}, freeing ${(bytes / 1048576).toFixed(1)} MB`);
 } else if (apply) {
   let removed = 0;
   for (const f of orphans) {
-    try { fs.unlinkSync(f); removed++; } catch (err) { console.error(`could not remove ${f}:`, err); }
+    try {
+      fs.unlinkSync(f);
+      removed++;
+    } catch (err) {
+      console.error(`could not remove ${f}:`, err);
+    }
   }
   console.log(`\nremoved ${removed} file(s), reclaiming ${(bytes / 1048576).toFixed(1)} MB`);
 } else {
-  console.log('\nDry run. Pass --quarantine <dir> to move them, or --apply to delete them.');
+  console.log("\nDry run. Pass --quarantine <dir> to move them, or --apply to delete them.");
 }
 db.close();

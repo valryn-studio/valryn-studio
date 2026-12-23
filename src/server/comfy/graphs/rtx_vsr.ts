@@ -14,7 +14,7 @@
 */
 
 /** The template's quality level, the effect's best. */
-export const RTX_VSR_QUALITY = 'ULTRA';
+export const RTX_VSR_QUALITY = "ULTRA";
 /** The largest factor the effect upscales by. */
 export const RTX_VSR_MAX_SCALE = 4;
 
@@ -24,7 +24,10 @@ export const RTX_VSR_MAX_SCALE = 4;
  * most RTX_VSR_MAX_SCALE (the last fit scales the rest). Null when the source
  * already covers the frame: there is nothing to upscale.
  */
-export function rtxVsrSize(source: { width: number; height: number }, frame: { width: number; height: number }): { width: number; height: number } | null {
+export function rtxVsrSize(
+  source: { width: number; height: number },
+  frame: { width: number; height: number },
+): { width: number; height: number } | null {
   const cover = Math.max(frame.width / source.width, frame.height / source.height);
   if (cover <= 1) return null;
   const scale = Math.min(cover, RTX_VSR_MAX_SCALE);
@@ -34,11 +37,21 @@ export function rtxVsrSize(source: { width: number; height: number }, frame: { w
 
 export function buildRtxVsrGraph(options: { video: string; width: number; height: number; prefix: string }): Record<string, any> {
   return {
-    '6': { class_type: 'LoadVideo', inputs: { file: options.video } },
-    '7': { class_type: 'GetVideoComponents', inputs: { video: ['6', 0] } },
-    '1': { class_type: 'RTXVideoSuperResolution', inputs: { images: ['7', 0], resize_type: 'target dimensions',
-      'resize_type.width': options.width, 'resize_type.height': options.height, quality: RTX_VSR_QUALITY, strength: 1, image_encoding: '8-bit RGB' } },
-    '8': { class_type: 'CreateVideo', inputs: { images: ['1', 0], fps: ['7', 2] } },
-    '9': { class_type: 'SaveVideo', inputs: { video: ['8', 0], filename_prefix: options.prefix, format: 'auto', codec: 'auto' } },
+    "6": { class_type: "LoadVideo", inputs: { file: options.video } },
+    "7": { class_type: "GetVideoComponents", inputs: { video: ["6", 0] } },
+    "1": {
+      class_type: "RTXVideoSuperResolution",
+      inputs: {
+        images: ["7", 0],
+        resize_type: "target dimensions",
+        "resize_type.width": options.width,
+        "resize_type.height": options.height,
+        quality: RTX_VSR_QUALITY,
+        strength: 1,
+        image_encoding: "8-bit RGB",
+      },
+    },
+    "8": { class_type: "CreateVideo", inputs: { images: ["1", 0], fps: ["7", 2] } },
+    "9": { class_type: "SaveVideo", inputs: { video: ["8", 0], filename_prefix: options.prefix, format: "auto", codec: "auto" } },
   };
 }

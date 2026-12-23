@@ -8,7 +8,14 @@ afterEach(() => cleanup());
 
 const option = (name: string, language: string, sex: string | null, age: string | null, stock = true): VoiceOption => ({
   voice: stock ? { stock: name } : { reference_audio: `voices/${name}.flac`, reference_text: "Passage." },
-  name, description: null, language, sex, age, role: null, previewUrl: `/${name}.mp3`, stock,
+  name,
+  description: null,
+  language,
+  sex,
+  age,
+  role: null,
+  previewUrl: `/${name}.mp3`,
+  stock,
 });
 
 const voices = [
@@ -19,7 +26,8 @@ const voices = [
   option("Ferryman", "Chinese", null, null, false),
 ];
 
-const names = () => screen.queryAllByRole("button", { name: "Use" }).map((button) => button.parentElement!.parentElement!.querySelector("p")!.textContent);
+const names = () =>
+  screen.queryAllByRole("button", { name: "Use" }).map((button) => button.parentElement!.parentElement!.querySelector("p")!.textContent);
 
 it("filters voices by language, sex and age, and only chooses one", () => {
   const onChange = vi.fn();

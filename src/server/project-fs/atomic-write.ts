@@ -1,5 +1,5 @@
-import fs from 'node:fs';
-import { randomUUID } from 'node:crypto';
+import fs from "node:fs";
+import { randomUUID } from "node:crypto";
 
 /*
   Writing an owner file or sidecar in place: write a sibling temp file, then
@@ -9,7 +9,7 @@ import { randomUUID } from 'node:crypto';
   file is removed; only a killed process can leave one behind.
 */
 
-const TRANSIENT = new Set(['EPERM', 'EACCES', 'EBUSY']);
+const TRANSIENT = new Set(["EPERM", "EACCES", "EBUSY"]);
 /** Waits between rename attempts, in ms: about half a second in total. */
 export const RENAME_RETRY_DELAYS_MS = [15, 30, 60, 120, 240] as const;
 
@@ -33,7 +33,7 @@ export function renameWithRetrySync(from: string, to: string, rename: (from: str
 export function writeTextAtomicSync(target: string, text: string, rename?: (from: string, to: string) => void): void {
   const temporary = `${target}.valryn-${randomUUID()}.tmp`;
   try {
-    fs.writeFileSync(temporary, text, { flag: 'wx' });
+    fs.writeFileSync(temporary, text, { flag: "wx" });
     renameWithRetrySync(temporary, target, rename);
   } finally {
     fs.rmSync(temporary, { force: true });
@@ -59,7 +59,7 @@ export function createWholeSync(target: string, write: (temporary: string) => vo
       fs.linkSync(temporary, target);
     } catch (error) {
       const code = (error as NodeJS.ErrnoException).code;
-      if (code !== 'EPERM' && code !== 'ENOTSUP' && code !== 'EXDEV') throw error;
+      if (code !== "EPERM" && code !== "ENOTSUP" && code !== "EXDEV") throw error;
       fs.copyFileSync(temporary, target, fs.constants.COPYFILE_EXCL);
     }
   } finally {
@@ -68,7 +68,7 @@ export function createWholeSync(target: string, write: (temporary: string) => vo
 }
 
 export function createTextSync(target: string, text: string): void {
-  createWholeSync(target, (temporary) => fs.writeFileSync(temporary, text, { flag: 'wx' }));
+  createWholeSync(target, (temporary) => fs.writeFileSync(temporary, text, { flag: "wx" }));
 }
 
 export function createJsonSync(target: string, value: unknown): void {

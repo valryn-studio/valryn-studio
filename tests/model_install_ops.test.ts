@@ -55,9 +55,11 @@ const ctx = () => ({ db }) as never;
 /** Make Modal the active connection, with credentials the probe will use. */
 function useModalBackend(database: Database.Database) {
   database.prepare("UPDATE backends SET is_active = 0").run();
-  database.prepare(
-    "INSERT INTO backends (id, name, kind, url, is_active) VALUES ('m', 'Modal', 'modal', 'https://example-ws--valryn-studio-proxy.modal.run', 1)",
-  ).run();
+  database
+    .prepare(
+      "INSERT INTO backends (id, name, kind, url, is_active) VALUES ('m', 'Modal', 'modal', 'https://example-ws--valryn-studio-proxy.modal.run', 1)",
+    )
+    .run();
   database.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('modal_token_id', 'wk-test')").run();
   database.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('modal_token_secret', 'ws-test')").run();
 }
@@ -77,7 +79,11 @@ async function fakeInstall(entry: ModelEntry, modelsDir: string) {
   try {
     // On Windows NTFS, truncate allocates real disk blocks unless the file is marked sparse.
     if (process.platform === "win32") {
-      try { execFileSync("fsutil", ["sparse", "setflag", target], { stdio: "ignore" }); } catch { /* Best-effort on non-NTFS. */ }
+      try {
+        execFileSync("fsutil", ["sparse", "setflag", target], { stdio: "ignore" });
+      } catch {
+        /* Best-effort on non-NTFS. */
+      }
     }
     await handle.truncate(entry.kind === "file" ? entry.size_bytes : 2 * 1024 * 1024);
   } finally {
@@ -90,7 +96,8 @@ describe("set_models_folder", () => {
     await fsp.mkdir(path.join(dir, "diffusion_models"));
     await fsp.mkdir(path.join(dir, "vae"));
     const result = (await setModelsFolder.run({ path: dir }, ctx())) as {
-      models_dir: string; recognised_subfolders: string[];
+      models_dir: string;
+      recognised_subfolders: string[];
     };
     expect(result.models_dir).toBe(path.resolve(dir));
     // Reported, not enforced: a fresh ComfyUI may have neither folder yet.
@@ -121,7 +128,9 @@ describe("set_models_folder", () => {
 describe("list_model_packs", () => {
   it("says nothing was measured when neither the folder nor ComfyUI answers, rather than reporting packs missing", async () => {
     const result = (await listModelPacks.run({}, ctx())) as {
-      measured: boolean; can_install: boolean; packs: Array<{ host?: boolean; installed: boolean | null; installed_count: number | null }>;
+      measured: boolean;
+      can_install: boolean;
+      packs: Array<{ host?: boolean; installed: boolean | null; installed_count: number | null }>;
     };
     expect(result.measured).toBe(false);
     expect(result.can_install).toBe(false);
@@ -139,10 +148,13 @@ describe("list_model_packs", () => {
     vi.spyOn(ComfyClient.prototype, "listModelFolders").mockResolvedValue(["vae", "qwen-tts"]);
     // A Windows host lists subfolders with backslashes.
     vi.spyOn(ComfyClient.prototype, "listModels").mockImplementation(async (folder) =>
-      folder === "vae" ? [vae.kind === "file" ? vae.filename : ""] : ["Qwen3-TTS-Tokenizer-12Hz\\model.safetensors"]);
+      folder === "vae" ? [vae.kind === "file" ? vae.filename : ""] : ["Qwen3-TTS-Tokenizer-12Hz\\model.safetensors"],
+    );
 
     const result = (await listModelPacks.run({}, ctx())) as {
-      measured: boolean; can_install: boolean; packs: Array<{ id: string; installed_count: number | null }>;
+      measured: boolean;
+      can_install: boolean;
+      packs: Array<{ id: string; installed_count: number | null }>;
     };
     expect(result.measured).toBe(true);
     expect(result.can_install).toBe(false);
@@ -155,7 +167,8 @@ describe("list_model_packs", () => {
     for (const entry of modelsForPacks([])) await fakeInstall(entry, dir);
 
     const result = (await listModelPacks.run({}, ctx())) as {
-      measured: boolean; can_install: boolean;
+      measured: boolean;
+      can_install: boolean;
       packs: Array<{ id: string; installed: boolean | null; size_bytes: number; requires: string[] }>;
     };
     expect(result.measured).toBe(true);
@@ -168,7 +181,8 @@ describe("list_model_packs", () => {
 
   it("files every pack, host packs included, under one of its listed categories, ComfyUI under engine", async () => {
     const result = (await listModelPacks.run({}, ctx())) as {
-      categories: Array<{ id: string }>; packs: Array<{ id: string; category: string }>;
+      categories: Array<{ id: string }>;
+      packs: Array<{ id: string; category: string }>;
     };
     const ids = result.categories.map((category) => category.id);
     expect(ids[0]).toBe("engine");
@@ -226,7 +240,8 @@ describe("install_model_packs", () => {
     await fakeInstall(video[0], dir);
 
     const result = (await installModelPacks.run({ packs: ["references"] }, ctx())) as {
-      queued: string[]; already_installed: string[];
+      queued: string[];
+      already_installed: string[];
     };
     expect(result.already_installed).toEqual([video[0].id]);
     expect(result.queued).not.toContain(video[0].id);
@@ -237,7 +252,8 @@ describe("install_model_packs", () => {
     await setModelsFolder.run({ path: dir }, ctx());
     const first = (await installModelPacks.run({ packs: ["video"] }, ctx())) as { queued: string[] };
     const second = (await installModelPacks.run({ packs: ["video"] }, ctx())) as {
-      queued: string[]; already_queued: string[];
+      queued: string[];
+      already_queued: string[];
     };
     expect(second.queued).toHaveLength(0);
     expect(second.already_queued.sort()).toEqual(first.queued.sort());
@@ -247,24 +263,30 @@ describe("install_model_packs", () => {
   it("installs the packs marked default on defaults: true, and nothing else", async () => {
     await setModelsFolder.run({ path: dir }, ctx());
     const result = (await installModelPacks.run({ defaults: true }, ctx())) as { packs: string[] };
-    expect(result.packs).toEqual(["references", "images", "speech", "music"]);
+    expect(result.packs).toEqual(["references", "images", "speech", "ace-music"]);
     const queuedPacks = new Set(listDownloads(undefined, db).map((row) => row.pack));
-    expect([...queuedPacks].sort()).toEqual(["images", "music", "references", "speech"]);
+    expect([...queuedPacks].sort()).toEqual(["ace-music", "images", "references", "speech"]);
     const listed = (await listModelPacks.run({}, ctx())) as { packs: Array<{ id: string; default: boolean }> };
-    expect(listed.packs.filter((pack) => pack.default).map((pack) => pack.id)).toEqual(["references", "images", "speech", "music"]);
+    expect(listed.packs.filter((pack) => pack.default).map((pack) => pack.id)).toEqual(["references", "images", "speech", "ace-music"]);
   });
 
   it("installs every pack this connection runs on all: true, Drama 3 as its W4A8 build", async () => {
     await setModelsFolder.run({ path: dir }, ctx());
     const result = (await installModelPacks.run({ all: true }, ctx())) as { packs: string[]; queued: string[] };
-    expect(result.packs).toEqual(loadManifest().packs.map((pack) => pack.id).filter((id) => id !== "drama"));
+    expect(result.packs).toEqual(
+      loadManifest()
+        .packs.map((pack) => pack.id)
+        .filter((id) => id !== "drama"),
+    );
     expect(result.packs).toContain("drama-local");
     expect(result.queued).toHaveLength(loadManifest().models.filter((entry) => entry.pack !== "drama").length);
   });
 
   it("refuses Drama 3's FP8 pack on Local by name, where no graph loads it", async () => {
     await setModelsFolder.run({ path: dir }, ctx());
-    await expect(installModelPacks.run({ packs: ["drama"] }, ctx())).rejects.toThrow(/does not run the custom node RH-RunningHub\/ComfyUI-RH-Drama-3/);
+    await expect(installModelPacks.run({ packs: ["drama"] }, ctx())).rejects.toThrow(
+      /does not run the custom node RH-RunningHub\/ComfyUI-RH-Drama-3/,
+    );
     expect(listDownloads(undefined, db)).toEqual([]);
   });
 
@@ -276,13 +298,13 @@ describe("install_model_packs", () => {
     vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(null, { status: 503 }) as never);
 
     const result = (await installModelPacks.run({ packs: ["speech"], allow_unknown_cost: true }, ctx())) as {
-      progress: string; started: boolean; queued: string[];
+      progress: string;
+      started: boolean;
+      queued: string[];
     };
 
     // Detached: a 111 GiB stage outlives any HTTP request.
-    expect(spy.mock.calls[0][0]).toEqual([
-      "run", "--detach", "modal_app.py::download_models", "--packs", "references,speech",
-    ]);
+    expect(spy.mock.calls[0][0]).toEqual(["run", "--detach", "modal_app.py::download_models", "--packs", "references,speech"]);
     // Answered once Modal has the run: the CLI streams the staging's logs until it ends, past any wait.
     expect(spy.mock.calls[0][2]).toBe(cli.MODAL_RUN_STARTED);
     expect(result.progress).toBe("per_entry");
@@ -337,11 +359,12 @@ describe("install_model_packs", () => {
     await installModelPacks.run({ packs: ["speech"], allow_unknown_cost: true }, ctx());
     expect(listDownloads(undefined, db).every((row) => row.status === "running")).toBe(true);
 
-    probe.mockImplementation((async () =>
-      new Response(
-        JSON.stringify({ ok: true, scope: "volume-only", models: [{ id: "qwen3-tts-tokenizer-12hz", present: true }] }),
-        { status: 200 },
-      )) as never);
+    probe.mockImplementation(
+      (async () =>
+        new Response(JSON.stringify({ ok: true, scope: "volume-only", models: [{ id: "qwen3-tts-tokenizer-12hz", present: true }] }), {
+          status: 200,
+        })) as never,
+    );
     await listModelPacks.run({}, ctx());
 
     const rows = listDownloads(undefined, db);
@@ -367,9 +390,8 @@ describe("install_model_packs on Modal", () => {
     useModalBackend(db);
     const cli = await import("../src/server/compute/modal-cli");
     const run = vi.spyOn(cli, "runModalCli").mockResolvedValue({ ok: true, stdout: "", stderr: "" } as never);
-    vi.spyOn(globalThis, "fetch").mockImplementation((async () => volume
-      ? new Response(JSON.stringify({ ok: true, models: volume }), { status: 200 })
-      : new Response(null, { status: 503 })) as never);
+    vi.spyOn(globalThis, "fetch").mockImplementation((async () =>
+      volume ? new Response(JSON.stringify({ ok: true, models: volume }), { status: 200 }) : new Response(null, { status: 503 })) as never);
     return run;
   }
 
@@ -398,12 +420,14 @@ describe("install_model_packs on Modal", () => {
   });
 
   // Every GPU pack but Local's own Drama 3 build runs on a cloud ComfyUI, so `all` stages each of the others.
-  it("stages every GPU pack on Modal, the utilities, music, Breeze, Drama 3 and AuK included", async () => {
+  it("stages every GPU pack on Modal, the utilities, both music engines, Breeze, Drama 3 and AuK included", async () => {
     const run = await stubModal();
     const result = (await installModelPacks.run({ all: true, allow_unknown_cost: true }, ctx())) as { packs: string[] };
-    const every = loadManifest().packs.map((pack) => pack.id).filter((id) => id !== "drama-local");
+    const every = loadManifest()
+      .packs.map((pack) => pack.id)
+      .filter((id) => id !== "drama-local");
     expect(result.packs).toEqual(every);
-    for (const id of ["music", "breeze", "drama", "editor", "detail", "enhance"]) {
+    for (const id of ["ace-music", "music", "breeze", "drama", "editor", "detail", "enhance"]) {
       expect(run.mock.calls[0][0].at(-1)).toContain(id);
       expect(listDownloads(undefined, db).some((row) => row.pack === id)).toBe(true);
     }
@@ -470,7 +494,9 @@ describe("cancel_model_install", () => {
     await installModelPacks.run({ packs: ["speech"], allow_unknown_cost: true }, ctx());
 
     const result = (await cancelModelInstall.run({}, ctx())) as {
-      canceled: number; stops_remote_work: boolean; message: string;
+      canceled: number;
+      stops_remote_work: boolean;
+      message: string;
     };
     expect(result.canceled).toBeGreaterThan(0);
     expect(result.stops_remote_work).toBe(false);
@@ -500,7 +526,9 @@ describe("the installer", () => {
   it("records a transfer failure without claiming a hash was checked", async () => {
     const row = await queued();
     await runOneDownload(row, db, {
-      download: async () => { throw new Error("connection reset"); },
+      download: async () => {
+        throw new Error("connection reset");
+      },
     });
 
     const after = listDownloads(undefined, db).find((r) => r.id === row.id)!;
@@ -514,7 +542,9 @@ describe("the installer", () => {
     const { WeightIntegrityError } = await import("../src/server/models/download");
     const row = await queued();
     await runOneDownload(row, db, {
-      download: async () => { throw new WeightIntegrityError("does not match its recorded sha256"); },
+      download: async () => {
+        throw new WeightIntegrityError("does not match its recorded sha256");
+      },
     });
 
     const after = listDownloads(undefined, db).find((r) => r.id === row.id)!;
@@ -590,9 +620,7 @@ describe("what each pack installs", () => {
     const result = (await listModelPacks.run({}, ctx())) as {
       packs: Array<{ id: string; entries: Array<Record<string, unknown>> }>;
     };
-    const tokenizer = result.packs
-      .find((pack) => pack.id === "speech")!
-      .entries.find((entry) => entry.id === "qwen3-tts-tokenizer-12hz")!;
+    const tokenizer = result.packs.find((pack) => pack.id === "speech")!.entries.find((entry) => entry.id === "qwen3-tts-tokenizer-12hz")!;
     expect(tokenizer.kind).toBe("folder");
     expect(tokenizer.url).toMatch(/\/tree\/[a-f0-9]{12,40}$/);
   });
@@ -616,9 +644,16 @@ describe("what each pack installs", () => {
   });
 
   it("marks each file present, absent or unmeasured rather than guessing", async () => {
-    const unmeasured = (await listModelPacks.run({}, ctx())) as { packs: Array<{ host?: boolean; entries: Array<{ present: boolean | null }> }> };
+    const unmeasured = (await listModelPacks.run({}, ctx())) as {
+      packs: Array<{ host?: boolean; entries: Array<{ present: boolean | null }> }>;
+    };
     // No folder yet: nothing could be looked at, so nothing is called missing.
-    expect(unmeasured.packs.filter((pack) => !pack.host).flatMap((pack) => pack.entries).every((entry) => entry.present === null)).toBe(true);
+    expect(
+      unmeasured.packs
+        .filter((pack) => !pack.host)
+        .flatMap((pack) => pack.entries)
+        .every((entry) => entry.present === null),
+    ).toBe(true);
 
     await setModelsFolder.run({ path: dir }, ctx());
     const video = modelsForPacks([]);
@@ -653,10 +688,7 @@ describe("Modal presence", () => {
     const calls: string[] = [];
     vi.spyOn(globalThis, "fetch").mockImplementation((async (url: unknown) => {
       calls.push(String(url));
-      return new Response(
-        JSON.stringify({ ok: true, scope: "volume-only", models: [{ id: "h3-fl2va", present: true }] }),
-        { status: 200 },
-      );
+      return new Response(JSON.stringify({ ok: true, scope: "volume-only", models: [{ id: "h3-fl2va", present: true }] }), { status: 200 });
     }) as never);
 
     const result = (await listModelPacks.run({}, ctx())) as {
@@ -682,28 +714,29 @@ describe("Modal presence", () => {
   */
   it("still reads a Volume from a deployment that reports no ids", async () => {
     useModal();
-    vi.spyOn(globalThis, "fetch").mockImplementation((async () =>
-      new Response(
-        JSON.stringify({
-          ok: true,
-          scope: "volume-only",
-          models: [
-            { filename: "minimax_h3_fl2va_pruned_int8_convrot.safetensors", directory: "diffusion_models", present: true },
-            { filename: "qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors", directory: "text_encoders", present: true },
-            { filename: "model.safetensors", directory: "qwen-tts/Qwen3-TTS-Tokenizer-12Hz", present: true },
-            { filename: "model.safetensors", directory: "qwen-tts/Qwen3-TTS-12Hz-1.7B-Base", present: false },
-          ],
-        }),
-        { status: 200 },
-      )) as never);
+    vi.spyOn(globalThis, "fetch").mockImplementation(
+      (async () =>
+        new Response(
+          JSON.stringify({
+            ok: true,
+            scope: "volume-only",
+            models: [
+              { filename: "minimax_h3_fl2va_pruned_int8_convrot.safetensors", directory: "diffusion_models", present: true },
+              { filename: "qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors", directory: "text_encoders", present: true },
+              { filename: "model.safetensors", directory: "qwen-tts/Qwen3-TTS-Tokenizer-12Hz", present: true },
+              { filename: "model.safetensors", directory: "qwen-tts/Qwen3-TTS-12Hz-1.7B-Base", present: false },
+            ],
+          }),
+          { status: 200 },
+        )) as never,
+    );
 
     const result = (await listModelPacks.run({}, ctx())) as {
       measured: boolean;
       packs: Array<{ id: string; entries: Array<{ id: string; present: boolean | null }> }>;
     };
 
-    const entry = (id: string) =>
-      result.packs.flatMap((pack) => pack.entries).find((row) => row.id === id)!.present;
+    const entry = (id: string) => result.packs.flatMap((pack) => pack.entries).find((row) => row.id === id)!.present;
     expect(result.measured).toBe(true);
     expect(entry("h3-fl2va")).toBe(true);
     expect(entry("h3-text-encoder")).toBe(true);

@@ -23,8 +23,7 @@ export interface Backend {
   models_dir?: string | null;
 }
 
-const BACKEND_COLS =
-  "id, name, kind, url, is_active, last_status, last_seen_at, last_error, last_test_level, models_dir";
+const BACKEND_COLS = "id, name, kind, url, is_active, last_status, last_seen_at, last_error, last_test_level, models_dir";
 
 export function listBackends(db?: Database.Database): Backend[] {
   const targetDb = db || getDb();
@@ -33,36 +32,31 @@ export function listBackends(db?: Database.Database): Backend[] {
 
 export function getBackend(id: string, db?: Database.Database): Backend | null {
   const targetDb = db || getDb();
-  const row = targetDb
-    .prepare(`SELECT ${BACKEND_COLS} FROM backends WHERE id = ? LIMIT 1`)
-    .get(id) as Backend | undefined;
+  const row = targetDb.prepare(`SELECT ${BACKEND_COLS} FROM backends WHERE id = ? LIMIT 1`).get(id) as Backend | undefined;
   return row || null;
 }
 
 export function getBackendByKind(kind: Backend["kind"], db?: Database.Database): Backend | null {
   const targetDb = db || getDb();
-  const row = targetDb
-    .prepare(`SELECT ${BACKEND_COLS} FROM backends WHERE kind = ? ORDER BY name ASC, rowid ASC LIMIT 1`)
-    .get(kind) as Backend | undefined;
+  const row = targetDb.prepare(`SELECT ${BACKEND_COLS} FROM backends WHERE kind = ? ORDER BY name ASC, rowid ASC LIMIT 1`).get(kind) as
+    Backend | undefined;
   return row || null;
 }
 
-export function updateBackendTestStatus(
-  id: string,
-  status: string,
-  level?: string,
-  error?: string | null,
-  db?: Database.Database
-): void {
+export function updateBackendTestStatus(id: string, status: string, level?: string, error?: string | null, db?: Database.Database): void {
   const targetDb = db || getDb();
-  targetDb.prepare(`
+  targetDb
+    .prepare(
+      `
     UPDATE backends
     SET last_status = ?,
         last_test_level = ?,
         last_error = ?,
         last_seen_at = datetime('now')
     WHERE id = ?
-  `).run(status, level || null, error ? redactSecrets(error) : null, id);
+  `,
+    )
+    .run(status, level || null, error ? redactSecrets(error) : null, id);
 }
 
 export function upsertBackend(backend: Omit<Backend, "last_seen_at"> & { last_seen_at?: string }, db?: Database.Database): void {
@@ -85,7 +79,7 @@ export function upsertBackend(backend: Omit<Backend, "last_seen_at"> & { last_se
       last_test_level = excluded.last_test_level
   `);
   targetDb.transaction(() => {
-    if (backend.is_active) targetDb.prepare('UPDATE backends SET is_active = 0').run();
+    if (backend.is_active) targetDb.prepare("UPDATE backends SET is_active = 0").run();
     stmt.run(
       backend.id,
       backend.name,
@@ -95,13 +89,17 @@ export function upsertBackend(backend: Omit<Backend, "last_seen_at"> & { last_se
       backend.last_status || null,
       backend.last_seen_at || new Date().toISOString(),
       backend.last_error ? redactSecrets(backend.last_error) : null,
-      backend.last_test_level || null
+      backend.last_test_level || null,
     );
   })();
 }
 
 function isModalHost(url: string): boolean {
-  try { return new URL(url).hostname.endsWith(".modal.run"); } catch { return false; }
+  try {
+    return new URL(url).hostname.endsWith(".modal.run");
+  } catch {
+    return false;
+  }
 }
 
 /**

@@ -1,4 +1,4 @@
-import { QWEN_IMAGE_DIM_MULTIPLE } from "../dims";
+import { QWEN_IMAGE_DIM_MULTIPLE } from "../../../media/dims";
 
 export interface QwenImageGraphInput {
   prompt: string;
@@ -75,15 +75,13 @@ const REF_NODE_BASE = 800;
 export function buildQwenImageGraph(input: QwenImageGraphInput): Record<string, any> {
   const { width, height } = input;
   if (width % QWEN_IMAGE_DIM_MULTIPLE !== 0 || height % QWEN_IMAGE_DIM_MULTIPLE !== 0) {
-    throw new Error(
-      `Qwen Image needs dimensions that are multiples of ${QWEN_IMAGE_DIM_MULTIPLE}; got ${width}x${height}.`
-    );
+    throw new Error(`Qwen Image needs dimensions that are multiples of ${QWEN_IMAGE_DIM_MULTIPLE}; got ${width}x${height}.`);
   }
   const refs = (input.referenceImages || []).filter(Boolean);
   if (refs.length > QWEN_IMAGE_MAX_REFERENCE_IMAGES) {
     throw new Error(
       `Qwen Image conditions on at most ${QWEN_IMAGE_MAX_REFERENCE_IMAGES} reference images; got ${refs.length}. ` +
-        "Remove one before rendering."
+        "Remove one before rendering.",
     );
   }
   const seed = input.seed ?? Math.floor(Math.random() * 1000000000);
@@ -101,7 +99,10 @@ export function buildQwenImageGraph(input: QwenImageGraphInput): Record<string, 
   };
 
   const graph: Record<string, any> = {
-    "10": { class_type: "UNETLoader", inputs: { unet_name: input.turbo ? QWEN_IMAGE_TURBO_MODEL : QWEN_IMAGE_MODEL, weight_dtype: "default" } },
+    "10": {
+      class_type: "UNETLoader",
+      inputs: { unet_name: input.turbo ? QWEN_IMAGE_TURBO_MODEL : QWEN_IMAGE_MODEL, weight_dtype: "default" },
+    },
     "13": { class_type: "QwenImage21Cache", inputs: { model: ["10", 0], device: "auto", dtype: "default" } },
     "11": { class_type: "CLIPLoader", inputs: { clip_name: QWEN_IMAGE_TEXT_ENCODER, type: "qwen_image", device: "default" } },
     "12": { class_type: "VAELoader", inputs: { vae_name: QWEN_IMAGE_VAE } },

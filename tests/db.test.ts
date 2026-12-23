@@ -41,13 +41,14 @@ describe("SQLite Database Layer & Migrations", () => {
   });
 
   it("holds app state only: no table for a project's content", () => {
-    const tables = (db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'").all() as Array<{ name: string }>)
-      .map((row) => row.name).sort();
+    const tables = (
+      db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'").all() as Array<{ name: string }>
+    )
+      .map((row) => row.name)
+      .sort();
     // `model_downloads` is app state too: which weights the user asked to
     // install for a connection, not any project's content.
-    expect(tables).toEqual([
-      "activity_events", "backends", "jobs", "model_downloads", "project_roots", "settings",
-    ]);
+    expect(tables).toEqual(["activity_events", "backends", "jobs", "model_downloads", "project_roots", "settings"]);
   });
 
   it("stores and retrieves arbitrary key-value settings", () => {

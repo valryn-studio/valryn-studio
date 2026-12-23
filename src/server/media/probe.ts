@@ -24,6 +24,8 @@ export interface VideoProbe {
   duration_s: number | null;
   width: number | null;
   height: number | null;
+  /** Pixel format reported by ffprobe (e.g. yuv420p, yuv420p10le), or null when unavailable. */
+  pix_fmt?: string | null;
   has_audio: boolean;
   /**
    * True when the video carries transparency. See `hasAlpha` for how it is read.
@@ -54,6 +56,7 @@ const EMPTY: VideoProbe = {
   duration_s: null,
   width: null,
   height: null,
+  pix_fmt: null,
   has_audio: false,
   has_alpha: false,
   probed: false,
@@ -109,6 +112,7 @@ function parseVideoProbePayload(payload: any): VideoProbe {
     duration_s: duration,
     width: video && Number(video.width) > 0 ? Number(video.width) : null,
     height: video && Number(video.height) > 0 ? Number(video.height) : null,
+    pix_fmt: typeof video?.pix_fmt === "string" && video.pix_fmt ? video.pix_fmt : null,
     has_audio: !!audio,
     has_alpha: hasAlpha(video),
     probed: true,
@@ -220,5 +224,3 @@ export async function probeAudioAsync(filePath: string): Promise<AudioProbe> {
     return { ...EMPTY_AUDIO };
   }
 }
-
-

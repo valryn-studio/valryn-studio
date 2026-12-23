@@ -63,14 +63,17 @@ export function SpeakerPicker({
   const [voicing, setVoicing] = useState<string | null>(null);
   const rootRef = useRef<HTMLDivElement>(null);
   const speaker = characters.find((character) => character.id === speakerId) ?? null;
-  const voice = speaker ? speaker.qwen_voice ?? null : narratorVoice;
+  const voice = speaker ? (speaker.qwen_voice ?? null) : narratorVoice;
   const ready = !!voice;
   const summary = (value: VoiceRef | null | undefined) => (value ? voiceLabel(value, voices) : t("speaker.noVoice"));
 
   useDismiss(open && voicing === null, rootRef, () => setOpen(false));
 
   useEffect(() => {
-    if (!open) { setQuery(""); setShowNeedy(false); }
+    if (!open) {
+      setQuery("");
+      setShowNeedy(false);
+    }
   }, [open]);
 
   const choose = (id: string | null) => {
@@ -86,12 +89,15 @@ export function SpeakerPicker({
   const voiced = shown.filter(speakerHasVoice);
   const needy = shown.filter((character) => !speakerHasVoice(character));
   const narratorShown = matches(`${t("speaker.narrator")} ${voiceName(narratorVoice)}`);
-  const voicingCharacter = voicing ? characters.find((character) => character.id === voicing) ?? null : null;
+  const voicingCharacter = voicing ? (characters.find((character) => character.id === voicing) ?? null) : null;
 
   const row = (id: string | null, name: string, current: VoiceRef | null | undefined, avatar: SpeakerCharacter | null) => {
     const has = !!current;
     return (
-      <div key={id ?? "narrator"} className={`group flex items-center gap-1 rounded-lg pr-1 hover:bg-surface-1 ${id === speakerId ? "bg-surface-1" : ""}`}>
+      <div
+        key={id ?? "narrator"}
+        className={`group flex items-center gap-1 rounded-lg pr-1 hover:bg-surface-1 ${id === speakerId ? "bg-surface-1" : ""}`}
+      >
         <button
           type="button"
           role="option"
@@ -117,7 +123,11 @@ export function SpeakerPicker({
             <Icon.edit size={12} strokeWidth={ICON_STROKE} />
           </button>
         ) : (
-          <button type="button" onClick={() => setVoicing(id ?? "")} className="px-2 py-0.5 rounded-full border border-hairline text-2xs text-ink hover:border-ink-dim flex-none">
+          <button
+            type="button"
+            onClick={() => setVoicing(id ?? "")}
+            className="px-2 py-0.5 rounded-full border border-hairline text-2xs text-ink hover:border-ink-dim flex-none"
+          >
             {t("speaker.giveVoice")}
           </button>
         )}
@@ -180,12 +190,15 @@ export function SpeakerPicker({
       {voicing !== null && (
         <VoiceDialog
           voices={voices}
-          value={voicingCharacter ? voicingCharacter.qwen_voice ?? null : narratorVoice}
+          value={voicingCharacter ? (voicingCharacter.qwen_voice ?? null) : narratorVoice}
           onChange={(chosen) => {
             if (!chosen) return;
             const id = voicingCharacter?.id ?? null;
             // A voice that fails to save leaves the speaker as it was.
-            onAssignVoice(id, chosen).then(() => choose(id), () => {});
+            onAssignVoice(id, chosen).then(
+              () => choose(id),
+              () => {},
+            );
           }}
           onClose={() => setVoicing(null)}
         />

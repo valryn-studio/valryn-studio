@@ -1,21 +1,19 @@
-import { createScene } from "../src/server/db/accessors/scenes";
+import { createScene } from "../src/server/project/scenes";
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import Database from "better-sqlite3";
 import { migrate } from "../src/server/db/migrate";
 import { createProject, readProjectJson, stageFile, writeProjectMedia } from "./helpers/project";
-import { createShot, setPinnedTake } from "../src/server/db/accessors/shots";
+import { createShot, setPinnedTake } from "../src/server/project/shots";
 import { projectModel } from "../src/server/project-fs/model";
+import { createAsset, createAssetImage, listAssets, moveImageToAsset, setAssetFavoriteMedia } from "../src/server/project/assets";
+import { countProjectImageStacks, listProjectImages, listProjectImageStacksAt } from "../src/server/project/media-library";
 import {
-  createAsset,
-  createAssetImage,
-  countProjectImages,
-  listAssets,
-  listProjectImages,
-  listProjectImagesAt,
-  moveImageToAsset,
-  setAssetFavoriteMedia,
-} from "../src/server/db/accessors/assets";
-import { countProjectVideos, countProjectAudio, listProjectAudioAt, listProjectVideos, listProjectVideosAt } from "../src/server/db/accessors/shots";
+  countProjectVideoStacks,
+  countProjectAudio,
+  listProjectAudioAt,
+  listProjectVideos,
+  listProjectVideoStacksAt,
+} from "../src/server/project/media-library";
 import { pageWindow } from "../components/ui/MediaPager";
 
 describe("Project Images & Videos Accessors", () => {
@@ -48,7 +46,7 @@ describe("Project Images & Videos Accessors", () => {
         label: "Concept sketch",
         seed: 12345,
       },
-      db
+      db,
     );
 
     // Insert a character face image
@@ -60,7 +58,7 @@ describe("Project Images & Videos Accessors", () => {
         label: "Elaine portrait",
         seed: 54321,
       },
-      db
+      db,
     );
 
     // Insert a location image
@@ -71,7 +69,7 @@ describe("Project Images & Videos Accessors", () => {
         role: "view",
         label: "Corridor plate",
       },
-      db
+      db,
     );
 
     // All images
@@ -101,7 +99,7 @@ describe("Project Images & Videos Accessors", () => {
     // Filing another still adds to the folder; nothing already there leaves it.
     const replacement = createAssetImage(
       { project_id: projectId, asset_id: null, file_path: stageFile(projectId, "replacement.jpg"), role: "view" },
-      db
+      db,
     );
     moveImageToAsset(replacement.id, loc.id, "view", db);
 
@@ -115,9 +113,16 @@ describe("Project Images & Videos Accessors", () => {
 
     const shot = createShot({ project_id: projectId, scene_id: sceneId, intent: { action: "Elaine steps out into rain" } }, db);
     const folder = projectModel(projectId, db)!.shots.find((item) => item.id === shot.id)!.folder;
-    const take = writeProjectMedia(projectId, `${folder}/takes/take-01.mp4`, {
-      model: "minimax-h3", seed: 9999, settings: { duration_s: 5, fps: 24, width: 1280, height: 720, aspect_ratio: "16:9" },
-    }, { db });
+    const take = writeProjectMedia(
+      projectId,
+      `${folder}/takes/take-01.mp4`,
+      {
+        model: "minimax-h3",
+        seed: 9999,
+        settings: { duration_s: 5, fps: 24, width: 1280, height: 720, aspect_ratio: "16:9" },
+      },
+      { db },
+    );
     setPinnedTake(shot.id, take.id, db);
 
     const videos = listProjectVideos(projectId, "all", db);
@@ -140,7 +145,7 @@ describe("Project Images & Videos Accessors", () => {
         prompt: "A vault room with steel blast door",
         source: "generation",
       },
-      db
+      db,
     );
 
     const initialList = listProjectImages(projectId, "location", db).filter((img) => img.asset_id === loc.id);
@@ -157,7 +162,7 @@ describe("Project Images & Videos Accessors", () => {
         prompt: "A vault room with steel blast door v2",
         source: "generation",
       },
-      db
+      db,
     );
 
     // Both renders remain in the location folder.
@@ -182,13 +187,21 @@ describe("Project Images & Videos Accessors", () => {
 
   it("keeps one canonical asset favorite across image and video", () => {
     const asset = createAsset({ project_id: projectId, kind: "object", name: "Relic" }, db);
-    const image = createAssetImage({
-      asset_id: asset.id,
-      file_path: stageFile(projectId, "relic.jpg"),
-      is_favorite: true,
-    }, db);
+    const image = createAssetImage(
+      {
+        asset_id: asset.id,
+        file_path: stageFile(projectId, "relic.jpg"),
+        is_favorite: true,
+      },
+      db,
+    );
     const folder = projectModel(projectId, db)!.assets.find((item) => item.id === asset.id)!.folder;
-    const video = writeProjectMedia(projectId, `${folder}/videos/relic.webm`, { name: "Relic spin", created_at: "2099-01-01T00:00:00.000Z" }, { db });
+    const video = writeProjectMedia(
+      projectId,
+      `${folder}/videos/relic.webm`,
+      { name: "Relic spin", created_at: "2099-01-01T00:00:00.000Z" },
+      { db },
+    );
 
     setAssetFavoriteMedia(asset.id, video.id, "video", true, db);
     expect(readProjectJson(projectId, `${folder}/object.json`, db).favorite).toBe("videos/relic.webm");
@@ -213,11 +226,11 @@ describe("Project Images & Videos Accessors", () => {
     ];
     expect(created).toHaveLength(4);
 
-    const first = listProjectImagesAt(projectId, "all", 2, 0, db);
-    const second = listProjectImagesAt(projectId, "all", 2, 2, db);
+    const first = listProjectImageStacksAt(projectId, "all", 2, 0, db);
+    const second = listProjectImageStacksAt(projectId, "all", 2, 2, db);
     expect([first.total, second.total]).toEqual([4, 4]);
     expect(new Set([...first.images, ...second.images].map((image) => image.id)).size).toBe(4);
-    expect(countProjectImages(projectId, db)).toEqual({
+    expect(countProjectImageStacks(projectId, db)).toEqual({
       all: 4,
       unassigned: 1,
       character: 2,
@@ -229,28 +242,46 @@ describe("Project Images & Videos Accessors", () => {
 
   it("serves any numbered page of videos directly, newest first, with the query's total", () => {
     for (let index = 1; index <= 5; index += 1) {
-      writeProjectMedia(projectId, `unassigned/videos/video-${index}.mp4`, { name: index % 2 ? `Harbour ${index}` : `Diner ${index}`, created_at: `2026-02-0${index}T00:00:00.000Z` }, { db });
+      writeProjectMedia(
+        projectId,
+        `unassigned/videos/video-${index}.mp4`,
+        { name: index % 2 ? `Harbour ${index}` : `Diner ${index}`, created_at: `2026-02-0${index}T00:00:00.000Z` },
+        { db },
+      );
     }
-    const third = listProjectVideosAt(projectId, "all", 2, 4, db);
+    const third = listProjectVideoStacksAt(projectId, "all", 2, 4, db);
     expect(third).toMatchObject({ total: 5 });
     expect(third.videos.map((video) => video.name)).toEqual(["Harbour 1"]);
-    expect(listProjectVideosAt(projectId, "all", 2, 0, db).videos.map((video) => video.name)).toEqual(["Harbour 5", "Diner 4"]);
-    const searched = listProjectVideosAt(projectId, "all", 2, 2, db, "harbour");
+    expect(listProjectVideoStacksAt(projectId, "all", 2, 0, db).videos.map((video) => video.name)).toEqual(["Harbour 5", "Diner 4"]);
+    const searched = listProjectVideoStacksAt(projectId, "all", 2, 2, db, "harbour");
     expect(searched).toMatchObject({ total: 3 });
     expect(searched.videos.map((video) => video.name)).toEqual(["Harbour 1"]);
-    expect(listProjectVideosAt(projectId, "all", 2, 10, db)).toEqual({ videos: [], total: 5 });
+    expect(listProjectVideoStacksAt(projectId, "all", 2, 10, db)).toEqual({ videos: [], total: 5 });
   });
 
   it("serves any numbered page of one audio kind, each track saying its kind", () => {
     for (let index = 1; index <= 4; index += 1) {
-      writeProjectMedia(projectId, `unassigned/audio/music-${index}.wav`, { name: `Theme ${index}`, prompt_mode: "music", created_at: `2026-02-0${index}T00:00:00.000Z` }, { db });
+      writeProjectMedia(
+        projectId,
+        `unassigned/audio/music-${index}.wav`,
+        { name: `Theme ${index}`, prompt_mode: "music", created_at: `2026-02-0${index}T00:00:00.000Z` },
+        { db },
+      );
     }
-    writeProjectMedia(projectId, "unassigned/audio/line.wav", { name: "Line", prompt_mode: "tts", created_at: "2026-02-09T00:00:00.000Z" }, { db });
+    writeProjectMedia(
+      projectId,
+      "unassigned/audio/line.wav",
+      { name: "Line", prompt_mode: "tts", created_at: "2026-02-09T00:00:00.000Z" },
+      { db },
+    );
 
     const second = listProjectAudioAt(projectId, "all", 3, 3, db, undefined, "music");
     expect(second.total).toBe(4);
     expect(second.audio.map((track) => [track.name, track.audio_kind])).toEqual([["Theme 1", "music"]]);
-    expect(listProjectAudioAt(projectId, "all", 2, 0, db).audio.map((track) => [track.name, track.audio_kind])).toEqual([["Line", "speech"], ["Theme 4", "music"]]);
+    expect(listProjectAudioAt(projectId, "all", 2, 0, db).audio.map((track) => [track.name, track.audio_kind])).toEqual([
+      ["Line", "speech"],
+      ["Theme 4", "music"],
+    ]);
     expect(listProjectAudioAt(projectId, "all", 2, 0, db, "theme 2")).toMatchObject({ total: 1 });
   });
 
@@ -262,23 +293,38 @@ describe("Project Images & Videos Accessors", () => {
     createAssetImage({ asset_id: location.id, file_path: stageFile(projectId, "roof.jpg") }, db);
     createAssetImage({ project_id: projectId, file_path: stageFile(projectId, "loose.jpg") }, db);
 
-    const page = listProjectImagesAt(projectId, "all", 1, 1, db, "hero");
+    const page = listProjectImageStacksAt(projectId, "all", 1, 1, db, "hero");
     expect(page.total).toBe(2);
     expect(page.images.map((image) => image.asset_name)).toEqual(["Hero"]);
-    expect(listProjectImagesAt(projectId, "all", 10, 0, db, "ROOF").images.map((image) => image.asset_name)).toEqual(["Roof"]);
-    expect(listProjectImagesAt(projectId, "location", 10, 0, db, "hero").total).toBe(0);
-    expect(countProjectImages(projectId, db, "hero")).toEqual({ all: 2, unassigned: 0, character: 2, location: 0, object: 0, storyboard: 0 });
+    expect(listProjectImageStacksAt(projectId, "all", 10, 0, db, "ROOF").images.map((image) => image.asset_name)).toEqual(["Roof"]);
+    expect(listProjectImageStacksAt(projectId, "location", 10, 0, db, "hero").total).toBe(0);
+    expect(countProjectImageStacks(projectId, db, "hero")).toEqual({
+      all: 2,
+      unassigned: 0,
+      character: 2,
+      location: 0,
+      object: 0,
+      storyboard: 0,
+    });
   });
 
   it("names only the references still in the project, so no card asks for a deleted file", () => {
     const sha256 = "0".repeat(64);
     writeProjectMedia(projectId, "unassigned/images/photo.png", { name: "Photo" }, { db });
-    writeProjectMedia(projectId, "unassigned/images/sheet.png", {
-      name: "Sheet",
-      references: [{ path: "unassigned/images/photo.png", sha256 }, { path: "unassigned/images/deleted.png", sha256 }],
-    }, { db });
+    writeProjectMedia(
+      projectId,
+      "unassigned/images/sheet.png",
+      {
+        name: "Sheet",
+        references: [
+          { path: "unassigned/images/photo.png", sha256 },
+          { path: "unassigned/images/deleted.png", sha256 },
+        ],
+      },
+      { db },
+    );
 
-    const sheet = listProjectImagesAt(projectId, "all", 10, 0, db).images.find((image) => image.name === "Sheet");
+    const sheet = listProjectImageStacksAt(projectId, "all", 10, 0, db).images.find((image) => image.name === "Sheet");
     expect(sheet?.reference_images).toEqual([`/project-media/${projectId}/unassigned/images/photo.png`]);
   });
 
@@ -301,7 +347,7 @@ describe("the image count and the image listing agree", () => {
     createAssetImage({ asset_id: asset.id, file_path: stageFile(projectId, "i1.png") }, db);
     createAssetImage({ project_id: projectId, file_path: stageFile(projectId, "i2.png") }, db);
 
-    const counts = countProjectImages(projectId, db);
+    const counts = countProjectImageStacks(projectId, db);
     const listed = listProjectImages(projectId, "all", db);
 
     expect(counts.all).toBe(2);
@@ -327,7 +373,7 @@ describe("the image count and the image listing agree", () => {
     const assigned = listProjectVideos(project.id, "assigned", db);
     expect(assigned.map((video) => video.id)).toEqual([inAsset]);
 
-    expect(countProjectVideos(project.id, db)).toEqual({ all: 2, assigned: 1, unassigned: 1 });
+    expect(countProjectVideoStacks(project.id, db)).toEqual({ all: 2, assigned: 1, unassigned: 1 });
     db.close();
   });
 
@@ -341,11 +387,10 @@ describe("the image count and the image listing agree", () => {
     writeProjectMedia(project.id, "unassigned/videos/b.mp4", { name: "Diner close", created_at: now }, { db });
     writeProjectMedia(project.id, "unassigned/audio/a.wav", { name: "Harbour tone", created_at: now }, { db });
 
-    expect(countProjectVideos(project.id, db)).toMatchObject({ all: 2 });
-    expect(countProjectVideos(project.id, db, "harbour")).toMatchObject({ all: 1 });
+    expect(countProjectVideoStacks(project.id, db)).toMatchObject({ all: 2 });
+    expect(countProjectVideoStacks(project.id, db, "harbour")).toMatchObject({ all: 1 });
     expect(countProjectAudio(project.id, db, "harbour")).toMatchObject({ all: 1 });
     expect(countProjectAudio(project.id, db, "diner")).toMatchObject({ all: 0 });
     db.close();
   });
 });
-

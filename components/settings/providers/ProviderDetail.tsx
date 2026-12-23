@@ -8,10 +8,8 @@ import { BundledComfy } from "../BundledComfy";
 import { ModelPacks } from "../ModelPacks";
 import { Icon, ICON_STROKE } from "../../ui/icons";
 import { IntegerInput } from "../../ui/IntegerInput";
-import { CONCURRENCY_MAX } from "@/src/server/queue/concurrency-limits";
-import {
-  BUTTON_CLASS, ErrorDetails, NUMBER_INPUT_CLASS, PRIMARY_CLASS, TECHNICAL_INPUT_CLASS,
-} from "../shared";
+import { CONCURRENCY_MAX } from "@/src/providers/concurrency-limits";
+import { BUTTON_CLASS, ErrorDetails, NUMBER_INPUT_CLASS, PRIMARY_CLASS, TECHNICAL_INPUT_CLASS } from "../shared";
 
 export type ProviderKind = ProviderItem["provider"];
 /** The providers that run ComfyUI graphs; the rest are API providers with hosted models. */
@@ -26,10 +24,11 @@ export const WEIGHT_PROVIDERS: readonly ProviderKind[] = ["local", "modal"];
 export type Concurrency = { fal: number; modal: number; runninghub: number };
 
 /** Where a key provider's key is saved, and what it looks like. */
-const KEY_PROVIDERS: Partial<Record<ProviderKind, { setting: string; placeholder: string | { key: MessageKey }; saveFailed: MessageKey }>> = {
-  fal: { setting: "fal_api_key", placeholder: "key_id:key_secret", saveFailed: "settings.saveFalKeyFailed" },
-  runninghub: { setting: "runninghub_api_key", placeholder: { key: "providers.apiKey" }, saveFailed: "settings.saveRunningHubKeyFailed" },
-};
+const KEY_PROVIDERS: Partial<Record<ProviderKind, { setting: string; placeholder: string | { key: MessageKey }; saveFailed: MessageKey }>> =
+  {
+    fal: { setting: "fal_api_key", placeholder: "key_id:key_secret", saveFailed: "settings.saveFalKeyFailed" },
+    runninghub: { setting: "runninghub_api_key", placeholder: { key: "providers.apiKey" }, saveFailed: "settings.saveRunningHubKeyFailed" },
+  };
 
 /*
   One panel for every provider: its connection, Test and Make default, how many
@@ -69,14 +68,20 @@ export function ProviderDetail({
   const [credits, setCredits] = useState<number | null>(null);
   const [confirmRemove, setConfirmRemove] = useState(false);
 
-  useEffect(() => { if (localBackend?.url) setAddress(localBackend.url); }, [localBackend?.url]);
+  useEffect(() => {
+    if (localBackend?.url) setAddress(localBackend.url);
+  }, [localBackend?.url]);
 
   const run = async (what: NonNullable<typeof busy>, action: () => Promise<void>) => {
     setBusy(what);
     setError(null);
-    try { await action(); }
-    catch (err: any) { setError(err?.message || t("settings.testError")); }
-    finally { setBusy(null); }
+    try {
+      await action();
+    } catch (err: any) {
+      setError(err?.message || t("settings.testError"));
+    } finally {
+      setBusy(null);
+    }
   };
 
   const saveKey = (event: React.FormEvent) => {
@@ -112,37 +117,41 @@ export function ProviderDetail({
     });
   };
 
-  const signInToModal = () => run("signin", async () => {
-    const res = await fetch("/api/compute/modal/authenticate", { method: "POST" });
-    if (!res.ok) {
-      const data = await res.json().catch(() => ({}));
-      throw new Error(data.error || t("settings.modalSignInIncomplete"));
-    }
-    await onChanged();
-  });
-
-  const test = () => run("test", async () => {
-    const res = await fetch("/api/backends/test", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ kind }),
+  const signInToModal = () =>
+    run("signin", async () => {
+      const res = await fetch("/api/compute/modal/authenticate", { method: "POST" });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        throw new Error(data.error || t("settings.modalSignInIncomplete"));
+      }
+      await onChanged();
     });
-    const result = await res.json().catch(() => ({}));
-    if (kind === "runninghub") setCredits(typeof result.credits === "number" ? result.credits : null);
-    await onChanged();
-    if (!res.ok) throw new Error(result.error || t("settings.testFailed"));
-  });
 
-  const makeDefault = () => run("default", async () => {
-    await callStudioOp("set_provider", { provider: kind });
-    await onChanged();
-  });
+  const test = () =>
+    run("test", async () => {
+      const res = await fetch("/api/backends/test", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ kind }),
+      });
+      const result = await res.json().catch(() => ({}));
+      if (kind === "runninghub") setCredits(typeof result.credits === "number" ? result.credits : null);
+      await onChanged();
+      if (!res.ok) throw new Error(result.error || t("settings.testFailed"));
+    });
 
-  const remove = () => run("remove", async () => {
-    await callStudioOp("remove_connection", { provider: kind });
-    setConfirmRemove(false);
-    await onChanged();
-  });
+  const makeDefault = () =>
+    run("default", async () => {
+      await callStudioOp("set_provider", { provider: kind });
+      await onChanged();
+    });
+
+  const remove = () =>
+    run("remove", async () => {
+      await callStudioOp("remove_connection", { provider: kind });
+      setConfirmRemove(false);
+      await onChanged();
+    });
 
   // The test checks the saved address; an unsaved edit would otherwise pass or fail on behalf of another server.
   const addressUnsaved = kind === "local" && address.trim().replace(/\/+$/, "") !== (localBackend?.url ?? "");
@@ -160,7 +169,13 @@ export function ProviderDetail({
             <input
               type="password"
               autoComplete="off"
-              placeholder={hasKey ? t("settings.falKeyConfigured") : typeof keyProvider.placeholder === "string" ? keyProvider.placeholder : t(keyProvider.placeholder.key)}
+              placeholder={
+                hasKey
+                  ? t("settings.falKeyConfigured")
+                  : typeof keyProvider.placeholder === "string"
+                    ? keyProvider.placeholder
+                    : t(keyProvider.placeholder.key)
+              }
               value={keyDraft}
               onChange={(e) => setKeyDraft(e.target.value)}
               className={TECHNICAL_INPUT_CLASS}
@@ -178,7 +193,13 @@ export function ProviderDetail({
         <form onSubmit={saveAddress} className="space-y-2">
           <label className="block space-y-1.5">
             <span className="text-2xs text-ink-dim">{t("providers.address")}</span>
-            <input type="text" value={address} onChange={(e) => setAddress(e.target.value)} placeholder="http://127.0.0.1:8188" className={TECHNICAL_INPUT_CLASS} />
+            <input
+              type="text"
+              value={address}
+              onChange={(e) => setAddress(e.target.value)}
+              placeholder="http://127.0.0.1:8188"
+              className={TECHNICAL_INPUT_CLASS}
+            />
           </label>
           {(addressUnsaved || !isSetUp) && (
             <button type="submit" disabled={busy !== null} className={PRIMARY_CLASS}>
@@ -194,10 +215,12 @@ export function ProviderDetail({
             <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-2xs">
               <dt className="text-ink-dim">{t("settings.workspace")}</dt>
               <dd className="font-mono text-ink text-right">{modalWorkspace || t("settings.notConnected")}</dd>
-              {settings.modal_token_id && (<>
-                <dt className="text-ink-dim">{t("settings.proxyToken")}</dt>
-                <dd className="font-mono text-ink-dim text-right">{settings.modal_token_id}</dd>
-              </>)}
+              {settings.modal_token_id && (
+                <>
+                  <dt className="text-ink-dim">{t("settings.proxyToken")}</dt>
+                  <dd className="font-mono text-ink-dim text-right">{settings.modal_token_id}</dd>
+                </>
+              )}
             </dl>
           )}
           <button type="button" onClick={signInToModal} disabled={busy !== null} className={isSetUp ? BUTTON_CLASS : PRIMARY_CLASS}>
@@ -207,7 +230,13 @@ export function ProviderDetail({
       )}
 
       {kind === "local" && (
-        <BundledComfy local={localBackend} onlyIfInstalled={isSetUp} onChanged={() => { void onChanged(); }} />
+        <BundledComfy
+          local={localBackend}
+          onlyIfInstalled={isSetUp}
+          onChanged={() => {
+            void onChanged();
+          }}
+        />
       )}
 
       {/* Test and default: only once there is something saved to test */}
@@ -228,12 +257,18 @@ export function ProviderDetail({
             </button>
           )}
           {credits !== null && (
-            <span className="text-2xs text-ink-dim font-mono">{t("settings.runningHubCredits", { credits: credits.toLocaleString(uiLocale()) })}</span>
+            <span className="text-2xs text-ink-dim font-mono">
+              {t("settings.runningHubCredits", { credits: credits.toLocaleString(uiLocale()) })}
+            </span>
           )}
         </div>
       )}
 
-      {error && <p role="alert" className="text-2xs text-fail leading-relaxed">{error}</p>}
+      {error && (
+        <p role="alert" className="text-2xs text-fail leading-relaxed">
+          {error}
+        </p>
+      )}
       {item.status === "unavailable" && item.last_error && <ErrorDetails error={item.last_error} />}
 
       {isSetUp && concurrencyLane && concurrency && (
@@ -241,8 +276,12 @@ export function ProviderDetail({
           <label className="flex items-center justify-between gap-3 text-2xs text-ink-dim">
             {t("settings.concurrency")}
             <IntegerInput
-              min={1} max={CONCURRENCY_MAX[concurrencyLane]} value={concurrency[concurrencyLane]}
-              onChange={(count) => { if (count !== null) onConcurrency({ ...concurrency, [concurrencyLane]: count }); }}
+              min={1}
+              max={CONCURRENCY_MAX[concurrencyLane]}
+              value={concurrency[concurrencyLane]}
+              onChange={(count) => {
+                if (count !== null) onConcurrency({ ...concurrency, [concurrencyLane]: count });
+              }}
               className={NUMBER_INPUT_CLASS}
             />
           </label>
@@ -278,10 +317,17 @@ export function ProviderDetail({
             <div className="space-y-2">
               <p className="text-2xs text-ink-dim leading-relaxed">{t("providers.removeConfirm", { name: item.name })}</p>
               <div className="flex items-center gap-2">
-                <button type="button" onClick={remove} disabled={busy !== null} className="px-4 py-1.5 rounded-full bg-fail text-bg text-xs font-medium hover:bg-fail/90 transition-all disabled:opacity-40">
+                <button
+                  type="button"
+                  onClick={remove}
+                  disabled={busy !== null}
+                  className="px-4 py-1.5 rounded-full bg-fail text-bg text-xs font-medium hover:bg-fail/90 transition-all disabled:opacity-40"
+                >
                   {busy === "remove" ? t("providers.removing") : t("common.remove")}
                 </button>
-                <button type="button" onClick={() => setConfirmRemove(false)} className={BUTTON_CLASS}>{t("common.cancel")}</button>
+                <button type="button" onClick={() => setConfirmRemove(false)} className={BUTTON_CLASS}>
+                  {t("common.cancel")}
+                </button>
               </div>
             </div>
           ) : (

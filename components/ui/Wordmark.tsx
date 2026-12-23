@@ -13,8 +13,12 @@ export function Wordmark({ className }: { className?: string }) {
         <polygon points="50,54 69,0 100,0 65.59,98.31" fill="currentColor" />
       </g>
       <g fill="currentColor" style={{ fontFamily: "var(--font-outfit), sans-serif", fontSize: 54, letterSpacing: "0.16em" }}>
-        <text x="69" y="48" fontWeight={600}>ALRYN</text>
-        <text x="306" y="48" fontWeight={200} fillOpacity={0.5}>STUDIO</text>
+        <text x="69" y="48" fontWeight={600}>
+          ALRYN
+        </text>
+        <text x="306" y="48" fontWeight={200} fillOpacity={0.5}>
+          STUDIO
+        </text>
       </g>
     </svg>
   );

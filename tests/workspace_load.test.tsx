@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import React from "react";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { ProjectLoadCover, projectLoadState } from "../components/workspace/WorkspaceLayout";
+import { ProjectLoadCover, projectLoadState } from "../components/workspace/ProjectLoadCover";
 import en from "../config/locales/en.json";
 
 afterEach(cleanup);

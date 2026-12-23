@@ -12,11 +12,7 @@ import type { Config } from "tailwindcss";
  * grey, the answer is spacing, not another grey.
  */
 export default {
-  content: [
-    "./app/**/*.{js,ts,jsx,tsx,mdx}",
-    "./src/**/*.{js,ts,jsx,tsx,mdx}",
-    "./components/**/*.{js,ts,jsx,tsx,mdx}",
-  ],
+  content: ["./app/**/*.{js,ts,jsx,tsx,mdx}", "./src/**/*.{js,ts,jsx,tsx,mdx}", "./components/**/*.{js,ts,jsx,tsx,mdx}"],
   theme: {
     extend: {
       /*
@@ -71,7 +67,7 @@ export default {
         // Compute health only: a provider connection that is up.
         health: "rgb(var(--health-rgb) / <alpha-value>)",
 
-        // The brand's one accent, never state: the logo's V and the Canvas card you chose.
+        // The brand's one accent, never state: the logo's V and active chain highlights.
         brass: "rgb(var(--brass-rgb) / <alpha-value>)",
       },
 

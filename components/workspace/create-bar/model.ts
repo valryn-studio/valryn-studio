@@ -37,9 +37,7 @@ export interface AttachedReference {
    *
    * A caller that only has file paths - a reused prompt replaying the pictures
    * a past job cited - has no image id to name, and sets `synthetic` so the id is
-   * understood as a React key and nothing else. It used to be detected by
-   * looking for "-ref-" inside the id, which is a private convention of one
-   * call site doing type discrimination by substring.
+   * understood as a React key and nothing else.
    */
   id: string;
   synthetic?: boolean;
@@ -88,9 +86,9 @@ export function activeAssetFor<T extends { id: string }>(opts: {
   selectedAsset: T | null;
 }): T | null {
   if (!isAssetMode(opts.mode)) return null;
-  return (opts.externalTargetAssetId ? opts.allAssets.find((a) => a.id === opts.externalTargetAssetId) : null) ||
-    opts.selectedAsset ||
-    null;
+  return (
+    (opts.externalTargetAssetId ? opts.allAssets.find((a) => a.id === opts.externalTargetAssetId) : null) || opts.selectedAsset || null
+  );
 }
 
 /** The destination pill: where Send files what it makes, or null where there is nothing to name. */
@@ -106,10 +104,13 @@ export function destinationLabel(opts: {
 }): string | null {
   // Speech in a character's voice outside a shot lands in that character's folder.
   if (opts.isAudioMode) {
-    return opts.audioKind === "voice" ? t("createBar.voices")
-      : opts.audioShot ? formatShotIdentifier(opts.audioShot)
-      : opts.audioKind === "speech" && opts.speaker ? opts.speaker.name
-      : null;
+    return opts.audioKind === "voice"
+      ? t("createBar.voices")
+      : opts.audioShot
+        ? formatShotIdentifier(opts.audioShot)
+        : opts.audioKind === "speech" && opts.speaker
+          ? opts.speaker.name
+          : null;
   }
   switch (opts.mode) {
     case "face":
@@ -181,7 +182,6 @@ export function formatAutoPrompt(opts: {
   return `${prefix}. ${desc}`;
 }
 
-
 /** Labels describe cards; structured action describes the actual shot. */
 export function shotDraftDescription(shot: {
   description?: string | null;
@@ -201,7 +201,7 @@ export function draftShotPrompt(
     intent?: { action?: string | null; shot_size?: string | null; camera?: { motion?: string | null } | null } | null;
     prompt_override?: string | null;
   },
-  stylePreset?: string | null
+  stylePreset?: string | null,
 ): string {
   const description = shotDraftDescription(shot);
   if (!description) return "";
@@ -233,7 +233,7 @@ export function draftAssetPrompt(
     reference_prompt?: string | null;
     reference_prompt_source?: string | null;
   },
-  stylePreset?: string | null
+  stylePreset?: string | null,
 ): string | null {
   if (asset.kind !== "character" && asset.kind !== "location" && asset.kind !== "object") return null;
   const drafted = draftReferencePrompt({
@@ -244,5 +244,5 @@ export function draftAssetPrompt(
     },
     style: STYLE_PRESET_LABELS[stylePreset || "cinematic"] || "Cinematic",
   });
-  return asset.reference_prompt_source === "authored" ? asset.reference_prompt ?? drafted : drafted;
+  return asset.reference_prompt_source === "authored" ? (asset.reference_prompt ?? drafted) : drafted;
 }

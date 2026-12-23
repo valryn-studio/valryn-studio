@@ -1,10 +1,10 @@
-import { execFile } from 'node:child_process';
-import { createHash } from 'node:crypto';
-import { copyFile, mkdir, readdir, readFile, rename, stat, unlink } from 'node:fs/promises';
-import path from 'node:path';
-import { promisify } from 'node:util';
-import { pruneCacheDir, touchCacheEntry } from '../media/cache-prune';
-import { ffmpegPath } from '../media/ffmpeg';
+import { execFile } from "node:child_process";
+import { createHash } from "node:crypto";
+import { copyFile, mkdir, readdir, readFile, rename, stat, unlink } from "node:fs/promises";
+import path from "node:path";
+import { promisify } from "node:util";
+import { pruneCacheDir, touchCacheEntry } from "../media/cache-prune";
+import { ffmpegPath } from "../media/ffmpeg";
 
 const run = promisify(execFile);
 
@@ -18,27 +18,36 @@ const run = promisify(execFile);
 */
 
 const cacheRoot = process.env.VALRYN_CACHE_DIR
-  ? path.join(path.resolve(process.env.VALRYN_CACHE_DIR), 'pieces')
-  : path.resolve(process.cwd(), 'data', 'cache', 'pieces');
+  ? path.join(path.resolve(process.env.VALRYN_CACHE_DIR), "pieces")
+  : path.resolve(process.cwd(), "data", "cache", "pieces");
 
 /** Raised when how a piece is encoded changes, so no piece made the old way is read. */
-const PIECE_VERSION = 1;
+const PIECE_VERSION = 2;
 
 /** What makes a piece: its arguments, its inputs' versions, its staged files' bytes, and the encoder. */
 async function pieceKey(dir: string, args: string[]): Promise<string> {
   const inputs: Array<[string, number, number] | [string, null]> = [];
   for (const [index, value] of args.entries()) {
-    if (args[index - 1] !== '-i') continue;
+    if (args[index - 1] !== "-i") continue;
     const info = await stat(path.resolve(dir, value)).catch(() => null);
     inputs.push(info?.isFile() ? [value, info.size, info.mtimeMs] : [value, null]);
   }
   // Files staged in the item's own folder (title text, a grade's LUT) are named, not versioned, in the arguments.
   const staged: Array<[string, string]> = [];
   for (const name of (await readdir(dir)).sort()) {
-    staged.push([name, createHash('sha256').update(await readFile(path.join(dir, name))).digest('hex')]);
+    staged.push([
+      name,
+      createHash("sha256")
+        .update(await readFile(path.join(dir, name)))
+        .digest("hex"),
+    ]);
   }
-  const encoder = await stat(ffmpegPath()).then((info) => [ffmpegPath(), info.size, info.mtimeMs]).catch(() => [ffmpegPath()]);
-  return createHash('sha256').update(JSON.stringify([PIECE_VERSION, encoder, args, inputs, staged])).digest('hex');
+  const encoder = await stat(ffmpegPath())
+    .then((info) => [ffmpegPath(), info.size, info.mtimeMs])
+    .catch(() => [ffmpegPath()]);
+  return createHash("sha256")
+    .update(JSON.stringify([PIECE_VERSION, encoder, args, inputs, staged]))
+    .digest("hex");
 }
 
 /**
@@ -47,8 +56,13 @@ async function pieceKey(dir: string, args: string[]): Promise<string> {
  * it staged), into the cache. `outputs(video, audio)` gives the arguments that
  * write them, after `args`.
  */
-export async function cachedPiece(dir: string, args: string[], outputs: (video: string, audio: string) => string[], timeout: number): Promise<{ video: string; audio: string; reused: boolean }> {
-  const key = await pieceKey(dir, [...args, ...outputs('<video>', '<audio>')]);
+export async function cachedPiece(
+  dir: string,
+  args: string[],
+  outputs: (video: string, audio: string) => string[],
+  timeout: number,
+): Promise<{ video: string; audio: string; reused: boolean }> {
+  const key = await pieceKey(dir, [...args, ...outputs("<video>", "<audio>")]);
   // The same piece twice in one cut (a repeated take, title or still), encoded side by side, is encoded once.
   const pending = encoding.get(key);
   if (pending) return { ...(await pending), reused: true };
@@ -64,10 +78,23 @@ export async function cachedPiece(dir: string, args: string[], outputs: (video: 
 /** Pieces being encoded now, by key. */
 const encoding = new Map<string, Promise<{ video: string; audio: string; reused: boolean }>>();
 
-async function makePiece(dir: string, args: string[], outputs: (video: string, audio: string) => string[], timeout: number, key: string): Promise<{ video: string; audio: string; reused: boolean }> {
+async function makePiece(
+  dir: string,
+  args: string[],
+  outputs: (video: string, audio: string) => string[],
+  timeout: number,
+  key: string,
+): Promise<{ video: string; audio: string; reused: boolean }> {
   const video = path.join(cacheRoot, `${key}.mp4`);
   const audio = path.join(cacheRoot, `${key}.wav`);
-  const [hasVideo, hasAudio] = await Promise.all([video, audio].map((file) => stat(file).then((info) => info.isFile() && info.size > 0, () => false)));
+  const [hasVideo, hasAudio] = await Promise.all(
+    [video, audio].map((file) =>
+      stat(file).then(
+        (info) => info.isFile() && info.size > 0,
+        () => false,
+      ),
+    ),
+  );
   if (hasVideo && hasAudio) {
     await Promise.all([touchCacheEntry(video), touchCacheEntry(audio)]);
     return { video, audio, reused: true };
@@ -87,7 +114,14 @@ async function makePiece(dir: string, args: string[], outputs: (video: string, a
     await rename(newVideo, video);
   } catch {
     // Another export holds an older copy open: this one uses its own, and the startup prune clears it.
-    return { video: newVideo, audio: await stat(newAudio).then(() => newAudio, () => audio), reused: false };
+    return {
+      video: newVideo,
+      audio: await stat(newAudio).then(
+        () => newAudio,
+        () => audio,
+      ),
+      reused: false,
+    };
   }
   return { video, audio, reused: false };
 }
@@ -98,7 +132,7 @@ async function makePiece(dir: string, args: string[], outputs: (video: string, a
  * than encoding the scene again. A pruned one makes the scene render again.
  */
 export function keptSoundPath(pictureKey: string): string {
-  return path.join(cacheRoot, `${createHash('sha256').update(`scene-sound:${pictureKey}`).digest('hex')}.wav`);
+  return path.join(cacheRoot, `${createHash("sha256").update(`scene-sound:${pictureKey}`).digest("hex")}.wav`);
 }
 
 /** Keep a scene render's take sound under its picture key. */
@@ -113,7 +147,13 @@ export async function keepSound(file: string, pictureKey: string): Promise<void>
 /** A kept take sound, marked used, or null when it is gone. */
 export async function keptSound(pictureKey: string): Promise<string | null> {
   const file = keptSoundPath(pictureKey);
-  if (!await stat(file).then((info) => info.isFile() && info.size > 0, () => false)) return null;
+  if (
+    !(await stat(file).then(
+      (info) => info.isFile() && info.size > 0,
+      () => false,
+    ))
+  )
+    return null;
   await touchCacheEntry(file);
   return file;
 }
@@ -121,7 +161,8 @@ export async function keptSound(pictureKey: string): Promise<string | null> {
 /** Remove pieces unused for 30 days, past 4 GB the least recently used, and interrupted encodes. */
 export function prunePieces(now = Date.now(), maxBytes = 4 * 1024 * 1024 * 1024): Promise<number> {
   return pruneCacheDir(cacheRoot, {
-    now, maxBytes,
+    now,
+    maxBytes,
     isEntry: (name) => /^[0-9a-f]{64}\.(mp4|wav)$/.test(name),
     isTemporary: (name) => /^[0-9a-f]{64}\.\d+\.\d+\.[0-9a-z]+\.tmp\.(mp4|wav)$/.test(name),
   });

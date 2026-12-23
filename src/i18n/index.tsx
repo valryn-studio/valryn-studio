@@ -108,9 +108,7 @@ export type Vars = Record<string, string | number>;
 /** Substitute `{name}` placeholders. An unknown placeholder is left as written, so it is visible. */
 function fill(template: string, vars?: Vars): string {
   if (!vars) return template;
-  return template.replace(/\{(\w+)\}/g, (whole, key: string) =>
-    key in vars ? String(vars[key]) : whole
-  );
+  return template.replace(/\{(\w+)\}/g, (whole, key: string) => (key in vars ? String(vars[key]) : whole));
 }
 
 export function translate(language: Language, key: MessageKey, vars?: Vars): string {
@@ -151,6 +149,6 @@ export function useTx(): (key: MessageKey, vars: NodeVars) => ReactNode {
         return piece;
       });
     },
-    [language]
+    [language],
   );
 }

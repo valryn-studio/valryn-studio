@@ -1,10 +1,11 @@
 import { parseMultipart, type UploadedForm } from "@/src/server/media/multipart";
 import { withRequestPolicy, withUploadRequestPolicy } from "@/src/server/request-policy";
 import { NextResponse } from "next/server";
-import { getAsset, getAssetImages, createAssetImage } from "@/src/server/db/accessors/assets";
+import { getAsset, getAssetImages, createAssetImage } from "@/src/server/project/assets";
 const MAX_UPLOAD_BYTES = 100 * 1024 * 1024;
 import { readImageSizeFromFile } from "@/src/server/media/image-size";
 import { withIngestedUpload } from "@/src/server/media/ingest";
+import { routeError } from "@/src/server/route-error";
 
 async function handleGET(request: Request, { params }: { params: Promise<{ id: string; assetId: string }> }) {
   try {
@@ -13,8 +14,8 @@ async function handleGET(request: Request, { params }: { params: Promise<{ id: s
     if (!asset || asset.project_id !== id) return NextResponse.json({ error: "Asset not found" }, { status: 404 });
     const images = getAssetImages(assetId, undefined, id);
     return NextResponse.json({ images });
-  } catch (error: any) {
-    return NextResponse.json({ error: error.message }, { status: error.status || 500 });
+  } catch (error) {
+    return routeError(error);
   }
 }
 
@@ -24,7 +25,7 @@ async function handlePOST(request: Request, { params }: { params: Promise<{ id: 
     const { id, assetId } = await params;
     const asset = getAsset(assetId, undefined, id);
     if (!asset || asset.project_id !== id) return NextResponse.json({ error: "Asset not found" }, { status: 404 });
-    const formData = upload = await parseMultipart(request, MAX_UPLOAD_BYTES);
+    const formData = (upload = await parseMultipart(request, MAX_UPLOAD_BYTES));
     const file = formData.get("file") as File | null;
     /*
       "view" is the neutral role. The old default here was "full_body", which
@@ -56,15 +57,16 @@ async function handlePOST(request: Request, { params }: { params: Promise<{ id: 
           height: size?.height,
           source: "upload",
         });
-      }
+      },
     );
 
     return NextResponse.json({ image }, { status: 201 });
-  } catch (error: any) {
-    return NextResponse.json({ error: error.message }, { status: error.status || 500 });
-  } finally { await upload?.dispose(); }
+  } catch (error) {
+    return routeError(error);
+  } finally {
+    await upload?.dispose();
+  }
 }
-
 
 export const GET = withRequestPolicy(handleGET);
 export const POST = withUploadRequestPolicy(handlePOST);

@@ -5,15 +5,18 @@ let db: Database.Database;
 const queued: any[] = [];
 vi.mock("../src/server/db/connection", () => ({ getDb: () => db }));
 vi.mock("../src/server/queue/worker", () => ({
-  queueJob: (job: any) => { queued.push(job); return `job-${queued.length}`; },
+  queueJob: (job: any) => {
+    queued.push(job);
+    return `job-${queued.length}`;
+  },
   getQueueWorker: () => ({ getBackendState: () => ({ available: true }) }),
 }));
 
 const { migrate } = await import("../src/server/db/migrate");
 const { createProject, writeProjectMedia } = await import("./helpers/project");
 const { projectModel } = await import("../src/server/project-fs/model");
-const { createScene } = await import("../src/server/db/accessors/scenes");
-const { createShot, updateShot } = await import("../src/server/db/accessors/shots");
+const { createScene } = await import("../src/server/project/scenes");
+const { createShot, updateShot } = await import("../src/server/project/shots");
 const { enqueueShotVideo } = await import("../src/server/queue/intake");
 
 let projectId: string;
@@ -43,6 +46,8 @@ it("renders a 2 s take on Local, and FAL refuses it rather than lengthening it",
   expect(local.inputs.duration.frames).toBeLessThan(124);
 
   queued.length = 0;
-  expect(() => enqueueShotVideo({ projectId, shotId, provider: "fal", notify: false, db })).toThrow(/FAL renders MiniMax H3 takes of 5 s or longer/);
+  expect(() => enqueueShotVideo({ projectId, shotId, provider: "fal", notify: false, db })).toThrow(
+    /FAL renders MiniMax H3 takes of 5 s or longer/,
+  );
   expect(queued).toHaveLength(0);
 });

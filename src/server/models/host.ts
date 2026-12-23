@@ -1,4 +1,4 @@
-import { hostEntries, hostEntryName, hostPlatform, loadManifest, type HostEntry } from "../comfy/manifest";
+import { hostEntries, hostEntryName, hostPlatform, isSpeedUp, loadManifest, type HostEntry } from "../comfy/manifest";
 import { installRoot } from "../install-root";
 import { opError } from "../errors";
 import { DEEP_FILTER_PACK, deepFilterBinary } from "../media/deep-filter";
@@ -33,22 +33,41 @@ const PROGRAM_OVERRIDE: Record<string, string> = { [TRANSCRIPTS_PACK]: "VALRYN_W
  * install folder.
  */
 async function lacking(packId: string): Promise<{ entries: HostEntry[]; unbuilt: boolean }> {
-  const entries = hostEntries(packId);
+  const entries = hostEntries(packId).filter((entry) => !isSpeedUp(entry));
   if (packId === TRANSCRIPTS_PACK) {
     const missing = whisperMissing();
-    return { entries: entries.filter((entry) => missing.includes(entry.id)), unbuilt: missing.some((id) => !entries.some((entry) => entry.id === id)) };
+    return {
+      entries: entries.filter((entry) => missing.includes(entry.id)),
+      unbuilt: missing.some((id) => !entries.some((entry) => entry.id === id)),
+    };
   }
   if (packId === DEEP_FILTER_PACK) {
     return deepFilterBinary() ? { entries: [], unbuilt: false } : { entries, unbuilt: entries.length === 0 };
   }
   const missing: HostEntry[] = [];
-  for (const entry of entries) if (!(await hostEntryInstalled(entry, hostRoot()))) missing.push(entry);
+  const upgradingPortables = new Set<string>();
+  for (const entry of entries) {
+    if (entry.kind === "node" && upgradingPortables.has(entry.needs)) {
+      missing.push(entry);
+      continue;
+    }
+    if (!(await hostEntryInstalled(entry, hostRoot()))) {
+      missing.push(entry);
+      if (entry.kind === "portable") upgradingPortables.add(entry.id);
+    }
+  }
   return { entries: missing, unbuilt: false };
 }
 
-/** A pack's entries this machine lacks and can install. */
+/**
+ * A pack's entries this machine lacks and can install: what it needs, and the
+ * speed-ups for its GPU (`gpu` in `config/models.json`), which are offered
+ * but never what refuses a job.
+ */
 export async function missingHostEntries(packId: string): Promise<HostEntry[]> {
-  return (await lacking(packId)).entries;
+  const speedUps: HostEntry[] = [];
+  for (const entry of hostEntries(packId)) if (isSpeedUp(entry) && !(await hostEntryInstalled(entry, hostRoot()))) speedUps.push(entry);
+  return [...(await lacking(packId)).entries, ...speedUps];
 }
 
 /**
@@ -63,15 +82,21 @@ export async function assertHostPackInstalled(packId: string): Promise<void> {
   const { entries: missing, unbuilt } = await lacking(packId);
   if (!missing.length && !unbuilt) return;
   if (!missing.length) {
-    throw opError(409, `The ${pack.name} pack has no build of its program for this platform (${hostPlatform()}). Nothing was queued. Put the program on PATH or name it with ${PROGRAM_OVERRIDE[packId] ?? "its variable"}.`);
+    throw opError(
+      409,
+      `The ${pack.name} pack has no build of its program for this platform (${hostPlatform()}). Nothing was queued. Put the program on PATH or name it with ${PROGRAM_OVERRIDE[packId] ?? "its variable"}.`,
+    );
   }
   const report: MissingOnConnection = {
     backend_id: "host",
     backend_name: HOST_NAME,
     models: missing.map((entry) => ({
-      id: entry.id, pack: pack.id, pack_name: pack.name,
+      id: entry.id,
+      pack: pack.id,
+      pack_name: pack.name,
       filename: hostEntryName(entry),
-      directory: entry.directory, size_bytes: entry.size_bytes,
+      directory: entry.directory,
+      size_bytes: entry.size_bytes,
     })),
   };
   const files = report.models.map((model) => `${model.directory}/${model.filename}`).join(", ");

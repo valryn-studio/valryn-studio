@@ -1,5 +1,5 @@
-import path from 'node:path';
-import { saveAudioNode } from './save-audio';
+import path from "node:path";
+import { saveAudioNode } from "./save-audio";
 
 /*
   AuK speech enhancement, built from the official template of Tencent
@@ -31,18 +31,18 @@ import { saveAudioNode } from './save-audio';
 */
 
 /** The AuK cookbook's speech-enhancement instruction, sent as written. */
-export const AUK_ENHANCE_INSTRUCTION = 'Preserve all speakers, remove noise and reverberation, and output clean speech of the same length.';
+export const AUK_ENHANCE_INSTRUCTION = "Preserve all speakers, remove noise and reverberation, and output clean speech of the same length.";
 /** Where the weights live, under ComfyUI's models folder: AuK base and its Qwen2.5-Omni-3B encoder, each a folder the node loads whole. */
-export const AUK_FOLDER = 'auk';
-export const AUK_CHECKPOINT_FOLDER = 'AuK';
-export const AUK_ENCODER_FOLDER = 'Qwen2.5-Omni-3B';
-export const AUK_CHECKPOINT_FILE = 'auk_base.safetensors';
+export const AUK_FOLDER = "auk";
+export const AUK_CHECKPOINT_FOLDER = "AuK";
+export const AUK_ENCODER_FOLDER = "Qwen2.5-Omni-3B";
+export const AUK_CHECKPOINT_FILE = "auk_base.safetensors";
 /** The longest piece: source and output share a 30 s sequence, less a margin for the model's frame rounding. */
 export const AUK_PIECE_MAX_S = 14;
 /** The rate AuK writes. */
 export const AUK_SAMPLE_RATE = 24000;
 /** The template's loader, with cpu_offload on (above). */
-export const AUK_LOADER = { device: 'cuda:0', dtype: 'bf16', cpu_offload: true };
+export const AUK_LOADER = { device: "cuda:0", dtype: "bf16", cpu_offload: true };
 /** The template's sampler and seed. */
 export const AUK_SAMPLING = { seed: 42, nfe_steps: 32, cfg_strength: 2.0, sway_sampling_coef: -1.0 };
 
@@ -54,16 +54,33 @@ export function aukWeightPaths(modelsDir: string | null): { checkpoint: string; 
   return { checkpoint: path.join(base, relative.checkpoint), encoder: path.join(base, relative.encoder) };
 }
 
-export function buildAukEnhanceGraph(options: { audio: string; seconds: number; modelsDir: string | null; prefix: string }): Record<string, any> {
+export function buildAukEnhanceGraph(options: {
+  audio: string;
+  seconds: number;
+  modelsDir: string | null;
+  prefix: string;
+}): Record<string, any> {
   if (!(options.seconds > 0 && options.seconds <= AUK_PIECE_MAX_S)) {
     throw new Error(`AuK enhances at most ${AUK_PIECE_MAX_S} s at a time; this piece is ${options.seconds} s.`);
   }
   const weights = aukWeightPaths(options.modelsDir);
   return {
-    '1': { class_type: 'AuKModelLoader', inputs: { checkpoint_path: weights.checkpoint, config_path: '', qwen_path: weights.encoder, ...AUK_LOADER } },
-    '2': { class_type: 'LoadAudio', inputs: { audio: options.audio } },
-    '3': { class_type: 'AuKGenerateEdit', inputs: { engine: ['1', 0], input_audio: ['2', 0], instruction: AUK_ENHANCE_INSTRUCTION,
-      generation_seconds: options.seconds, use_prompt_enhancer: false, ...AUK_SAMPLING } },
-    '5': saveAudioNode(['3', 0], options.prefix),
+    "1": {
+      class_type: "AuKModelLoader",
+      inputs: { checkpoint_path: weights.checkpoint, config_path: "", qwen_path: weights.encoder, ...AUK_LOADER },
+    },
+    "2": { class_type: "LoadAudio", inputs: { audio: options.audio } },
+    "3": {
+      class_type: "AuKGenerateEdit",
+      inputs: {
+        engine: ["1", 0],
+        input_audio: ["2", 0],
+        instruction: AUK_ENHANCE_INSTRUCTION,
+        generation_seconds: options.seconds,
+        use_prompt_enhancer: false,
+        ...AUK_SAMPLING,
+      },
+    },
+    "5": saveAudioNode(["3", 0], options.prefix),
   };
 }

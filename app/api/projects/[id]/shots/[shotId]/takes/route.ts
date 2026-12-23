@@ -3,11 +3,12 @@ import { withRequestPolicy, withUploadRequestPolicy } from "@/src/server/request
 import { NextResponse } from "next/server";
 import { getDb } from "@/src/server/db/connection";
 import { probeVideoAsync } from "@/src/server/media/probe";
-import { assignShotTake } from "@/src/server/db/accessors/shots";
+import { assignShotTake } from "@/src/server/project/shots";
 import { withIngestedUpload } from "@/src/server/media/ingest";
 import { stepNameFor } from "@/src/server/media/step-names";
 import { projectModel } from "@/src/server/project-fs/model";
 import { fileStagedMedia } from "@/src/server/project-fs/file-media";
+import { routeError } from "@/src/server/route-error";
 
 const MAX_VIDEO_BYTES = 1024 * 1024 * 1024;
 
@@ -23,8 +24,8 @@ async function handleGET(_request: Request, { params }: { params: Promise<{ id: 
       .sort((a, b) => b.created_at.localeCompare(a.created_at))
       .map(({ path: _path, sidecar: _sidecar, ...take }) => take);
     return NextResponse.json({ takes });
-  } catch (error: any) {
-    return NextResponse.json({ error: error.message }, { status: error.status || 500 });
+  } catch (error) {
+    return routeError(error);
   }
 }
 
@@ -42,7 +43,7 @@ async function handlePOST(request: Request, { params }: { params: Promise<{ id: 
 
     // A video file uploaded straight into the shot's takes/.
     if (contentType.includes("multipart/form-data")) {
-      const formData = upload = await parseMultipart(request, MAX_VIDEO_BYTES);
+      const formData = (upload = await parseMultipart(request, MAX_VIDEO_BYTES));
       const file = formData.get("file") as File | null;
 
       if (!file) {
@@ -62,13 +63,26 @@ async function handlePOST(request: Request, { params }: { params: Promise<{ id: 
         { projectId, fallbackExtension: ".mp4", maxBytes: MAX_VIDEO_BYTES, allowedMimePrefixes: ["video/"] },
         async ({ localPath }) => {
           const probe = await probeVideoAsync(localPath);
-          const generation = fileStagedMedia(projectId, localPath, "video", { shotId }, {
-            name: stepNameFor("upload", file.name), original_name: file.name, prompt_mode: "upload",
-            duration_s: probe.duration_s, fps: probe.fps, width: probe.width, height: probe.height,
-            has_audio: probe.has_audio, has_alpha: probe.has_alpha ?? null,
-          }, db);
+          const generation = fileStagedMedia(
+            projectId,
+            localPath,
+            "video",
+            { shotId },
+            {
+              name: stepNameFor("upload", file.name),
+              original_name: file.name,
+              prompt_mode: "upload",
+              duration_s: probe.duration_s,
+              fps: probe.fps,
+              width: probe.width,
+              height: probe.height,
+              has_audio: probe.has_audio,
+              has_alpha: probe.has_alpha ?? null,
+            },
+            db,
+          );
           return { generation, media_id: generation.id };
-        }
+        },
       );
       return NextResponse.json({ success: true, ...result }, { status: 201 });
     }
@@ -86,14 +100,17 @@ async function handlePOST(request: Request, { params }: { params: Promise<{ id: 
     const generation = model.generations.find((item) => item.id === body.media_id);
     if (!generation) return NextResponse.json({ error: "Take not found in this project" }, { status: 404 });
     if (generation.media_kind !== "video") return NextResponse.json({ error: "Only videos can be selected as takes" }, { status: 400 });
-    if (generation.asset_id) return NextResponse.json({ error: "Take belongs to an asset. Only unassigned videos can be added to a shot." }, { status: 409 });
-    if ((generation.shot_id && generation.shot_id !== shotId) || generation.scene_id) return NextResponse.json({ error: "Take is assigned to another shot" }, { status: 409 });
+    if (generation.asset_id)
+      return NextResponse.json({ error: "Take belongs to an asset. Only unassigned videos can be added to a shot." }, { status: 409 });
+    if ((generation.shot_id && generation.shot_id !== shotId) || generation.scene_id)
+      return NextResponse.json({ error: "Take is assigned to another shot" }, { status: 409 });
     assignShotTake(shotId, body.media_id, db, projectId);
     return NextResponse.json({ success: true, media_id: body.media_id });
-  } catch (error: any) {
-    console.error("Shot take upload error:", error);
-    return NextResponse.json({ error: error.message }, { status: error.status || 500 });
-  } finally { await upload?.dispose(); }
+  } catch (error) {
+    return routeError(error);
+  } finally {
+    await upload?.dispose();
+  }
 }
 
 export const GET = withRequestPolicy(handleGET);

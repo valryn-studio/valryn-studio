@@ -13,7 +13,7 @@ const SHELL = process.platform === "win32" ? "chrome-headless-shell.exe" : "chro
 const FFMPEG = process.platform === "win32" ? "ffmpeg.exe" : "ffmpeg";
 
 function bundleChrome(root: string, build: string): string {
-  const folder = path.join(root, "chrome", "chrome-headless-shell", build, "chrome-headless-shell-win64");
+  const folder = path.join(root, "bundled", "chrome", "chrome-headless-shell", build, "chrome-headless-shell-win64");
   mkdirSync(folder, { recursive: true });
   const file = path.join(folder, SHELL);
   writeFileSync(file, "");
@@ -34,7 +34,11 @@ describe("the motion renderer's Chrome", () => {
 
   afterEach(() => {
     rmSync(scratch, { recursive: true, force: true });
-    for (const [key, value] of [["VALRYN_CHROME", saved.chrome], ["VALRYN_FFMPEG", saved.ffmpeg], ["VALRYN_FFPROBE", saved.ffprobe]] as const) {
+    for (const [key, value] of [
+      ["VALRYN_CHROME", saved.chrome],
+      ["VALRYN_FFMPEG", saved.ffmpeg],
+      ["VALRYN_FFPROBE", saved.ffprobe],
+    ] as const) {
       if (value === undefined) delete process.env[key];
       else process.env[key] = value;
     }
@@ -53,7 +57,9 @@ describe("the motion renderer's Chrome", () => {
   });
 
   it("skips a build folder whose executable is missing", () => {
-    mkdirSync(path.join(scratch, "chrome", "chrome-headless-shell", "win64-200.0.0.0", "chrome-headless-shell-win64"), { recursive: true });
+    mkdirSync(path.join(scratch, "bundled", "chrome", "chrome-headless-shell", "win64-200.0.0.0", "chrome-headless-shell-win64"), {
+      recursive: true,
+    });
     const real = bundleChrome(scratch, "win64-156.0.8078.47");
     expect(motionBrowserPath()).toBe(real);
   });
@@ -66,11 +72,11 @@ describe("the motion renderer's Chrome", () => {
 
   it("hands the render process the bundled Chrome and FFmpeg", () => {
     const chrome = bundleChrome(scratch, "win64-156.0.8078.47");
-    mkdirSync(path.join(scratch, "ffmpeg"));
-    writeFileSync(path.join(scratch, "ffmpeg", FFMPEG), "");
+    mkdirSync(path.join(scratch, "bundled", "ffmpeg"), { recursive: true });
+    writeFileSync(path.join(scratch, "bundled", "ffmpeg", FFMPEG), "");
     expect(renderToolEnv()).toEqual({
       HYPERFRAMES_BROWSER_PATH: chrome,
-      HYPERFRAMES_FFMPEG_PATH: path.join(scratch, "ffmpeg", FFMPEG),
+      HYPERFRAMES_FFMPEG_PATH: path.join(scratch, "bundled", "ffmpeg", FFMPEG),
     });
   });
 });

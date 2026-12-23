@@ -1,5 +1,5 @@
-import { AsyncLocalStorage } from 'node:async_hooks';
-import type { ProviderKind } from './connections';
+import { AsyncLocalStorage } from "node:async_hooks";
+import type { ProviderKind } from "./connections";
 
 /*
   One generation call's own choices, read by everything that call runs:

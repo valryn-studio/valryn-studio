@@ -26,6 +26,9 @@ function controlPlaneUrl(backendUrl: string): string {
   throw new Error("Modal backend URL must identify the deployed valryn-studio app.");
 }
 
+/** A job's state is a few KB; this only bounds a reply that is not one. */
+const MAX_REPLY_BYTES = 16 * 1024 * 1024;
+
 export class ModalJobClient {
   private readonly proxyUrl: string;
   private readonly options: ComfyClientOptions;
@@ -53,11 +56,16 @@ export class ModalJobClient {
         },
         timeout: pathname === "/jobs" ? 15 * 60_000 : 30_000,
       }, (res) => {
-        let data = "";
+        // Decoded once, whole: a character split across two chunks would not survive being decoded in halves.
+        const chunks: Buffer[] = [];
+        let size = 0;
         res.on("data", (chunk) => {
-          if (data.length < 1024 * 1024) data += chunk.toString();
+          chunks.push(Buffer.from(chunk));
+          size += chunk.length;
+          if (size > MAX_REPLY_BYTES) req.destroy(new Error("Modal control plane answered with more than 16 MB."));
         });
         res.on("end", () => {
+          const data = Buffer.concat(chunks).toString("utf8");
           if (!res.statusCode || res.statusCode < 200 || res.statusCode >= 300) {
             reject(Object.assign(new Error(`Modal control plane returned HTTP ${res.statusCode}: ${data.slice(0, 500)}`), { status: res.statusCode }));
             return;

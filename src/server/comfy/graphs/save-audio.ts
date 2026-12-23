@@ -7,12 +7,12 @@
   a dynamic-combo child, sent in the API prompt as `format.quality`.
 */
 
-export const AUDIO_SAVE_FORMAT = 'mp3';
-export const AUDIO_SAVE_QUALITY = '320k';
+export const AUDIO_SAVE_FORMAT = "mp3";
+export const AUDIO_SAVE_QUALITY = "320k";
 
 export function saveAudioNode(audio: [string, number], prefix: string): Record<string, any> {
   return {
-    class_type: 'SaveAudioAdvanced',
-    inputs: { audio, filename_prefix: prefix, format: AUDIO_SAVE_FORMAT, 'format.quality': AUDIO_SAVE_QUALITY },
+    class_type: "SaveAudioAdvanced",
+    inputs: { audio, filename_prefix: prefix, format: AUDIO_SAVE_FORMAT, "format.quality": AUDIO_SAVE_QUALITY },
   };
 }

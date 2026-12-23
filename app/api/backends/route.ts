@@ -28,7 +28,7 @@ export async function POST(request: Request) {
     try {
       assertBackendUrl(String(body.url).trim(), kind === "modal");
     } catch (error: any) {
-      return NextResponse.json({ error: error.message }, { status: 400 });
+      return NextResponse.json({ error: redactProviderMessage(error.message) }, { status: 400 });
     }
     const id = body.id || crypto.randomUUID();
     const is_active = body.is_active ? 1 : 0;
@@ -44,6 +44,6 @@ export async function POST(request: Request) {
 
     return NextResponse.json({ success: true, id }, { status: 201 });
   } catch (error: any) {
-    return NextResponse.json({ error: error.message }, { status: error.status || 500 });
+    return NextResponse.json({ error: redactProviderMessage(error.message) }, { status: error.status || 500 });
   }
 }

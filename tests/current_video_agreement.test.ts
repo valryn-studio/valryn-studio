@@ -3,10 +3,10 @@ import Database from "better-sqlite3";
 import path from "path";
 import { migrate } from "../src/server/db/migrate";
 import { createProject, generationOf, writeProjectMedia } from "./helpers/project";
-import { getShot } from "../src/server/db/accessors/shots";
+import { getShot } from "../src/server/project/shots";
 import { projectModel } from "../src/server/project-fs/model";
-import { createScene } from "../src/server/db/accessors/scenes";
-import { createShot, listShots, setPinnedTake } from "../src/server/db/accessors/shots";
+import { createScene } from "../src/server/project/scenes";
+import { createShot, listShots, setPinnedTake } from "../src/server/project/shots";
 import { resolveCut } from "../src/server/project-fs/cut";
 import { getProjectRoot } from "../src/server/project-fs/registry";
 
@@ -29,15 +29,18 @@ vi.mock("../src/server/db/connection", () => ({ getDb: () => db }));
 const ids: Record<string, string> = {};
 
 /** A take in the shot's takes/ folder, named `<name>.mp4`; `mode` is what made it when not a render. */
-function addVideo(
-  name: string,
-  options: { shot?: string | null; at?: string; mode?: string | null } = {}
-) {
+function addVideo(name: string, options: { shot?: string | null; at?: string; mode?: string | null } = {}) {
   const created = options.at ?? new Date(Date.now() + Number(name.replace(/\D/g, "") || 0) * 1000).toISOString();
   const folder = `${projectModel(projectId, db)!.shots.find((shot) => shot.id === options.shot)!.folder}/takes`;
-  ids[name] = writeProjectMedia(projectId, `${folder}/${name}.mp4`, {
-    created_at: created, ...(options.mode ? { prompt_mode: options.mode } : {}),
-  }, { db }).id;
+  ids[name] = writeProjectMedia(
+    projectId,
+    `${folder}/${name}.mp4`,
+    {
+      created_at: created,
+      ...(options.mode ? { prompt_mode: options.mode } : {}),
+    },
+    { db },
+  ).id;
   return ids[name];
 }
 
@@ -45,7 +48,8 @@ const spineClip = () => {
   const id = listShots(projectId, undefined, db)[0].current_take?.id ?? null;
   return Object.keys(ids).find((name) => ids[name] === id) ?? id;
 };
-const assembledClips = async () => (await resolveCut(getProjectRoot(projectId, db)!.absolute_path)).items.map((item) => path.basename(item.path ?? ""));
+const assembledClips = async () =>
+  (await resolveCut(getProjectRoot(projectId, db)!.absolute_path)).items.map((item) => path.basename(item.path ?? ""));
 
 beforeEach(() => {
   db = new Database(":memory:");

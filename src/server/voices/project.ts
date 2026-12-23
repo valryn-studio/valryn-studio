@@ -23,7 +23,8 @@ export function voiceName(path: string, description: string | null | undefined, 
 
 /** The project's designed voices, newest first. A file with no transcript cannot be cloned and is left out. */
 export function projectVoices(scan: ScannedProject): ProjectVoice[] {
-  return scan.voices.filter((media) => media.kind === "audio" && media.sidecar?.prompt?.trim())
+  return scan.voices
+    .filter((media) => media.kind === "audio" && media.sidecar?.prompt?.trim())
     .map((media) => {
       const settings = (media.sidecar!.settings ?? {}) as {
         voice_design?: string;

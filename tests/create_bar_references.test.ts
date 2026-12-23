@@ -77,9 +77,15 @@ describe("detaching", () => {
     expect(detachesWholeAsset(whole)).toBe(true);
     expect(detachesWholeAsset(detachTarget("asset", "img1"))).toBe(false);
     expect(stagedAfterDetach([owned, other, loose], whole)).toEqual([loose]);
-    expect(gapsAfterDetach([{ assetId: "asset", name: "A", kind: "character" }, { assetId: "b", name: "B", kind: "object" }], whole)).toEqual([
-      { assetId: "b", name: "B", kind: "object" },
-    ]);
+    expect(
+      gapsAfterDetach(
+        [
+          { assetId: "asset", name: "A", kind: "character" },
+          { assetId: "b", name: "B", kind: "object" },
+        ],
+        whole,
+      ),
+    ).toEqual([{ assetId: "b", name: "B", kind: "object" }]);
   });
 
   it("takes one image of an asset, or one direct reference", () => {

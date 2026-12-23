@@ -1,12 +1,16 @@
-import { execFile } from 'node:child_process';
-import { createHash } from 'node:crypto';
-import { mkdir, readFile, rename, stat, unlink, writeFile } from 'node:fs/promises';
-import path from 'node:path';
-import { promisify } from 'node:util';
+import { execFile } from "node:child_process";
+import { createHash } from "node:crypto";
+import { mkdir, readFile, rename, stat, unlink, writeFile } from "node:fs/promises";
+import path from "node:path";
+import { promisify } from "node:util";
+import { setBounded } from "../bounded-map";
 import { ffmpegPath } from "./ffmpeg";
 import { pruneCacheDir, touchCacheEntry } from "./cache-prune";
 
 const run = promisify(execFile);
+
+/** Measurements kept in memory: a trim measures a new span each time, and the file cache keeps every one. */
+export const LOUDNESS_MEMORY_MAX = 5_000;
 
 /*
   The cut's sound levels, in one place. Each clip is measured once (EBU R128)
@@ -19,12 +23,12 @@ const run = promisify(execFile);
 /** Volume profiles: named loudness targets for `cut.json` `mix.lufs`, which may hold any value in LUFS_RANGE. */
 export const DELIVERY_TARGETS = {
   // YouTube, TikTok and Instagram all normalise playback near -14.
-  social: { label: 'YouTube / TikTok / Instagram', lufs: -14 },
-  web: { label: 'Web / podcast', lufs: -16 },
-  broadcast: { label: 'Broadcast', lufs: -23 },
+  social: { label: "YouTube / TikTok / Instagram", lufs: -14 },
+  web: { label: "Web / podcast", lufs: -16 },
+  broadcast: { label: "Broadcast", lufs: -23 },
 } as const;
 export type DeliveryTarget = keyof typeof DELIVERY_TARGETS;
-export const DEFAULT_DELIVERY: DeliveryTarget = 'social';
+export const DEFAULT_DELIVERY: DeliveryTarget = "social";
 /** The integrated loudness a mix may be brought to. */
 export const LUFS_RANGE = { min: -30, max: -8 } as const;
 
@@ -98,13 +102,14 @@ export interface Loudness {
 const SOUNDLESS: Loudness = { integrated_lufs: null, true_peak_dbtp: null, lra_lu: null };
 
 const cacheRoot = process.env.VALRYN_CACHE_DIR
-  ? path.join(path.resolve(process.env.VALRYN_CACHE_DIR), 'loudness')
-  : path.resolve(process.cwd(), 'data', 'cache', 'loudness');
+  ? path.join(path.resolve(process.env.VALRYN_CACHE_DIR), "loudness")
+  : path.resolve(process.cwd(), "data", "cache", "loudness");
 
 /** Remove measurements unused for 30 days, past 64 MB the least recently used, and interrupted writes. */
 export function pruneLoudness(now = Date.now(), maxBytes = 64 * 1024 * 1024): Promise<number> {
   return pruneCacheDir(cacheRoot, {
-    now, maxBytes,
+    now,
+    maxBytes,
     isEntry: (name) => /^[0-9a-f]{64}\.json$/.test(name),
     isTemporary: (name) => /^[0-9a-f]{64}\.json\.\d+\.\d+\.tmp$/.test(name),
   });
@@ -123,10 +128,25 @@ function number(text: string, label: RegExp): number | null {
 
 /** Measure a file's sound now, uncached: `ebur128` over the range, or the whole file. */
 export async function measureNow(file: string, range?: { from_s: number; duration_s: number }, track?: number): Promise<Loudness> {
-  const { stderr } = await run(ffmpegPath(), ['-hide_banner', '-nostats',
-    ...(range ? ['-ss', String(Math.max(0, range.from_s)), '-t', String(Math.max(0.01, range.duration_s))] : []),
-    '-i', file, '-vn', ...(track === undefined ? [] : ['-map', `0:a:${track}`]), '-af', 'ebur128=peak=true:framelog=verbose', '-f', 'null', '-'], { timeout: 300_000, maxBuffer: 64 * 1024 * 1024 });
-  const summary = stderr.slice(stderr.lastIndexOf('Summary:'));
+  const { stderr } = await run(
+    ffmpegPath(),
+    [
+      "-hide_banner",
+      "-nostats",
+      ...(range ? ["-ss", String(Math.max(0, range.from_s)), "-t", String(Math.max(0.01, range.duration_s))] : []),
+      "-i",
+      file,
+      "-vn",
+      ...(track === undefined ? [] : ["-map", `0:a:${track}`]),
+      "-af",
+      "ebur128=peak=true:framelog=verbose",
+      "-f",
+      "null",
+      "-",
+    ],
+    { timeout: 300_000, maxBuffer: 64 * 1024 * 1024 },
+  );
+  const summary = stderr.slice(stderr.lastIndexOf("Summary:"));
   const integrated = number(summary, /I:\s+(-?[\d.]+|-inf) LUFS/g);
   const peak = number(summary, /Peak:\s+(-?[\d.]+|-inf) dBFS/g);
   return {
@@ -144,14 +164,21 @@ export async function measureNow(file: string, range?: { from_s: number; duratio
 export async function measureLoudness(file: string, range?: { from_s: number; duration_s: number }): Promise<Loudness> {
   const info = await stat(file);
   const span = range ? [Math.round(range.from_s * 1000), Math.round(range.duration_s * 1000)] : null;
-  const key = createHash('sha256').update(JSON.stringify([file, info.size, info.mtimeMs, span])).digest('hex');
-  const memory = globalThis.__valrynLoudness ??= new Map();
+  const key = createHash("sha256")
+    .update(JSON.stringify([file, info.size, info.mtimeMs, span]))
+    .digest("hex");
+  const memory = (globalThis.__valrynLoudness ??= new Map());
   const known = memory.get(key);
   if (known) return known;
   const work = (async () => {
     const target = path.join(cacheRoot, `${key}.json`);
-    try { const known = JSON.parse(await readFile(target, 'utf8')) as Loudness; await touchCacheEntry(target); return known; }
-    catch { /* Not measured yet. */ }
+    try {
+      const known = JSON.parse(await readFile(target, "utf8")) as Loudness;
+      await touchCacheEntry(target);
+      return known;
+    } catch {
+      /* Not measured yet. */
+    }
     const measured = await measureNow(file, range && { from_s: span![0] / 1000, duration_s: span![1] / 1000 }).catch((error) => {
       /*
         A file with no sound (a silent graphics take) has nothing to measure, and
@@ -159,7 +186,7 @@ export async function measureLoudness(file: string, range?: { from_s: number; du
         measured again on every read of the cut. Any other failure (a file still
         being written) is measured again next time.
       */
-      if (/does not contain any stream/.test(String((error as { stderr?: unknown }).stderr ?? ''))) return SOUNDLESS;
+      if (/does not contain any stream/.test(String((error as { stderr?: unknown }).stderr ?? ""))) return SOUNDLESS;
       throw error;
     });
     await mkdir(cacheRoot, { recursive: true });
@@ -168,7 +195,7 @@ export async function measureLoudness(file: string, range?: { from_s: number; du
     await rename(temporary, target).catch(() => unlink(temporary).catch(() => {}));
     return measured;
   })();
-  memory.set(key, work);
+  setBounded(memory, key, work, LOUDNESS_MEMORY_MAX);
   work.catch(() => memory.delete(key));
   return work;
 }
@@ -191,10 +218,13 @@ export const SPEECH_WITHIN_LU = 20;
  */
 export async function momentaryLoudness(file: string): Promise<{ moments: number[]; integrated_lufs: number | null }> {
   // ebur128 logs each frame only at FFmpeg's verbose level.
-  const { stderr } = await run(ffmpegPath(), ['-hide_banner', '-nostats', '-v', 'verbose', '-i', file, '-vn', '-af', 'ebur128=framelog=verbose', '-f', 'null', '-'],
-    { timeout: 300_000, maxBuffer: 256 * 1024 * 1024 });
+  const { stderr } = await run(
+    ffmpegPath(),
+    ["-hide_banner", "-nostats", "-v", "verbose", "-i", file, "-vn", "-af", "ebur128=framelog=verbose", "-f", "null", "-"],
+    { timeout: 300_000, maxBuffer: 256 * 1024 * 1024 },
+  );
   const moments = [...stderr.matchAll(/\bt:\s*[\d.]+\s+TARGET:.*?\bM:\s*(-?[\d.]+|-inf|nan)/g)].map((match) => Number(match[1]) || -120);
-  const integrated = number(stderr.slice(stderr.lastIndexOf('Summary:')), /I:\s+(-?[\d.]+|-inf) LUFS/g);
+  const integrated = number(stderr.slice(stderr.lastIndexOf("Summary:")), /I:\s+(-?[\d.]+|-inf) LUFS/g);
   return { moments, integrated_lufs: integrated !== null && integrated > SILENCE_LUFS ? integrated : null };
 }
 
@@ -210,7 +240,7 @@ export async function momentaryLoudness(file: string): Promise<{ moments: number
  * is nothing to compare: no speech, no music, or no music during speech.
  */
 export interface BusLoudness {
-  basis: 'measured';
+  basis: "measured";
   speech_s: number;
   music_s: number;
   voice_lufs: number | null;
@@ -220,13 +250,22 @@ export interface BusLoudness {
   voice_to_music_lu: number | null;
 }
 
-export function busLoudness(voice: { moments: number[]; integrated_lufs: number | null }, dry: number[], wet: number[], gain_db: number): BusLoudness {
+export function busLoudness(
+  voice: { moments: number[]; integrated_lufs: number | null },
+  dry: number[],
+  wet: number[],
+  gain_db: number,
+): BusLoudness {
   const frames = Math.min(voice.moments.length, dry.length, wet.length);
-  const speech = (index: number) => voice.integrated_lufs !== null && voice.moments[index] > SILENCE_LUFS && voice.moments[index] >= voice.integrated_lufs - SPEECH_WITHIN_LU;
+  const speech = (index: number) =>
+    voice.integrated_lufs !== null &&
+    voice.moments[index] > SILENCE_LUFS &&
+    voice.moments[index] >= voice.integrated_lufs - SPEECH_WITHIN_LU;
   const playing = (index: number) => dry[index] > SILENCE_LUFS;
   const indexes = Array.from({ length: frames }, (_, index) => index);
-  const average = (values: number[]) => values.length ? 10 * Math.log10(values.reduce((sum, value) => sum + 10 ** (value / 10), 0) / values.length) : null;
-  const round = (value: number | null) => value === null ? null : Math.round(value * 10) / 10;
+  const average = (values: number[]) =>
+    values.length ? 10 * Math.log10(values.reduce((sum, value) => sum + 10 ** (value / 10), 0) / values.length) : null;
+  const round = (value: number | null) => (value === null ? null : Math.round(value * 10) / 10);
   const delivered = (value: number | null) => round(value === null ? null : value + gain_db);
   const spoken = indexes.filter(speech);
   const under = spoken.filter(playing);
@@ -235,7 +274,7 @@ export function busLoudness(voice: { moments: number[]; integrated_lufs: number 
   const wetUnder = average(under.map((index) => wet[index]));
   const dryUnder = average(under.map((index) => dry[index]));
   return {
-    basis: 'measured',
+    basis: "measured",
     speech_s: round(spoken.length * MOMENT_S)!,
     music_s: round(indexes.filter(playing).length * MOMENT_S)!,
     voice_lufs: delivered(voiceLevel),

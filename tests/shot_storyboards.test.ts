@@ -5,7 +5,6 @@ import path from "path";
 import sharp from "sharp";
 import Database from "better-sqlite3";
 
-
 let db: Database.Database;
 vi.mock("../src/server/db/connection", () => ({ getDb: () => db }));
 vi.mock("../src/server/fal/client", async (importOriginal) => ({
@@ -18,12 +17,11 @@ vi.mock("../src/server/fal/client", async (importOriginal) => ({
 const { migrate } = await import("../src/server/db/migrate");
 const { createProject, projectRoot, stageFile, writeProjectMedia } = await import("./helpers/project");
 const { projectModel } = await import("../src/server/project-fs/model");
-const { createAsset, createAssetImage, listAssets, listProjectImages, countProjectImages } = await import(
-  "../src/server/db/accessors/assets"
-);
-const { createScene } = await import("../src/server/db/accessors/scenes");
+const { createAsset, createAssetImage, listAssets } = await import("../src/server/project/assets");
+const { countProjectImageStacks, listProjectImages } = await import("../src/server/project/media-library");
+const { createScene } = await import("../src/server/project/scenes");
 const { updateProject } = await import("../src/server/db/accessors/projects");
-const { createShot, getShot, deleteShot, updateShot, attachAssetToShot } = await import("../src/server/db/accessors/shots");
+const { createShot, getShot, deleteShot, updateShot, attachAssetToShot } = await import("../src/server/project/shots");
 const { enqueueFolderShotStoryboard } = await import("../src/server/queue/intake");
 const { scanProjectSync } = await import("../src/server/project-fs/scan");
 const { JobQueueWorker } = await import("../src/server/queue/worker");
@@ -47,10 +45,15 @@ function plannedShot(extra: Record<string, unknown> = {}) {
       mode: "Ref2VA",
       duration_s: 6,
       description: "Mother holds the baby",
-      intent: { action: "She holds him.", shot_size: "medium", storyboards: { first: "母亲 sits holding the baby.", last: "母亲 looks up." }, ...extra } as any,
+      intent: {
+        action: "She holds him.",
+        shot_size: "medium",
+        storyboards: { first: "母亲 sits holding the baby.", last: "母亲 looks up." },
+        ...extra,
+      } as any,
       status: "ready",
     },
-    db
+    db,
   );
 }
 
@@ -77,8 +80,12 @@ describe("shot storyboard folders", () => {
     const byId = (id: string) => images.find((image) => image.id === id)!;
     expect([byId(a.id).asset_id, byId(b.id).asset_id]).toEqual([folders[0].id, folders[0].id]);
     expect([byId(a.id).role, byId(b.id).role]).toEqual(["opening", "closing"]);
-    expect(listProjectImages(projectId, "storyboard", db).map((image) => image.id).sort()).toEqual([a.id, b.id].sort());
-    expect(countProjectImages(projectId, db)).toMatchObject({ storyboard: 2, all: 2 });
+    expect(
+      listProjectImages(projectId, "storyboard", db)
+        .map((image) => image.id)
+        .sort(),
+    ).toEqual([a.id, b.id].sort());
+    expect(countProjectImageStacks(projectId, db)).toMatchObject({ storyboard: 2, all: 2 });
   });
 
   it("never sets the shot's frames", () => {
@@ -100,7 +107,7 @@ describe("shot storyboard folders", () => {
 
 describe("storyboard jobs", () => {
   it("pass the worker's destination check", () => {
-    const routing = { schema_version: 2, provider: "fal", model_id: "openai/gpt-image-2.5/sunburst/text-to-image" };
+    const routing = { schema_version: 2, provider: "fal", model_id: "openai/gpt-image-2.6/sunburst/text-to-image" };
     const folder = { target_id: "s", target_kind: "shot", subfolder: "storyboards", role: "closing" };
     expect(() => validateWorkerDispatch("image_generate", { routing, folder }, "fal")).not.toThrow();
     expect(() => validateWorkerDispatch("image_generate", { routing }, "fal")).toThrow();
@@ -108,27 +115,46 @@ describe("storyboard jobs", () => {
 
   it("file their output into the shot's storyboard folder", async () => {
     const shot = plannedShot();
-    const png = await sharp({ create: { width: 64, height: 36, channels: 3, background: "#333" } }).png().toBuffer();
+    const png = await sharp({ create: { width: 64, height: 36, channels: 3, background: "#333" } })
+      .png()
+      .toBuffer();
     vi.mocked(fal.generateImageWithFal).mockResolvedValue("https://fal.media/frame.png");
     vi.mocked(fal.downloadMediaFile).mockImplementation(async (_url: string, localPath: string) => {
       fs.writeFileSync(localPath, png);
     });
     const params = {
-      routing: { schema_version: 2, provider: "fal", connection_id: "fal-default", model_id: "openai/gpt-image-2.5/sunburst/text-to-image" },
-      folder: { target_id: shot.id, target_kind: "shot", subfolder: "storyboards", role: "opening" }, prompt: "frame prompt", seed: 7, width: 1344, height: 768,
+      routing: {
+        schema_version: 2,
+        provider: "fal",
+        connection_id: "fal-default",
+        model_id: "openai/gpt-image-2.6/sunburst/text-to-image",
+      },
+      folder: { target_id: shot.id, target_kind: "shot", subfolder: "storyboards", role: "opening" },
+      prompt: "frame prompt",
+      seed: 7,
+      width: 1344,
+      height: 768,
     };
     const jobId = crypto.randomUUID();
     db.prepare("INSERT INTO jobs(id,project_id,type,status,params_json,created_at) VALUES(?,?,'image_generate','queued',?,'now')").run(
       jobId,
       projectId,
-      JSON.stringify(params)
+      JSON.stringify(params),
     );
     const worker: any = new JobQueueWorker(false);
     await worker.processFalJob(db.prepare("SELECT * FROM jobs WHERE id=?").get(jobId), db, "fal-default", "key");
     worker.stopPolling();
 
     const [frame] = listProjectImages(projectId, "storyboard", db);
-    expect(frame).toMatchObject({ role: "opening", prompt: "frame prompt", seed: 7, width: 64, height: 36, source_job_id: jobId, source: "generation" });
+    expect(frame).toMatchObject({
+      role: "opening",
+      prompt: "frame prompt",
+      seed: 7,
+      width: 64,
+      height: 36,
+      source_job_id: jobId,
+      source: "generation",
+    });
   });
 });
 
@@ -180,7 +206,9 @@ describe("storyboard intake", () => {
     still(mother.id, "mother.png");
 
     const result = enqueue(shot.id, "start");
-    const params = JSON.parse((db.prepare("SELECT params_json FROM jobs WHERE id = ?").get(result.jobIds[0]) as { params_json: string }).params_json);
+    const params = JSON.parse(
+      (db.prepare("SELECT params_json FROM jobs WHERE id = ?").get(result.jobIds[0]) as { params_json: string }).params_json,
+    );
 
     expect([params.width, params.height]).toEqual([1088, 1920]);
     expect(params.quality).toBe("1080p");
@@ -206,7 +234,10 @@ describe("storyboard intake", () => {
   });
 
   it("refuses a shot with no plan for the frame", () => {
-    const shot = createShot({ project_id: projectId, scene_id: sceneId, mode: "Ref2VA", duration_s: 5, intent: { action: "x" } as any, status: "ready" }, db);
+    const shot = createShot(
+      { project_id: projectId, scene_id: sceneId, mode: "Ref2VA", duration_s: 5, intent: { action: "x" } as any, status: "ready" },
+      db,
+    );
     expect(() => enqueue(shot.id, "start")).toThrow(/No opening frame is planned/);
   });
 });

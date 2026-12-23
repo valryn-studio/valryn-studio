@@ -46,7 +46,7 @@ import https from "node:https";
 
 function liveTarget(scheme: string, args: unknown[]): string | null {
   const first = args[0];
-  const second = typeof args[1] === "object" && args[1] !== null ? args[1] as Record<string, unknown> : {};
+  const second = typeof args[1] === "object" && args[1] !== null ? (args[1] as Record<string, unknown>) : {};
   let hostname: string;
   let port: string;
   if (typeof first === "string" || first instanceof URL) {
@@ -62,7 +62,10 @@ function liveTarget(scheme: string, args: unknown[]): string | null {
   return ownServer ? null : `${scheme}://${hostname}${port ? `:${port}` : ""}`;
 }
 
-for (const [scheme, transport] of [["http", http], ["https", https]] as const) {
+for (const [scheme, transport] of [
+  ["http", http],
+  ["https", https],
+] as const) {
   for (const method of ["request", "get"] as const) {
     const original = transport[method].bind(transport) as (...args: unknown[]) => http.ClientRequest;
     (transport as unknown as Record<string, unknown>)[method] = (...args: unknown[]) => {
@@ -74,12 +77,15 @@ for (const [scheme, transport] of [["http", http], ["https", https]] as const) {
 }
 
 /*
-  A browser test starts with nothing remembered. Views keep choices (Canvas
-  zoom, card size) in localStorage, and one test's choice opened the next
-  test's view already zoomed.
+  A browser test starts with nothing remembered. Views keep choices (card size,
+  density) in localStorage, and one test's choice could affect the next.
 */
 afterEach(() => {
-  try { globalThis.localStorage?.clear(); } catch { /* a node environment has no storage */ }
+  try {
+    globalThis.localStorage?.clear();
+  } catch {
+    /* a node environment has no storage */
+  }
 });
 
 /*

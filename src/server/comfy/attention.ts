@@ -18,8 +18,9 @@ export function withKitchenAttention(graph: Record<string, any>): Record<string,
 
   for (const [loaderId, loader] of Object.entries(out)) {
     if (!MODEL_LOADERS.has(loader?.class_type)) continue;
-    const alreadyRouted = Object.values(out).some((node: any) =>
-      node?.class_type === "ModelAttentionBackend" && isLink(node.inputs?.model, loaderId));
+    const alreadyRouted = Object.values(out).some(
+      (node: any) => node?.class_type === "ModelAttentionBackend" && isLink(node.inputs?.model, loaderId),
+    );
     if (alreadyRouted) continue;
     const id = String(nextId++);
     for (const node of Object.values(out) as any[]) {

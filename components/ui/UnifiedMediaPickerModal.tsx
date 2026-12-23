@@ -10,8 +10,13 @@ import { togglePickerSelection, selectUploadedItem, reconcilePickerItems, resolv
 import { useT, type MessageKey } from "@/src/i18n";
 
 const KIND_KEYS: Record<string, MessageKey> = {
-  image: "media.kind.image", video: "media.kind.video", audio: "media.kind.audio",
-  character: "assets.noun.character", location: "assets.noun.location", object: "assets.noun.object", storyboard: "assets.noun.storyboard",
+  image: "media.kind.image",
+  video: "media.kind.video",
+  audio: "media.kind.audio",
+  character: "assets.noun.character",
+  location: "assets.noun.location",
+  object: "assets.noun.object",
+  storyboard: "assets.noun.storyboard",
 };
 
 export interface UnifiedMediaItem {
@@ -78,7 +83,7 @@ export function UnifiedMediaPickerModal({
   const t = useT();
   const title = titleProp ?? t("picker.title");
   const actionLabel = actionLabelProp ?? t("common.add");
-  const kindLabel = (kind: string) => KIND_KEYS[kind] ? t(KIND_KEYS[kind]) : kind;
+  const kindLabel = (kind: string) => (KIND_KEYS[kind] ? t(KIND_KEYS[kind]) : kind);
   const dialogRef = useDialogFocus<HTMLDivElement>(onClose, isOpen);
 
   const [category, setCategory] = useState<string>(initialCategory);
@@ -129,7 +134,7 @@ export function UnifiedMediaPickerModal({
     setPreviewItemId(null);
     setHasMore(false);
     setError(externalError || null);
-  // eslint-disable-next-line react-hooks/exhaustive-deps -- resets when the picker opens or its target changes; a later error is shown by its own effect.
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- resets when the picker opens or its target changes; a later error is shown by its own effect.
   }, [isOpen, projectId, initialCategory, initialSelectedIdsKey, targetAssetId]);
 
   /*
@@ -158,11 +163,7 @@ export function UnifiedMediaPickerModal({
         setItems(data.items);
         setHasMore(Boolean(data.has_more));
         setSelectedItemsMap((prevMap) => {
-          const { nextMap, remainingInitialIds } = reconcilePickerItems(
-            data.items,
-            pendingInitialIdsRef.current,
-            prevMap
-          );
+          const { nextMap, remainingInitialIds } = reconcilePickerItems(data.items, pendingInitialIdsRef.current, prevMap);
           pendingInitialIdsRef.current = remainingInitialIds;
           return nextMap;
         });
@@ -211,8 +212,8 @@ export function UnifiedMediaPickerModal({
       const uploadUrl = file.type.startsWith("video/")
         ? `/api/projects/${projectId}/videos`
         : file.type.startsWith("audio/")
-        ? `/api/projects/${projectId}/audio`
-        : `/api/projects/${projectId}/assets/reference-upload`;
+          ? `/api/projects/${projectId}/audio`
+          : `/api/projects/${projectId}/assets/reference-upload`;
 
       const res = await fetch(uploadUrl, {
         method: "POST",
@@ -299,7 +300,7 @@ export function UnifiedMediaPickerModal({
       }
       return true;
     },
-    [targetAssetId]
+    [targetAssetId],
   );
 
   const toggleSelect = (item: UnifiedMediaItem) => {
@@ -334,10 +335,7 @@ export function UnifiedMediaPickerModal({
   // Portalled to the body: opened from a panel (a character's Voice sample), an
   // ancestor's stacking context would otherwise draw the page above the dialog.
   return createPortal(
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 md:p-6 bg-scrim backdrop-blur-md font-sans"
-      onClick={onClose}
-    >
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 md:p-6 bg-scrim backdrop-blur-md font-sans" onClick={onClose}>
       <div
         ref={dialogRef}
         tabIndex={-1}
@@ -451,87 +449,83 @@ export function UnifiedMediaPickerModal({
                 <span>{t("picker.loading")}</span>
               </div>
             ) : filteredItems.length === 0 ? (
-              <div className="py-16 text-center text-xs text-ink-faint px-4">
-                {t("picker.empty")}
-              </div>
+              <div className="py-16 text-center text-xs text-ink-faint px-4">{t("picker.empty")}</div>
             ) : (
               <>
-              {hasMore && (
-                /*
+                {hasMore && (
+                  /*
                   Say that this is a window, not the library. A truncated list
                   presented as a complete one is how "it is not in the picker"
                   becomes "it does not exist".
                 */
-                <div className="px-2 pb-2 text-2xs text-ink-faint">
-                  {t("picker.recentOnly", { count: items.length })}
-                </div>
-              )}
-              {filteredItems.map((item) => {
-                const isSelected = selectedIds.has(item.id);
-                const isPreviewing = activePreviewItem?.id === item.id;
-                const selectable = isItemSelectable(item);
+                  <div className="px-2 pb-2 text-2xs text-ink-faint">{t("picker.recentOnly", { count: items.length })}</div>
+                )}
+                {filteredItems.map((item) => {
+                  const isSelected = selectedIds.has(item.id);
+                  const isPreviewing = activePreviewItem?.id === item.id;
+                  const selectable = isItemSelectable(item);
 
-                return (
-                  <div
-                    key={item.id}
-                    onClick={() => toggleSelect(item)}
-                    role="button"
-                    aria-pressed={isSelected}
-                    aria-disabled={!selectable || undefined}
-                    tabIndex={selectable ? 0 : -1}
-                    onKeyDown={(e) => {
-                      if (e.target !== e.currentTarget || (e.key !== "Enter" && e.key !== " ")) return;
-                      e.preventDefault();
-                      toggleSelect(item);
-                    }}
-                    className={`flex items-center gap-3 p-2.5 rounded-xl focus-visible:outline focus-visible:outline-1 focus-visible:outline-ink-faint transition-all border ${
-                      !selectable
-                        ? "opacity-50 cursor-not-allowed border-transparent bg-surface-1/30"
-                        : "cursor-pointer " +
-                          (isPreviewing
-                            ? "bg-surface-2 border-ink-faint shadow-sm"
-                            : isSelected
-                            ? "bg-surface-2/60 border-accent/30"
-                            : "border-transparent hover:bg-surface-2/40")
-                    }`}
-                  >
-                    {/* Thumbnail */}
-                    <div className="w-12 h-12 rounded-lg bg-surface-2 border border-hairline overflow-hidden shrink-0 flex items-center justify-center relative">
-                      {item.thumbUrl || item.url ? (
-                        item.kind === "video" ? (
-                          <img src={item.thumbUrl || item.url} alt="" className="w-full h-full object-cover" />
-                        ) : item.kind === "audio" ? (
-                          <Icon.audio size={18} className="text-ink-faint" />
+                  return (
+                    <div
+                      key={item.id}
+                      onClick={() => toggleSelect(item)}
+                      role="button"
+                      aria-pressed={isSelected}
+                      aria-disabled={!selectable || undefined}
+                      tabIndex={selectable ? 0 : -1}
+                      onKeyDown={(e) => {
+                        if (e.target !== e.currentTarget || (e.key !== "Enter" && e.key !== " ")) return;
+                        e.preventDefault();
+                        toggleSelect(item);
+                      }}
+                      className={`flex items-center gap-3 p-2.5 rounded-xl focus-visible:outline focus-visible:outline-1 focus-visible:outline-ink-faint transition-all border ${
+                        !selectable
+                          ? "opacity-50 cursor-not-allowed border-transparent bg-surface-1/30"
+                          : "cursor-pointer " +
+                            (isPreviewing
+                              ? "bg-surface-2 border-ink-faint shadow-sm"
+                              : isSelected
+                                ? "bg-surface-2/60 border-accent/30"
+                                : "border-transparent hover:bg-surface-2/40")
+                      }`}
+                    >
+                      {/* Thumbnail */}
+                      <div className="w-12 h-12 rounded-lg bg-surface-2 border border-hairline overflow-hidden shrink-0 flex items-center justify-center relative">
+                        {item.thumbUrl || item.url ? (
+                          item.kind === "video" ? (
+                            <img src={item.thumbUrl || item.url} alt="" className="w-full h-full object-cover" />
+                          ) : item.kind === "audio" ? (
+                            <Icon.audio size={18} className="text-ink-faint" />
+                          ) : (
+                            <img src={item.thumbUrl || item.url} alt="" className="w-full h-full object-cover" />
+                          )
                         ) : (
-                          <img src={item.thumbUrl || item.url} alt="" className="w-full h-full object-cover" />
-                        )
-                      ) : (
-                        <Icon.image size={18} className="text-ink-faint" />
-                      )}
-                      {isSelected && (
-                        <div className="absolute top-1 right-1 w-3.5 h-3.5 rounded-full bg-accent text-bg flex items-center justify-center text-2xs font-bold">
-                          ✓
-                        </div>
-                      )}
-                    </div>
+                          <Icon.image size={18} className="text-ink-faint" />
+                        )}
+                        {isSelected && (
+                          <div className="absolute top-1 right-1 w-3.5 h-3.5 rounded-full bg-accent text-bg flex items-center justify-center text-2xs font-bold">
+                            ✓
+                          </div>
+                        )}
+                      </div>
 
-                    {/* Metadata */}
-                    <div className="flex-1 min-w-0">
-                      <p className="text-xs font-medium text-ink truncate">{item.name}</p>
-                      <p className="text-2xs text-ink-faint capitalize mt-0.5">
-                        {item.assetKind ? `${kindLabel(item.assetKind)} · ` : ""}
-                        {kindLabel(item.kind)}
-                        {item.duration_s ? ` · ${Math.round(item.duration_s)}s` : ""}
-                      </p>
-                      {!selectable && (
-                        <p className="text-2xs text-fail mt-0.5 truncate">
-                          {t("picker.belongsTo", { name: item.assetName || t("picker.anotherAsset") })}
+                      {/* Metadata */}
+                      <div className="flex-1 min-w-0">
+                        <p className="text-xs font-medium text-ink truncate">{item.name}</p>
+                        <p className="text-2xs text-ink-faint capitalize mt-0.5">
+                          {item.assetKind ? `${kindLabel(item.assetKind)} · ` : ""}
+                          {kindLabel(item.kind)}
+                          {item.duration_s ? ` · ${Math.round(item.duration_s)}s` : ""}
                         </p>
-                      )}
+                        {!selectable && (
+                          <p className="text-2xs text-fail mt-0.5 truncate">
+                            {t("picker.belongsTo", { name: item.assetName || t("picker.anotherAsset") })}
+                          </p>
+                        )}
+                      </div>
                     </div>
-                  </div>
-                );
-              })}
+                  );
+                })}
               </>
             )}
           </div>
@@ -585,9 +579,7 @@ export function UnifiedMediaPickerModal({
                       </span>
                     )}
                     {activePreviewItem.assetName && (
-                      <span className="px-2 py-0.5 rounded-full bg-surface-2 border border-hairline">
-                        {activePreviewItem.assetName}
-                      </span>
+                      <span className="px-2 py-0.5 rounded-full bg-surface-2 border border-hairline">{activePreviewItem.assetName}</span>
                     )}
                   </div>
 
@@ -601,9 +593,7 @@ export function UnifiedMediaPickerModal({
                   {activePreviewItem && !isItemSelectable(activePreviewItem) && (
                     <div className="p-2.5 rounded-xl bg-fail-soft text-fail border border-fail/20 text-2xs flex items-center gap-2 mt-2">
                       <Icon.close size={14} strokeWidth={ICON_STROKE} className="shrink-0" />
-                      <span>
-                        {t("picker.assignedTo", { name: activePreviewItem.assetName || t("picker.anotherAsset") })}
-                      </span>
+                      <span>{t("picker.assignedTo", { name: activePreviewItem.assetName || t("picker.anotherAsset") })}</span>
                     </div>
                   )}
                 </div>
@@ -630,16 +620,13 @@ export function UnifiedMediaPickerModal({
                       ? t("picker.actionCount", { label: actionLabel, count: selectedItemsMap.size })
                       : actionLabel}
                 </span>
-                {submitting ? (
-                  <Icon.spinner size={14} className="animate-spin" />
-                ) : (
-                  <Icon.arrowRight size={14} strokeWidth={ICON_STROKE} />
-                )}
+                {submitting ? <Icon.spinner size={14} className="animate-spin" /> : <Icon.arrowRight size={14} strokeWidth={ICON_STROKE} />}
               </button>
             </div>
           </div>
         </div>
       </div>
-    </div>
-  , document.body);
+    </div>,
+    document.body,
+  );
 }

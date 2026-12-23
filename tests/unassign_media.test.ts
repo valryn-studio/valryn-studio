@@ -5,25 +5,14 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createProject, projectRoot, readProjectJson, stageFile, writeProjectMedia } from "./helpers/project";
 import { projectModel } from "../src/server/project-fs/model";
-import { attachAssetToShot } from "../src/server/db/accessors/shots";
-import { listAssets, setAssetFavoriteMedia } from "../src/server/db/accessors/assets";
-import {
-  createAsset,
-  createAssetImage,
-  listProjectImages,
-  moveImageToAsset,
-  unassignImageFromAsset,
-} from "../src/server/db/accessors/assets";
-import { createScene } from "../src/server/db/accessors/scenes";
-import {
-  createShot,
-  getShot,
-  listProjectVideos,
-  listProjectAudio,
-  setPinnedTake,
-  unassignGeneration,
-  unassignGenerations,
-} from "../src/server/db/accessors/shots";
+import { attachAssetToShot } from "../src/server/project/shots";
+import { listAssets, setAssetFavoriteMedia } from "../src/server/project/assets";
+import { createAsset, createAssetImage, moveImageToAsset, unassignImageFromAsset } from "../src/server/project/assets";
+import { listProjectImages } from "../src/server/project/media-library";
+import { createScene } from "../src/server/project/scenes";
+import { createShot, getShot, setPinnedTake } from "../src/server/project/shots";
+import { unassignGeneration, unassignGenerations } from "../src/server/project/filing";
+import { listProjectVideos, listProjectAudio } from "../src/server/project/media-library";
 
 describe("Remove / Unassign Media from Containers", () => {
   let db: Database.Database;
@@ -60,7 +49,7 @@ describe("Remove / Unassign Media from Containers", () => {
           file_path: stageFile(projectId, "valryn_portrait_1.jpg"),
           role: "face",
         },
-        db
+        db,
       );
 
       const img2 = createAssetImage(
@@ -69,7 +58,7 @@ describe("Remove / Unassign Media from Containers", () => {
           file_path: stageFile(projectId, "valryn_portrait_2.jpg"),
           role: "face",
         },
-        db
+        db,
       );
 
       // Verify both are in the character folder
@@ -112,7 +101,7 @@ describe("Remove / Unassign Media from Containers", () => {
           file_path: stageFile(projectId, "bridge_plate.jpg"),
           role: "view",
         },
-        db
+        db,
       );
 
       const scene = createScene(projectId, "Scene 1", undefined, undefined, db);
@@ -277,4 +266,3 @@ describe("Remove / Unassign Media from Containers", () => {
     });
   });
 });
-

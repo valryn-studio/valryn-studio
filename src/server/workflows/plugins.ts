@@ -1,7 +1,7 @@
 import fs from "fs";
 import path from "path";
 import { z } from "zod";
-import { VIDEO_QUALITIES } from "../comfy/dims";
+import { VIDEO_QUALITIES } from "../../media/dims";
 
 /*
   Workflow plugins: video or still models beside the built-in ones.
@@ -32,109 +32,162 @@ import { VIDEO_QUALITIES } from "../comfy/dims";
 */
 
 /** Values a FAL request may name as `{{name}}`. Frame and reference values are uploaded files; `reference_audio` is the shot's audio references and guide speech. */
-export const FAL_VARIABLES = ["prompt", "seed", "duration_s", "resolution", "aspect_ratio", "start_frame", "end_frame", "reference_images", "reference_audio"] as const;
+export const FAL_VARIABLES = [
+  "prompt",
+  "seed",
+  "duration_s",
+  "resolution",
+  "aspect_ratio",
+  "start_frame",
+  "end_frame",
+  "reference_images",
+  "reference_audio",
+] as const;
 type FalVariable = (typeof FAL_VARIABLES)[number];
 
 const binding = z.tuple([z.string().min(1), z.string().min(1)]);
 
-const comfyRuntime = z.object({
-  type: z.literal("comfyui"),
-  graph: z.record(z.string(), z.object({ class_type: z.string().min(1), inputs: z.record(z.string(), z.unknown()) }).passthrough()),
-  inputs: z.object({
-    prompt: binding,
-    seed: binding,
-    width: binding.optional(),
-    height: binding.optional(),
-    frames: binding.optional(),
-    fps: binding.optional(),
-    start_frame: binding.optional(),
-    end_frame: binding.optional(),
-  }).strict(),
-  /** Image references, one LoadImage each, wired to `node`'s `<input_prefix>0`, `<input_prefix>1`, ... */
-  references: z.object({
-    node: z.string().min(1),
-    input_prefix: z.string().min(1),
-    /** The first slot's number: 0 for H3's `ref_image_0`, 1 for Qwen Image's `image_1`. */
-    first_index: z.number().int().nonnegative().default(0),
-    max: z.number().int().positive(),
-  }).strict().optional(),
-}).strict();
+const comfyRuntime = z
+  .object({
+    type: z.literal("comfyui"),
+    graph: z.record(z.string(), z.object({ class_type: z.string().min(1), inputs: z.record(z.string(), z.unknown()) }).passthrough()),
+    inputs: z
+      .object({
+        prompt: binding,
+        seed: binding,
+        width: binding.optional(),
+        height: binding.optional(),
+        frames: binding.optional(),
+        fps: binding.optional(),
+        start_frame: binding.optional(),
+        end_frame: binding.optional(),
+      })
+      .strict(),
+    /** Image references, one LoadImage each, wired to `node`'s `<input_prefix>0`, `<input_prefix>1`, ... */
+    references: z
+      .object({
+        node: z.string().min(1),
+        input_prefix: z.string().min(1),
+        /** The first slot's number: 0 for H3's `ref_image_0`, 1 for Qwen Image's `image_1`. */
+        first_index: z.number().int().nonnegative().default(0),
+        max: z.number().int().positive(),
+      })
+      .strict()
+      .optional(),
+  })
+  .strict();
 
-const falEndpoint = z.object({
-  endpoint: z.string().regex(/^[a-z0-9][\w.-]*(\/[\w.-]+)+$/, "A FAL endpoint id, such as owner/model/task."),
-  input: z.record(z.string(), z.union([z.string(), z.number(), z.boolean()])),
-}).strict();
+const falEndpoint = z
+  .object({
+    endpoint: z.string().regex(/^[a-z0-9][\w.-]*(\/[\w.-]+)+$/, "A FAL endpoint id, such as owner/model/task."),
+    input: z.record(z.string(), z.union([z.string(), z.number(), z.boolean()])),
+  })
+  .strict();
 
-const falRuntime = z.object({
-  type: z.literal("fal"),
-  endpoints: z.object({
-    text: falEndpoint.optional(),
-    frames: falEndpoint.optional(),
-    references: falEndpoint.optional(),
-  }).strict().refine((e) => e.text || e.frames || e.references, "Name at least one endpoint."),
-  /** Project video quality -> the value sent as `{{resolution}}`. A quality left out cannot render. */
-  resolutions: z.partialRecord(z.enum(VIDEO_QUALITIES), z.string().min(1)),
-  /** USD per output second by sent resolution, with its source. A resolution without a price, or null pricing, is unknown cost. */
-  pricing: z.object({
-    per_second_usd: z.record(z.string(), z.number().nonnegative()),
-    source: z.string().url(),
-    retrieved: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
-  }).strict().nullable(),
-}).strict();
+const falRuntime = z
+  .object({
+    type: z.literal("fal"),
+    endpoints: z
+      .object({
+        text: falEndpoint.optional(),
+        frames: falEndpoint.optional(),
+        references: falEndpoint.optional(),
+      })
+      .strict()
+      .refine((e) => e.text || e.frames || e.references, "Name at least one endpoint."),
+    /** Project video quality -> the value sent as `{{resolution}}`. A quality left out cannot render. */
+    resolutions: z.partialRecord(z.enum(VIDEO_QUALITIES), z.string().min(1)),
+    /** USD per output second by sent resolution, with its source. A resolution without a price, or null pricing, is unknown cost. */
+    pricing: z
+      .object({
+        per_second_usd: z.record(z.string(), z.number().nonnegative()),
+        source: z.string().url(),
+        retrieved: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+      })
+      .strict()
+      .nullable(),
+  })
+  .strict();
 
-export const workflowPluginSchema = z.object({
-  id: z.string().regex(/^[a-z0-9][a-z0-9-]{1,62}$/, "Use lowercase letters, digits and dashes."),
-  name: z.string().min(1).max(60),
-  kind: z.enum(["video", "image"]),
-  /** Video: the shortest and longest take the model renders, in seconds. */
-  duration_s: z.tuple([z.number().positive(), z.number().positive()]).optional(),
-  runtime: z.discriminatedUnion("type", [comfyRuntime, falRuntime]),
-}).strict().superRefine((plugin, ctx) => {
-  const runtime = plugin.runtime;
-  if (plugin.kind === "video") {
-    if (!plugin.duration_s) ctx.addIssue({ code: "custom", path: ["duration_s"], message: "A video plugin gives its shortest and longest take." });
-    else if (plugin.duration_s[0] > plugin.duration_s[1]) ctx.addIssue({ code: "custom", path: ["duration_s"], message: "The shortest take is longer than the longest." });
-  } else {
-    if (plugin.duration_s) ctx.addIssue({ code: "custom", path: ["duration_s"], message: "A still has no duration." });
-    if (runtime.type !== "comfyui") ctx.addIssue({ code: "custom", path: ["runtime", "type"], message: "Still plugins are ComfyUI workflows." });
-    else for (const key of ["frames", "fps", "start_frame", "end_frame"] as const) {
-      if (runtime.inputs[key]) ctx.addIssue({ code: "custom", path: ["runtime", "inputs", key], message: "A still takes no frames, fps or frame anchors." });
+export const workflowPluginSchema = z
+  .object({
+    id: z.string().regex(/^[a-z0-9][a-z0-9-]{1,62}$/, "Use lowercase letters, digits and dashes."),
+    name: z.string().min(1).max(60),
+    kind: z.enum(["video", "image"]),
+    /** Video: the shortest and longest take the model renders, in seconds. */
+    duration_s: z.tuple([z.number().positive(), z.number().positive()]).optional(),
+    runtime: z.discriminatedUnion("type", [comfyRuntime, falRuntime]),
+  })
+  .strict()
+  .superRefine((plugin, ctx) => {
+    const runtime = plugin.runtime;
+    if (plugin.kind === "video") {
+      if (!plugin.duration_s)
+        ctx.addIssue({ code: "custom", path: ["duration_s"], message: "A video plugin gives its shortest and longest take." });
+      else if (plugin.duration_s[0] > plugin.duration_s[1])
+        ctx.addIssue({ code: "custom", path: ["duration_s"], message: "The shortest take is longer than the longest." });
+    } else {
+      if (plugin.duration_s) ctx.addIssue({ code: "custom", path: ["duration_s"], message: "A still has no duration." });
+      if (runtime.type !== "comfyui")
+        ctx.addIssue({ code: "custom", path: ["runtime", "type"], message: "Still plugins are ComfyUI workflows." });
+      else
+        for (const key of ["frames", "fps", "start_frame", "end_frame"] as const) {
+          if (runtime.inputs[key])
+            ctx.addIssue({ code: "custom", path: ["runtime", "inputs", key], message: "A still takes no frames, fps or frame anchors." });
+        }
     }
-  }
-  if (runtime.type === "fal") {
-    for (const kind of ["text", "frames", "references"] as const) {
-      const entry = runtime.endpoints[kind];
-      if (!entry) continue;
-      for (const [key, value] of Object.entries(entry.input)) {
-        const name = variableName(value);
-        if (typeof value === "string" && value.includes("{{") && !name) {
-          ctx.addIssue({ code: "custom", path: ["runtime", "endpoints", kind, "input", key], message: "A filled value is exactly {{name}} or {{name|string}}, with nothing around it." });
-        } else if (name && !(FAL_VARIABLES as readonly string[]).includes(name)) {
-          ctx.addIssue({ code: "custom", path: ["runtime", "endpoints", kind, "input", key], message: `Unknown value {{${name}}}; use one of ${FAL_VARIABLES.join(", ")}.` });
+    if (runtime.type === "fal") {
+      for (const kind of ["text", "frames", "references"] as const) {
+        const entry = runtime.endpoints[kind];
+        if (!entry) continue;
+        for (const [key, value] of Object.entries(entry.input)) {
+          const name = variableName(value);
+          if (typeof value === "string" && value.includes("{{") && !name) {
+            ctx.addIssue({
+              code: "custom",
+              path: ["runtime", "endpoints", kind, "input", key],
+              message: "A filled value is exactly {{name}} or {{name|string}}, with nothing around it.",
+            });
+          } else if (name && !(FAL_VARIABLES as readonly string[]).includes(name)) {
+            ctx.addIssue({
+              code: "custom",
+              path: ["runtime", "endpoints", kind, "input", key],
+              message: `Unknown value {{${name}}}; use one of ${FAL_VARIABLES.join(", ")}.`,
+            });
+          }
+        }
+        const sends = new Set(Object.values(entry.input).map(variableName));
+        const needs = kind === "frames" ? "start_frame" : kind === "references" ? "reference_images" : null;
+        if (!sends.has("prompt"))
+          ctx.addIssue({ code: "custom", path: ["runtime", "endpoints", kind, "input"], message: "Send {{prompt}}." });
+        if (needs && !sends.has(needs))
+          ctx.addIssue({
+            code: "custom",
+            path: ["runtime", "endpoints", kind, "input"],
+            message: `A ${kind} endpoint sends {{${needs}}}.`,
+          });
+      }
+    } else {
+      for (const [key, target] of Object.entries(runtime.inputs)) {
+        if (!target) continue;
+        const node = runtime.graph[target[0]];
+        if (!node) {
+          ctx.addIssue({ code: "custom", path: ["runtime", "inputs", key], message: `Node '${target[0]}' is not in the graph.` });
+        } else if (!(target[1] in node.inputs)) {
+          ctx.addIssue({ code: "custom", path: ["runtime", "inputs", key], message: `Node '${target[0]}' has no input '${target[1]}'.` });
+        } else if ((key === "start_frame" || key === "end_frame") && (node.class_type !== "LoadImage" || target[1] !== "image")) {
+          ctx.addIssue({ code: "custom", path: ["runtime", "inputs", key], message: "Frames go to a LoadImage node's 'image' input." });
         }
       }
-      const sends = new Set(Object.values(entry.input).map(variableName));
-      const needs = kind === "frames" ? "start_frame" : kind === "references" ? "reference_images" : null;
-      if (!sends.has("prompt")) ctx.addIssue({ code: "custom", path: ["runtime", "endpoints", kind, "input"], message: "Send {{prompt}}." });
-      if (needs && !sends.has(needs)) ctx.addIssue({ code: "custom", path: ["runtime", "endpoints", kind, "input"], message: `A ${kind} endpoint sends {{${needs}}}.` });
-    }
-  } else {
-    for (const [key, target] of Object.entries(runtime.inputs)) {
-      if (!target) continue;
-      const node = runtime.graph[target[0]];
-      if (!node) {
-        ctx.addIssue({ code: "custom", path: ["runtime", "inputs", key], message: `Node '${target[0]}' is not in the graph.` });
-      } else if (!(target[1] in node.inputs)) {
-        ctx.addIssue({ code: "custom", path: ["runtime", "inputs", key], message: `Node '${target[0]}' has no input '${target[1]}'.` });
-      } else if ((key === "start_frame" || key === "end_frame") && (node.class_type !== "LoadImage" || target[1] !== "image")) {
-        ctx.addIssue({ code: "custom", path: ["runtime", "inputs", key], message: "Frames go to a LoadImage node's 'image' input." });
+      if (runtime.references && !runtime.graph[runtime.references.node]) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["runtime", "references", "node"],
+          message: `Node '${runtime.references.node}' is not in the graph.`,
+        });
       }
     }
-    if (runtime.references && !runtime.graph[runtime.references.node]) {
-      ctx.addIssue({ code: "custom", path: ["runtime", "references", "node"], message: `Node '${runtime.references.node}' is not in the graph.` });
-    }
-  }
-});
+  });
 
 export type WorkflowPlugin = z.infer<typeof workflowPluginSchema>;
 export type FalWorkflowRuntime = z.infer<typeof falRuntime>;
@@ -143,7 +196,7 @@ export type ComfyWorkflowRuntime = z.infer<typeof comfyRuntime>;
 const VARIABLE = /^\{\{([a-z_]+)(\|string)?\}\}$/;
 
 function variableName(value: unknown): string | null {
-  return typeof value === "string" ? VARIABLE.exec(value)?.[1] ?? null : null;
+  return typeof value === "string" ? (VARIABLE.exec(value)?.[1] ?? null) : null;
 }
 
 // Plugin folder ---------------------------------------------------------------
@@ -157,7 +210,10 @@ export function personalWorkflowsDir(): string {
   return process.env.VALRYN_PERSONAL_WORKFLOWS_DIR ?? path.resolve(process.cwd(), "data", "workflows");
 }
 
-export interface InvalidWorkflow { file: string; error: string }
+export interface InvalidWorkflow {
+  file: string;
+  error: string;
+}
 
 /**
  * Every plugin, read fresh so a file added or edited shows up without a
@@ -167,7 +223,10 @@ export interface InvalidWorkflow { file: string; error: string }
 export function listWorkflowPlugins(): { workflows: WorkflowPlugin[]; invalid: InvalidWorkflow[] } {
   const workflows: WorkflowPlugin[] = [];
   const invalid: InvalidWorkflow[] = [];
-  for (const [dir, label] of [[workflowsDir(), "config/workflows"], [personalWorkflowsDir(), "data/workflows"]] as const) {
+  for (const [dir, label] of [
+    [workflowsDir(), "config/workflows"],
+    [personalWorkflowsDir(), "data/workflows"],
+  ] as const) {
     readPluginFolder(dir, label, workflows, invalid);
   }
   return { workflows, invalid };
@@ -176,7 +235,10 @@ export function listWorkflowPlugins(): { workflows: WorkflowPlugin[]; invalid: I
 function readPluginFolder(dir: string, label: string, workflows: WorkflowPlugin[], invalid: InvalidWorkflow[]): void {
   let names: string[] = [];
   try {
-    names = fs.readdirSync(dir).filter((name) => name.toLowerCase().endsWith(".json")).sort();
+    names = fs
+      .readdirSync(dir)
+      .filter((name) => name.toLowerCase().endsWith(".json"))
+      .sort();
   } catch {
     return;
   }
@@ -247,7 +309,10 @@ export function falWorkflowEndpoint(plugin: WorkflowPlugin, mode: string | undef
  * value as written. A value with nothing to fill it is left out, so the
  * endpoint's own default applies. File values must already be uploaded URLs.
  */
-export function buildFalWorkflowInput(body: Record<string, string | number | boolean>, values: Partial<Record<FalVariable, unknown>>): Record<string, unknown> {
+export function buildFalWorkflowInput(
+  body: Record<string, string | number | boolean>,
+  values: Partial<Record<FalVariable, unknown>>,
+): Record<string, unknown> {
   const input: Record<string, unknown> = {};
   for (const [key, template] of Object.entries(body)) {
     const name = variableName(template) as FalVariable | null;
@@ -271,7 +336,11 @@ export function falWorkflowResolution(plugin: WorkflowPlugin, videoQuality: stri
 }
 
 /** Published price for one take, or null (unknown) when the plugin has none. */
-export function estimateFalWorkflowCost(pricing: FalWorkflowRuntime["pricing"], resolution: string, durationS: number): { totalUsd: number | null; breakdown: string } {
+export function estimateFalWorkflowCost(
+  pricing: FalWorkflowRuntime["pricing"],
+  resolution: string,
+  durationS: number,
+): { totalUsd: number | null; breakdown: string } {
   const rate = pricing?.per_second_usd[resolution];
   if (rate === undefined || !Number.isFinite(durationS)) {
     return { totalUsd: null, breakdown: `Cost unknown: this workflow publishes no price at ${resolution}` };
@@ -283,16 +352,27 @@ export function estimateFalWorkflowCost(pricing: FalWorkflowRuntime["pricing"], 
 }
 
 /** The plugin's ComfyUI graph with the shot's values put where the plugin says. */
-export function buildComfyWorkflowGraph(runtime: ComfyWorkflowRuntime, values: {
-  prompt: string; seed: number; width?: number; height?: number; frames?: number; fps?: number;
-  start_frame?: string | null; end_frame?: string | null; reference_images?: string[];
-}): Record<string, any> {
+export function buildComfyWorkflowGraph(
+  runtime: ComfyWorkflowRuntime,
+  values: {
+    prompt: string;
+    seed: number;
+    width?: number;
+    height?: number;
+    frames?: number;
+    fps?: number;
+    start_frame?: string | null;
+    end_frame?: string | null;
+    reference_images?: string[];
+  },
+): Record<string, any> {
   const graph = structuredClone(runtime.graph) as Record<string, any>;
   const images = values.reference_images ?? [];
   if (runtime.references) {
     const { node, input_prefix, first_index, max } = runtime.references;
     if (images.length === 0) throw Object.assign(new Error("This workflow needs at least one image reference."), { status: 400 });
-    if (images.length > max) throw Object.assign(new Error(`This workflow takes up to ${max} image references; this shot has ${images.length}.`), { status: 400 });
+    if (images.length > max)
+      throw Object.assign(new Error(`This workflow takes up to ${max} image references; this shot has ${images.length}.`), { status: 400 });
     images.forEach((image, index) => {
       const id = `ref_image_${index}`;
       if (graph[id]) throw new Error(`The workflow graph already has a node '${id}'.`);

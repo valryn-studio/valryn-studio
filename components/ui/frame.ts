@@ -7,14 +7,11 @@
  * shapes, and it is also the only honest preview: a reference is judged by how
  * it will sit in the frame it is going into.
  *
- * Several grids used to hardcode 3/4 or 4/3, which belonged to neither aspect
- * the app supports and cropped every thumbnail to a shape nothing renders at.
  * There is one answer to "what shape is a card", and this is it.
  */
 export function frameClass(aspectRatio?: string): string {
   return aspectRatio === "9:16" ? "aspect-[9/16]" : "aspect-video";
 }
-
 
 /**
  * One grid for every wall of thumbnails in the app.
@@ -40,6 +37,9 @@ export const MEDIA_GRID = "grid grid-cols-[repeat(auto-fill,minmax(320px,1fr))] 
  * for finding a file among hundreds rather than judging one.
  */
 export function mediaGrid(aspectRatio?: string, size: "large" | "small" = "large"): string {
-  if (size === "small") return aspectRatio === "9:16" ? "grid grid-cols-[repeat(auto-fill,minmax(120px,1fr))] gap-3" : "grid grid-cols-[repeat(auto-fill,minmax(180px,1fr))] gap-3";
+  if (size === "small")
+    return aspectRatio === "9:16"
+      ? "grid grid-cols-[repeat(auto-fill,minmax(120px,1fr))] gap-3"
+      : "grid grid-cols-[repeat(auto-fill,minmax(180px,1fr))] gap-3";
   return aspectRatio === "9:16" ? "grid grid-cols-[repeat(auto-fill,minmax(200px,1fr))] gap-4" : MEDIA_GRID;
 }

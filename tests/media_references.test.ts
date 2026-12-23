@@ -1,19 +1,14 @@
 import { describe, it, expect, beforeEach, afterEach, afterAll, vi } from "vitest";
+import { ffmpegPath } from "../src/server/media/ffmpeg";
 import os from "os";
 import { execFileSync } from "child_process";
 import Database from "better-sqlite3";
 import fs from "fs";
 import path from "path";
-import {
-  createShot,
-  getShot,
-  attachReferenceToShot,
-  detachReferenceFromShot,
-  listShotReferences,
-} from "../src/server/db/accessors/shots";
-import { attachAssetToShot, updateShot } from "../src/server/db/accessors/shots";
-import { createAsset, createAssetImage } from "../src/server/db/accessors/assets";
-import { createScene } from "../src/server/db/accessors/scenes";
+import { createShot, getShot, attachReferenceToShot, detachReferenceFromShot, listShotReferences } from "../src/server/project/shots";
+import { attachAssetToShot, updateShot } from "../src/server/project/shots";
+import { createAsset, createAssetImage } from "../src/server/project/assets";
+import { createScene } from "../src/server/project/scenes";
 import { composeShot } from "../src/server/prompt/compose";
 import { createProject, stageFile, writeProjectMedia } from "./helpers/project";
 
@@ -43,12 +38,29 @@ function buildFixtures(): { thirtyFps: string; twentyFourFps: string } | null {
       [made.twentyFourFps, 24],
     ] as const) {
       execFileSync(
-        "ffmpeg",
-        ["-v", "error", "-y",
-         "-f", "lavfi", "-i", `testsrc=size=320x176:rate=${rate}:duration=2`,
-         "-f", "lavfi", "-i", "sine=frequency=440:duration=2",
-         "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", file],
-        { timeout: 60_000 }
+        ffmpegPath(),
+        [
+          "-v",
+          "error",
+          "-y",
+          "-f",
+          "lavfi",
+          "-i",
+          `testsrc=size=320x176:rate=${rate}:duration=2`,
+          "-f",
+          "lavfi",
+          "-i",
+          "sine=frequency=440:duration=2",
+          "-c:v",
+          "libx264",
+          "-pix_fmt",
+          "yuv420p",
+          "-c:a",
+          "aac",
+          "-shortest",
+          file,
+        ],
+        { timeout: 60_000 },
       );
     }
     return made;
@@ -79,9 +91,11 @@ describe("Multi-Modal Media References (Video, Audio, Image)", () => {
 
   beforeEach(() => {
     db = setupInMemoryDb();
-    db.prepare(
-      "INSERT INTO backends (id, name, kind, url, is_active) VALUES (?, ?, 'local', ?, 0)"
-    ).run("test-local", "Test ComfyUI", "http://127.0.0.1:8188");
+    db.prepare("INSERT INTO backends (id, name, kind, url, is_active) VALUES (?, ?, 'local', ?, 0)").run(
+      "test-local",
+      "Test ComfyUI",
+      "http://127.0.0.1:8188",
+    );
     projectId = createProject({ name: "Test Project", aspect_ratio: "16:9", video_quality: "768p" }, db).id;
     sceneId = createScene(projectId, "Act 1", undefined, null, db).id;
   });
@@ -99,7 +113,7 @@ describe("Multi-Modal Media References (Video, Audio, Image)", () => {
         duration_s: 5,
         intent: { action: "Hero walks through rain" },
       },
-      db
+      db,
     );
 
     const image = media("unassigned/images/img1.png");
@@ -138,7 +152,7 @@ describe("Multi-Modal Media References (Video, Audio, Image)", () => {
         duration_s: 5,
         intent: { action: "Character walking" },
       },
-      db
+      db,
     );
 
     const videoId = crypto.randomUUID();
@@ -173,7 +187,7 @@ describe("Multi-Modal Media References (Video, Audio, Image)", () => {
           soundscape: "Thunder rumbles in the distance.",
         },
       },
-      db
+      db,
     );
 
     const charAsset = createAsset(
@@ -183,17 +197,11 @@ describe("Multi-Modal Media References (Video, Audio, Image)", () => {
         name: "Elena",
         appearance_notes: "Tall with dark jacket",
       },
-      db
+      db,
     );
 
-    const face = createAssetImage(
-      { asset_id: charAsset.id, role: "face", file_path: stageFile(projectId, "elena_face.png") },
-      db
-    );
-    createAssetImage(
-      { asset_id: charAsset.id, role: "body", file_path: stageFile(projectId, "elena_body.png") },
-      db
-    );
+    createAssetImage({ asset_id: charAsset.id, role: "face", file_path: stageFile(projectId, "elena_face.png") }, db);
+    const newest = createAssetImage({ asset_id: charAsset.id, role: "body", file_path: stageFile(projectId, "elena_body.png") }, db);
 
     // Attach character to shot
     attachAssetToShot(shot.id, charAsset.id, {}, db);
@@ -206,17 +214,17 @@ describe("Multi-Modal Media References (Video, Audio, Image)", () => {
       the audio wiring from a `generations.has_audio` row — which is exactly the
       fabricated-metadata pattern that made a 30fps upload read back as 24.
     */
-    const motionClip = media("unassigned/videos/run_motion.mp4", { settings: { duration_s: 2, fps: 24 }, has_audio: true }, fs.readFileSync(fixtures!.twentyFourFps));
-    attachReferenceToShot(
-      shot.id,
-      { ref_kind: "video", file_path: motionClip, label: "Running Pace Reference" },
-      db
+    const motionClip = media(
+      "unassigned/videos/run_motion.mp4",
+      { settings: { duration_s: 2, fps: 24 }, has_audio: true },
+      fs.readFileSync(fixtures!.twentyFourFps),
     );
+    attachReferenceToShot(shot.id, { ref_kind: "video", file_path: motionClip, label: "Running Pace Reference" }, db);
 
     attachReferenceToShot(
       shot.id,
       { ref_kind: "audio", file_path: media("unassigned/audio/thunder_ambience.mp3"), label: "Thunder Ambience" },
-      db
+      db,
     );
 
     const composed = composeShot(shot.id, { db, seed: 12345 });
@@ -234,10 +242,9 @@ describe("Multi-Modal Media References (Video, Audio, Image)", () => {
     const videoLabels = labels.filter((l) => l.label_kind === "video");
     const audioLabels = labels.filter((l) => l.label_kind === "audio");
 
-    // A whole-asset attachment sends only the favorite still (the first, here).
+    // A whole-asset attachment sends one still: the favorite, else the newest.
     expect(pictureLabels).toHaveLength(1);
-    // With no favorite chosen the character's first still became it.
-    expect(pictureLabels[0].file_path).toBe(face.file_path);
+    expect(pictureLabels[0].file_path).toBe(newest.file_path);
     expect(videoLabels).toHaveLength(1);
     expect(videoLabels[0].label).toBe("<Video 1>");
     expect(audioLabels).toHaveLength(1);
@@ -248,9 +255,7 @@ describe("Multi-Modal Media References (Video, Audio, Image)", () => {
     expect(composed.draft.text).toContain("<Audio 1>");
 
     // Verify ComfyUI graph includes image, video, and audio references
-    const h3Node = Object.values(composed.graph).find(
-      (n: any) => n.class_type === "MiniMaxH3ReferenceToVideo"
-    );
+    const h3Node = Object.values(composed.graph).find((n: any) => n.class_type === "MiniMaxH3ReferenceToVideo");
     expect(h3Node).toBeDefined();
 
     const graphInputs = (h3Node as any).inputs;
@@ -258,9 +263,7 @@ describe("Multi-Modal Media References (Video, Audio, Image)", () => {
     expect(graphInputs["ref_videos.ref_video_0"]).toBeDefined();
     expect(graphInputs["ref_audios.ref_audio_0"]).toBeDefined();
 
-    const compNodeEntry = Object.entries(composed.graph).find(
-      ([_, n]: [string, any]) => n.class_type === "GetVideoComponents"
-    );
+    const compNodeEntry = Object.entries(composed.graph).find(([_, n]: [string, any]) => n.class_type === "GetVideoComponents");
     expect(compNodeEntry).toBeDefined();
     const [compNodeId] = compNodeEntry!;
     expect(graphInputs["ref_videos.ref_video_0"]).toEqual([compNodeId, 0]);
@@ -268,7 +271,6 @@ describe("Multi-Modal Media References (Video, Audio, Image)", () => {
     // listed audio file, cited as <Audio 1>, would become <Audio 2>.
     expect(graphInputs["ref_video_audios.ref_video_audio_0"]).toBeUndefined();
   });
-
 
   it("wires a standalone image reference into ref_images, not only the video", () => {
     const shot = createShot(
@@ -279,7 +281,7 @@ describe("Multi-Modal Media References (Video, Audio, Image)", () => {
         duration_s: 5,
         intent: { action: "The subject stands in the new environment." },
       },
-      db
+      db,
     );
 
     const backplate = media("unassigned/images/backplate.png");
@@ -287,9 +289,7 @@ describe("Multi-Modal Media References (Video, Audio, Image)", () => {
     attachReferenceToShot(shot.id, { ref_kind: "video", file_path: media("unassigned/videos/pan.mp4"), label: "Pan" }, db);
 
     const composed = composeShot(shot.id, { db, seed: 7 });
-    const h3: any = Object.values(composed.graph).find(
-      (n: any) => n.class_type === "MiniMaxH3ReferenceToVideo"
-    );
+    const h3: any = Object.values(composed.graph).find((n: any) => n.class_type === "MiniMaxH3ReferenceToVideo");
 
     expect(h3.inputs["ref_images.ref_image_0"]).toBeDefined();
     expect(h3.inputs["ref_videos.ref_video_0"]).toBeDefined();
@@ -313,7 +313,7 @@ describe("Multi-Modal Media References (Video, Audio, Image)", () => {
         duration_s: 5,
         intent: { action: "The subject stands in the new environment." },
       },
-      db
+      db,
     );
 
     attachReferenceToShot(shot.id, { ref_kind: "image", file_path: media("unassigned/images/backplate.png"), label: "Back Plate" }, db);
@@ -324,7 +324,6 @@ describe("Multi-Modal Media References (Video, Audio, Image)", () => {
     expect(composed.prompt_text).toBe("Replace the background with the provided reference image.");
   });
 
-
   it("numbers labels per category, not left to right across kinds", () => {
     const shot = createShot(
       {
@@ -334,7 +333,7 @@ describe("Multi-Modal Media References (Video, Audio, Image)", () => {
         duration_s: 5,
         intent: { action: "Mixed reference test." },
       },
-      db
+      db,
     );
 
     // Attached in this order: video, image, video, audio. The order is the reference list's in shot.json.
@@ -360,16 +359,13 @@ describe("Multi-Modal Media References (Video, Audio, Image)", () => {
     expect(label(d)).toBe("<Audio 1>");
 
     // Each category fills its own zero-indexed slot run.
-    const h3: any = Object.values(composed.graph).find(
-      (n: any) => n.class_type === "MiniMaxH3ReferenceToVideo"
-    );
+    const h3: any = Object.values(composed.graph).find((n: any) => n.class_type === "MiniMaxH3ReferenceToVideo");
     const loaderFor = (key: string) => composed.graph[h3.inputs[key][0]];
     expect(loaderFor("ref_images.ref_image_0").inputs.image).toBe(b);
     expect(composed.graph[loaderFor("ref_videos.ref_video_0").inputs.video[0]].inputs.file).toBe(a);
     expect(composed.graph[loaderFor("ref_videos.ref_video_1").inputs.video[0]].inputs.file).toBe(c);
     expect(loaderFor("ref_audios.ref_audio_0").inputs.audio).toBe(d);
   });
-
 
   it.skipIf(!fixtures)("decimates a non-24fps reference clip and wires none of its soundtrack", () => {
     const shot = createShot(
@@ -380,15 +376,17 @@ describe("Multi-Modal Media References (Video, Audio, Image)", () => {
         duration_s: 5,
         intent: { action: "Motion reference test." },
       },
-      db
+      db,
     );
-    const clip30 = media("unassigned/videos/clip30.mp4", { settings: { duration_s: 2, fps: 30 }, has_audio: true }, fs.readFileSync(fixtures!.thirtyFps));
+    const clip30 = media(
+      "unassigned/videos/clip30.mp4",
+      { settings: { duration_s: 2, fps: 30 }, has_audio: true },
+      fs.readFileSync(fixtures!.thirtyFps),
+    );
     attachReferenceToShot(shot.id, { ref_kind: "video", file_path: clip30, label: "30fps clip" }, db);
 
     const composed = composeShot(shot.id, { db, seed: 11 });
-    const h3: any = Object.values(composed.graph).find(
-      (n: any) => n.class_type === "MiniMaxH3ReferenceToVideo"
-    );
+    const h3: any = Object.values(composed.graph).find((n: any) => n.class_type === "MiniMaxH3ReferenceToVideo");
 
     const [framesNode] = h3.inputs["ref_videos.ref_video_0"];
     const sampler = composed.graph[composed.graph[framesNode].inputs.video[0]];
@@ -412,15 +410,17 @@ describe("Multi-Modal Media References (Video, Audio, Image)", () => {
         duration_s: 5,
         intent: { action: "Already correct." },
       },
-      db
+      db,
     );
-    const clip24 = media("unassigned/videos/clip24.mp4", { settings: { duration_s: 2, fps: 24 }, has_audio: true }, fs.readFileSync(fixtures!.twentyFourFps));
+    const clip24 = media(
+      "unassigned/videos/clip24.mp4",
+      { settings: { duration_s: 2, fps: 24 }, has_audio: true },
+      fs.readFileSync(fixtures!.twentyFourFps),
+    );
     attachReferenceToShot(shot.id, { ref_kind: "video", file_path: clip24, label: "24fps clip" }, db);
 
     const composed = composeShot(shot.id, { db, seed: 11 });
-    expect(
-      Object.values(composed.graph).some((n: any) => n.class_type === "VideoFrameSample")
-    ).toBe(false);
+    expect(Object.values(composed.graph).some((n: any) => n.class_type === "VideoFrameSample")).toBe(false);
   });
 
   it("inserts no resampler for a clip whose frame rate is not yet measured", () => {
@@ -438,18 +438,15 @@ describe("Multi-Modal Media References (Video, Audio, Image)", () => {
         duration_s: 5,
         intent: { action: "Not yet measured." },
       },
-      db
+      db,
     );
     const clipPath = media("unassigned/videos/unmeasured.mp4");
     attachReferenceToShot(shot.id, { ref_kind: "video", file_path: clipPath, label: "unmeasured clip" }, db);
 
     const composed = composeShot(shot.id, { db, seed: 11 });
 
-    expect(
-      Object.values(composed.graph).some((n: any) => n.class_type === "VideoFrameSample")
-    ).toBe(false);
+    expect(Object.values(composed.graph).some((n: any) => n.class_type === "VideoFrameSample")).toBe(false);
   });
-
 
   /*
     What the box holds is what is dispatched, and nothing re-composes over it.
@@ -470,7 +467,7 @@ describe("Multi-Modal Media References (Video, Audio, Image)", () => {
         duration_s: 5,
         intent: { action: "Initial action text" },
       },
-      db
+      db,
     );
 
     const charAsset = createAsset({ project_id: projectId, kind: "character", name: "Elena" }, db);
@@ -505,7 +502,7 @@ describe("Multi-Modal Media References (Video, Audio, Image)", () => {
         duration_s: 5,
         intent: { action: "Elena walks" },
       },
-      db
+      db,
     );
 
     // A stale, reference-free prompt of exactly the shape the seed used to write.
@@ -533,10 +530,9 @@ describe("Multi-Modal Media References (Video, Audio, Image)", () => {
     media("unassigned/videos/one.mp4", { id: one, name: "Video one", prompt_mode: "upload", created_at: "2099-01-01T00:00:00.000Z" });
     media("unassigned/videos/two.mp4", { id: two, name: "Video two", prompt_mode: "upload", created_at: "2099-01-02T00:00:00.000Z" });
 
-    const response = await getReferences(
-      new Request(`http://localhost/api/projects/${projectId}/references?limit=2`),
-      { params: Promise.resolve({ id: projectId }) }
-    );
+    const response = await getReferences(new Request(`http://localhost/api/projects/${projectId}/references?limit=2`), {
+      params: Promise.resolve({ id: projectId }),
+    });
     const body = await response.json();
     expect(body.items).toHaveLength(2);
     expect(body.items.map((item: any) => item.id)).toEqual([two, one]);
@@ -546,10 +542,9 @@ describe("Multi-Modal Media References (Video, Audio, Image)", () => {
   it("gives a folder video without a stored thumbnail its served poster, never the video file as an image", async () => {
     const take = crypto.randomUUID();
     media("unassigned/videos/take-01.mp4", { id: take, name: "Take", created_at: "2099-01-03T00:00:00.000Z" });
-    const response = await getReferences(
-      new Request(`http://localhost/api/projects/${projectId}/references?category=video`),
-      { params: Promise.resolve({ id: projectId }) }
-    );
+    const response = await getReferences(new Request(`http://localhost/api/projects/${projectId}/references?category=video`), {
+      params: Promise.resolve({ id: projectId }),
+    });
     const item = (await response.json()).items.find((entry: any) => entry.id === take);
     expect(item.thumbUrl).toMatch(/thumbnail=1$/);
     expect(item.thumbUrl).not.toBe(item.url);

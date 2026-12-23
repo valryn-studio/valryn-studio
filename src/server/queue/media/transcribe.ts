@@ -1,9 +1,16 @@
-import { transcribeLocally } from '../../media/whisper';
-import { buildTranscript } from '../../media/transcript';
-import { resolveProjectPath } from '../../project-fs/paths';
-import { scanProject } from '../../project-fs/scan';
-import { findHeardMedia, hasWordTimes, heardInLanguage, saveTranscript, transcriptOf, transcriptReport } from '../../project-fs/transcripts';
-import type { MediaJobHandler, MediaJobHooks, MediaJobResult } from '../media-job-kit';
+import { transcribeLocally } from "../../media/whisper";
+import { buildTranscript } from "../../media/transcript";
+import { resolveProjectPath } from "../../project-fs/paths";
+import { scanProject } from "../../project-fs/scan";
+import {
+  findHeardMedia,
+  hasWordTimes,
+  heardInLanguage,
+  saveTranscript,
+  transcriptOf,
+  transcriptReport,
+} from "../../project-fs/transcripts";
+import type { MediaJobHandler, MediaJobHooks, MediaJobResult } from "../media-job-kit";
 
 /*
   A transcript (transcribe): what is said in a take, audio file or export, with times,
@@ -25,7 +32,9 @@ async function alreadyHeard(hooks: MediaJobHooks): Promise<MediaJobResult | null
   const transcript = media ? transcriptOf(media) : null;
   if (transcript && hooks.params.word_times && !hasWordTimes(transcript)) return null;
   if (transcript && !heardInLanguage(transcript, hooks.params.language)) return null;
-  return media && transcript ? { output_path: media.path, result: { transcript: transcriptReport(scan, media, transcript, { words: !!hooks.params.word_times }) } } : null;
+  return media && transcript
+    ? { output_path: media.path, result: { transcript: transcriptReport(scan, media, transcript, { words: !!hooks.params.word_times }) } }
+    : null;
 }
 
 export const audioTranscribe: MediaJobHandler = {
@@ -40,9 +49,14 @@ export const audioTranscribe: MediaJobHandler = {
     const scan = await scanProject(hooks.root);
     const media = findHeardMedia(scan, hooks.params.source);
     if (!scan.project || !media) throw new Error(`${hooks.params.source} is no longer in this project.`);
-    const transcript = buildTranscript(heard, { provider: 'local', model: hooks.params.routing.model_id });
+    const transcript = buildTranscript(heard, { provider: "local", model: hooks.params.routing.model_id });
     saveTranscript(scan, media, transcript, hooks.db);
-    return { output_path: media.path, result: { transcript: transcriptReport(scan, media, transcript, { words: !!hooks.params.word_times }) } };
+    return {
+      output_path: media.path,
+      result: { transcript: transcriptReport(scan, media, transcript, { words: !!hooks.params.word_times }) },
+    };
   },
-  async recover() { throw new Error('A transcript is made on this machine and is not recovered after a restart; queue it again.'); },
+  async recover() {
+    throw new Error("A transcript is made on this machine and is not recovered after a restart; queue it again.");
+  },
 };

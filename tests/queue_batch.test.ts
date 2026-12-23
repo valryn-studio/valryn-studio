@@ -2,8 +2,8 @@ import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import Database from "better-sqlite3";
 import { migrate } from "../src/server/db/migrate";
 import { createProject } from "./helpers/project";
-import { createScene } from "../src/server/db/accessors/scenes";
-import { createShot, updateShot } from "../src/server/db/accessors/shots";
+import { createScene } from "../src/server/project/scenes";
+import { createShot, updateShot } from "../src/server/project/shots";
 import { reseedGraph } from "../src/server/comfy/reseed";
 import { buildQwenImageGraph } from "../src/server/comfy/graphs/qwen_image";
 
@@ -31,7 +31,7 @@ describe("generation ops from the create bar: batches, seeds and verbatim prompt
     db = new Database(":memory:");
     migrate(db);
     db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('generation_provider', ?)").run(
-      JSON.stringify({ connection_id: "local-default" })
+      JSON.stringify({ connection_id: "local-default" }),
     );
     db.prepare("UPDATE backends SET last_status = 'connected' WHERE id = 'local-default'").run();
     projectId = createProject({ name: "Batch Test", aspect_ratio: "16:9" }, db).id;
@@ -44,7 +44,7 @@ describe("generation ops from the create bar: batches, seeds and verbatim prompt
         mode: "T2VA",
         intent: { action: "A cinematic truck in a factory" },
       },
-      db
+      db,
     ).id;
   });
 
@@ -64,8 +64,12 @@ describe("generation ops from the create bar: batches, seeds and verbatim prompt
 
   it("queues 4 image jobs with distinct seeds when count=4", async () => {
     const res = await queueFromApp(projectId, "generate_images", {
-      targets: ["unassigned"], new_view: true, count: 4,
-      prompt: "A blueprint of a cybernetic engine", aspect_ratio: "16:9", image_quality: "1080p",
+      targets: ["unassigned"],
+      new_view: true,
+      count: 4,
+      prompt: "A blueprint of a cybernetic engine",
+      aspect_ratio: "16:9",
+      image_quality: "1080p",
     });
 
     expect(res.status).toBe(200);
@@ -79,14 +83,24 @@ describe("generation ops from the create bar: batches, seeds and verbatim prompt
 
   // A count the op cannot honour is refused whole, rather than queuing a different batch than asked.
   it("refuses a count above 4 and queues nothing", async () => {
-    const res = await queueFromApp(projectId, "generate_images", { targets: ["unassigned"], new_view: true, count: 10, prompt: "A blueprint" });
+    const res = await queueFromApp(projectId, "generate_images", {
+      targets: ["unassigned"],
+      new_view: true,
+      count: 10,
+      prompt: "A blueprint",
+    });
     expect(res.status).toBe(400);
     expect(res.error).toMatch(/count/);
     expect(queued).toHaveLength(0);
   });
 
   it("refuses a fractional count instead of queuing an accidental extra job", async () => {
-    const res = await queueFromApp(projectId, "generate_images", { targets: ["unassigned"], new_view: true, count: 1.9, prompt: "A blueprint" });
+    const res = await queueFromApp(projectId, "generate_images", {
+      targets: ["unassigned"],
+      new_view: true,
+      count: 1.9,
+      prompt: "A blueprint",
+    });
     expect(res.status).toBe(400);
     expect(queued).toHaveLength(0);
   });
@@ -106,7 +120,14 @@ describe("generation ops from the create bar: batches, seeds and verbatim prompt
       "x".repeat(7001),
     ]) {
       queued.length = 0;
-      const res = await projectOp(projectId, "generate_videos", { shots: [shotId], count: 2, prompt, rerender: true, queue_behind: true, allow_unknown_cost: true });
+      const res = await projectOp(projectId, "generate_videos", {
+        shots: [shotId],
+        count: 2,
+        prompt,
+        rerender: true,
+        queue_behind: true,
+        allow_unknown_cost: true,
+      });
       expect(res.status).toBe(200);
       expect(res.result.items[0].status).toBe("queued");
       for (const key of ["warnings", "blockers", "lint", "diagnostics"]) {
@@ -157,4 +178,3 @@ describe("generation ops from the create bar: batches, seeds and verbatim prompt
     expect(() => reseedGraph({ "1": { class_type: "X", inputs: {} } }, 5)).toThrow(/noise_seed/);
   });
 });
-

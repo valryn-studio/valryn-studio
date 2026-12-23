@@ -57,8 +57,7 @@ export function normalizeFileMime(file: File, kind: DetectedMediaType): File {
     aiff: "audio/aiff",
   };
 
-  const fallback =
-    kind === "video" ? "video/mp4" : kind === "audio" ? "audio/mpeg" : "image/png";
+  const fallback = kind === "video" ? "video/mp4" : kind === "audio" ? "audio/mpeg" : "image/png";
   const resolvedMime = mimeMap[ext] || fallback;
 
   return new File([file], file.name, {
@@ -85,10 +84,7 @@ export interface UploadMediaResult {
  * - Videos land in the shot folder (if focused) or project videos library.
  * - Audio lands in the shot folder (if focused) or project audio library.
  */
-export async function uploadMediaFiles(
-  files: File[],
-  options: UploadMediaOptions
-): Promise<UploadMediaResult> {
+export async function uploadMediaFiles(files: File[], options: UploadMediaOptions): Promise<UploadMediaResult> {
   const result: UploadMediaResult = {
     uploaded: [],
     failed: [],

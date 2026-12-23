@@ -4,9 +4,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import Database from "better-sqlite3";
 import { migrate } from "../src/server/db/migrate";
 import { createProject, projectRoot } from "./helpers/project";
-import { createScene } from "../src/server/db/accessors/scenes";
-import { createAsset } from "../src/server/db/accessors/assets";
-import { createShot } from "../src/server/db/accessors/shots";
+import { createScene } from "../src/server/project/scenes";
+import { createAsset } from "../src/server/project/assets";
+import { createShot } from "../src/server/project/shots";
 import { projectModel } from "../src/server/project-fs/model";
 
 let db: Database.Database;
@@ -27,7 +27,11 @@ let shotId: string;
 let assetId: string;
 
 const json = (method: string, body?: unknown) =>
-  new Request("http://127.0.0.1:3000/x", { method, headers: { "content-type": "application/json", origin: "http://127.0.0.1:3000" }, body: body === undefined ? undefined : JSON.stringify(body) });
+  new Request("http://127.0.0.1:3000/x", {
+    method,
+    headers: { "content-type": "application/json", origin: "http://127.0.0.1:3000" },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
 const files = (projectId: string) => {
   const root = projectRoot(projectId, db);
   const out: Record<string, string> = {};
@@ -64,7 +68,9 @@ describe("project routes on a project whose ids another registered project share
     const before = files(B);
     const shotParams = { params: Promise.resolve({ id: A, shotId }) };
     expect((await getShotRoute(json("GET"), shotParams)).status).toBe(200);
-    expect((await patchShotRoute(json("PATCH", { description: "Only in A" }), { params: Promise.resolve({ id: A, shotId }) })).status).toBe(200);
+    expect((await patchShotRoute(json("PATCH", { description: "Only in A" }), { params: Promise.resolve({ id: A, shotId }) })).status).toBe(
+      200,
+    );
     expect((await attachAssetRoute(json("POST", { asset_id: assetId }), { params: Promise.resolve({ id: A, shotId }) })).status).toBe(200);
     const shot = projectModel(A, db)!.shots.find((item) => item.id === shotId)!;
     expect(shot.description).toBe("Only in A");
@@ -75,7 +81,9 @@ describe("project routes on a project whose ids another registered project share
   it("reads and writes the asset in the project the URL names", async () => {
     const before = files(B);
     expect((await getAssetRoute(json("GET"), { params: Promise.resolve({ id: A, assetId }) })).status).toBe(200);
-    expect((await patchAssetRoute(json("PATCH", { appearance_notes: "Grey coat" }), { params: Promise.resolve({ id: A, assetId }) })).status).toBe(200);
+    expect(
+      (await patchAssetRoute(json("PATCH", { appearance_notes: "Grey coat" }), { params: Promise.resolve({ id: A, assetId }) })).status,
+    ).toBe(200);
     expect(projectModel(A, db)!.assets.find((item) => item.id === assetId)!.appearance_notes).toBe("Grey coat");
     expect(files(B)).toEqual(before);
   });

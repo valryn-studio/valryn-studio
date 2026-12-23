@@ -21,7 +21,14 @@ export function shotReferenceThumbs(shot: any): ReferenceThumb[] {
     if (r.image_path) {
       return [{ url: stillPreviewUrl(r.image_path), label: r.asset_name, isMissing: false, kind: "image" }];
     }
-    return [{ url: null, label: t("references.noImage", { name: r.asset_name || t("references.attachedAsset") }), isMissing: true, kind: "image" }];
+    return [
+      {
+        url: null,
+        label: t("references.noImage", { name: r.asset_name || t("references.attachedAsset") }),
+        isMissing: true,
+        kind: "image",
+      },
+    ];
   });
 
   const directThumbs: ReferenceThumb[] = (shot.attached_references || []).map((r: any): ReferenceThumb => {

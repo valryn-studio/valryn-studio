@@ -1,11 +1,6 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
 import crypto from "crypto";
-import {
-  withRunningProgress,
-  type ActiveJob,
-  fetchActiveJobs,
-  cancelActiveJob,
-} from "../components/ui/queue-state";
+import { withRunningProgress, type ActiveJob, fetchActiveJobs, cancelActiveJob } from "../components/ui/queue-state";
 
 describe("queue client state management", () => {
   afterEach(() => {
@@ -51,18 +46,26 @@ describe("queue client state management", () => {
     it("restores an optimistically removed job when cancellation fails", async () => {
       vi.spyOn(console, "error").mockImplementation(() => {});
       const projectId = `cancel-${crypto.randomUUID()}`;
-      const fetchMock = vi.spyOn(globalThis, "fetch")
-        .mockResolvedValueOnce(new Response(JSON.stringify({
-          jobs: [{
-            id: "job-1",
-            project_id: projectId,
-            type: "image_generate",
-            status: "running",
-            progress: 0.5,
-            params_json: JSON.stringify({ prompt: "Still running" }),
-            created_at: "2026-09-04T00:00:00.000Z",
-          }],
-        }), { status: 200 }))
+      const fetchMock = vi
+        .spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(
+          new Response(
+            JSON.stringify({
+              jobs: [
+                {
+                  id: "job-1",
+                  project_id: projectId,
+                  type: "image_generate",
+                  status: "running",
+                  progress: 0.5,
+                  params_json: JSON.stringify({ prompt: "Still running" }),
+                  created_at: "2026-09-04T00:00:00.000Z",
+                },
+              ],
+            }),
+            { status: 200 },
+          ),
+        )
         .mockResolvedValueOnce(new Response("failed", { status: 500 }))
         .mockRejectedValueOnce(new Error("offline"));
 

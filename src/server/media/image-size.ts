@@ -75,8 +75,7 @@ export function readImageSize(buffer: Buffer): ImageSize | null {
       }
       const marker = buffer[offset + 1];
       // SOF0..SOF15, excluding the four that are not frame headers.
-      const isFrameHeader =
-        marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc;
+      const isFrameHeader = marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc;
       if (isFrameHeader) {
         return { height: buffer.readUInt16BE(offset + 5), width: buffer.readUInt16BE(offset + 7) };
       }

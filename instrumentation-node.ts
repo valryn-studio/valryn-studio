@@ -1,5 +1,6 @@
 import { getDb } from "./src/server/db/connection";
 import { migrate } from "./src/server/db/migrate";
+import { migrateInstallFolders, reconcileComfyuiBackendPath } from "./src/server/media/install-paths";
 import { startInstaller } from "./src/server/models/installer";
 
 /*
@@ -12,7 +13,25 @@ import { startInstaller } from "./src/server/models/installer";
   the console, with the real error, instead of as a 500 in the browser on
   whichever route happened to touch the database first.
 */
-migrate(getDb());
+const db = getDb();
+migrate(db);
+
+/*
+  Move legacy root third-party folders into `bundled/` and `packs/` on upgrade.
+  Same-volume rename only; any locked folder (e.g. a running ComfyUI) stays at
+  its old path, is reported in status, and nothing is deleted.
+*/
+const migration = migrateInstallFolders();
+if (migration.moved.length) {
+  console.log(`Install layout: moved ${migration.moved.map((entry) => `${entry.name}/ -> ${entry.group}/${entry.name}/`).join(", ")}.`);
+}
+for (const failure of migration.failed) {
+  console.warn(`Install layout: could not move ${failure.from} to ${failure.to} (${failure.error}); continuing with ${failure.from}.`);
+}
+const updatedBackends = reconcileComfyuiBackendPath(db);
+if (updatedBackends) {
+  console.log(`Install layout: updated ${updatedBackends} Local ComfyUI connection${updatedBackends === 1 ? "" : "s"} to packs/comfyui/.`);
+}
 
 /*
   Pick up weight installs a stopped process left behind.
@@ -39,7 +58,9 @@ void (async () => {
     import("./src/server/project-fs/piece-cache"),
     import("./src/server/project-fs/thumbs"),
   ]);
-  const removed = (await Promise.all([pruneLuts(Date.now(), true), pruneLoudness(), pruneProbes(), prunePieces(), pruneThumbnails()])).reduce((a, b) => a + b, 0);
+  const removed = (
+    await Promise.all([pruneLuts(Date.now(), true), pruneLoudness(), pruneProbes(), prunePieces(), pruneThumbnails()])
+  ).reduce((a, b) => a + b, 0);
   if (removed) console.log(`Cache: removed ${removed} unused file${removed === 1 ? "" : "s"}.`);
 })().catch((error: unknown) => {
   console.error("Cache pruning stopped:", (error as Error).message);

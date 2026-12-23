@@ -1,8 +1,8 @@
-import { appendFile, mkdir } from 'node:fs/promises';
-import path from 'node:path';
-import { z } from 'zod';
-import { defineOp } from './define';
-import { scanProject } from '../project-fs/scan';
+import { appendFile, mkdir } from "node:fs/promises";
+import path from "node:path";
+import { z } from "zod";
+import { defineOp } from "./define";
+import { scanProject } from "../project-fs/scan";
 
 /*
   The film agent's reports to the people who build Valryn: what failed, what
@@ -13,15 +13,16 @@ import { scanProject } from '../project-fs/scan';
 
 /** The feedback folder: data/feedback/, or VALRYN_FEEDBACK_DIR (tests). */
 export function feedbackDir(): string {
-  return process.env.VALRYN_FEEDBACK_DIR ? path.resolve(process.env.VALRYN_FEEDBACK_DIR) : path.resolve(process.cwd(), 'data', 'feedback');
+  return process.env.VALRYN_FEEDBACK_DIR ? path.resolve(process.env.VALRYN_FEEDBACK_DIR) : path.resolve(process.cwd(), "data", "feedback");
 }
 
-export const FEEDBACK_KINDS = ['bug', 'missing', 'guide', 'friction', 'idea'] as const;
+export const FEEDBACK_KINDS = ["bug", "missing", "guide", "friction", "idea"] as const;
 
 export const sendFeedback = defineOp({
-  name: 'send_feedback',
-  description: "Tell the people who build Valryn what to fix or add. kind: bug (an op failed or did the wrong thing), missing (you needed something Valryn does not offer, and what you would have done instead), guide (the guide was wrong, unclear or missing something), friction (it worked but took too many steps or retries), idea. Name the ops involved in `ops`. Plain text, specific: what you did, what happened, what you expected. Recorded in the install, outside this project. Free.",
-  kind: 'write',
+  name: "send_feedback",
+  description:
+    "Tell the people who build Valryn what to fix or add. kind: bug (an op failed or did the wrong thing), missing (you needed something Valryn does not offer, and what you would have done instead), guide (the guide was wrong, unclear or missing something), friction (it worked but took too many steps or retries), idea. Name the ops involved in `ops`. Plain text, specific: what you did, what happened, what you expected. Recorded in the install, outside this project. Free.",
+  kind: "write",
   input: {
     kind: z.enum(FEEDBACK_KINDS),
     text: z.string().trim().min(1).max(4000),
@@ -32,8 +33,12 @@ export const sendFeedback = defineOp({
     const at = new Date().toISOString();
     const dir = feedbackDir();
     await mkdir(dir, { recursive: true });
-    const header = `## ${at} · ${kind} · ${name.replace(/[\r\n]+/g, ' ')} (${project.id})`;
-    await appendFile(path.join(dir, 'feedback.md'), `${header}\n\n${ops?.length ? `Ops: ${ops.map((op) => `\`${op}\``).join(', ')}\n\n` : ''}${text}\n\n`, 'utf8');
+    const header = `## ${at} · ${kind} · ${name.replace(/[\r\n]+/g, " ")} (${project.id})`;
+    await appendFile(
+      path.join(dir, "feedback.md"),
+      `${header}\n\n${ops?.length ? `Ops: ${ops.map((op) => `\`${op}\``).join(", ")}\n\n` : ""}${text}\n\n`,
+      "utf8",
+    );
     return { recorded: true, at };
   },
 });

@@ -66,6 +66,27 @@ const LOOKS: Record<string, MessageKey> = {
   bw: "look.bw",
 };
 
+/** The camera finishes by id (src/server/media/cameras.ts); the server's own label stays English for the film agent. */
+const CAMERAS: Record<string, MessageKey> = {
+  cinema: "camera.cinema",
+  "16mm": "camera.16mm",
+  creator: "camera.creator",
+  promist: "camera.promist",
+  anamorphic: "camera.anamorphic",
+  phone: "camera.phone",
+};
+
+/** The loudness profiles by name (src/server/media/loudness.ts); the one left out is platform names, the same in every language. */
+const DELIVERIES: Record<string, MessageKey> = { web: "delivery.web", broadcast: "delivery.broadcast" };
+
+export function translateDeliveryName(name: string, label: string, t: Translate): string {
+  return DELIVERIES[name] ? t(DELIVERIES[name]) : label;
+}
+
+export function translateCameraName(id: string, label: string, t: Translate): string {
+  return CAMERAS[id] ? t(CAMERAS[id]) : label;
+}
+
 export function translateLookName(id: string, label: string, t: Translate): string {
   return LOOKS[id] ? t(LOOKS[id]) : label;
 }

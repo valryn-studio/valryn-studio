@@ -52,9 +52,7 @@ export function partitionNodeOutput(nodeOutput: any): {
   if (Array.isArray(nodeOutput?.images)) {
     nodeOutput.images.forEach((item: any, index: number) => {
       if (!generated(item)) return;
-      const animated = Array.isArray(nodeOutput.animated)
-        ? Boolean(nodeOutput.animated[index])
-        : false;
+      const animated = Array.isArray(nodeOutput.animated) ? Boolean(nodeOutput.animated[index]) : false;
       // Belt and braces: a save node that omits `animated` still cannot pass an
       // .mp4 off as a still.
       const filename = item?.filename || "";
@@ -90,7 +88,7 @@ export function recordGeneratedStill(
   db: Database.Database,
   job: QueueJob,
   params: any,
-  file: { file_path: string; width?: number | null; height?: number | null; cost_usd?: number | null }
+  file: { file_path: string; width?: number | null; height?: number | null; cost_usd?: number | null },
 ): void {
   if (!params.folder && !resolveImageDestination(params)) {
     throw new Error(IMAGE_DESTINATION_ERROR);

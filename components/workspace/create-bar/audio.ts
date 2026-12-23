@@ -1,5 +1,5 @@
-import { AUDIO_GENERATION } from "@/src/server/providers/fixtures";
-import { FOLEY_DURATION_RANGE_S } from "@/src/server/comfy/graphs/hunyuan_foley";
+import { AUDIO_GENERATION } from "@/src/providers/fixtures";
+import { FOLEY_DURATION_RANGE_S } from "@/src/media/dims";
 import { VOICE_AGE_OPTIONS, VOICE_SEX_OPTIONS, type VoiceAge, type VoiceSex } from "@/src/prompt/voice-traits";
 import { t } from "@/src/i18n";
 import type { AudioCreateKind } from "./AudioSettingsPopover";

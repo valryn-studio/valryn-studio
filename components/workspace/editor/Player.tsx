@@ -42,7 +42,13 @@ function takeTime(item: TimelineItem, into: number): { at: number; moving: boole
 }
 
 function sync(el: HTMLMediaElement, at: number, playing: boolean) {
-  if (Math.abs(el.currentTime - at) > (playing ? DRIFT_S : 0.02)) { try { el.currentTime = at; } catch { /* not loaded yet */ } }
+  if (Math.abs(el.currentTime - at) > (playing ? DRIFT_S : 0.02)) {
+    try {
+      el.currentTime = at;
+    } catch {
+      /* not loaded yet */
+    }
+  }
   if (playing && el.paused) void el.play().catch(() => {});
   if (!playing && !el.paused) el.pause();
 }
@@ -55,8 +61,18 @@ function envelope(t: number, length: number, fadeIn = 0, fadeOut = 0) {
   return Math.max(0, Math.min(1, level));
 }
 
-export function Player({ projectId, timeline, clock, aspectRatio, compare = false }: {
-  projectId: string; timeline: Timeline; clock: PlayClock; aspectRatio: string; compare?: boolean;
+export function Player({
+  projectId,
+  timeline,
+  clock,
+  aspectRatio,
+  compare = false,
+}: {
+  projectId: string;
+  timeline: Timeline;
+  clock: PlayClock;
+  aspectRatio: string;
+  compare?: boolean;
 }) {
   const t = useT();
   const canvas = useRef<HTMLCanvasElement>(null);
@@ -81,23 +97,37 @@ export function Player({ projectId, timeline, clock, aspectRatio, compare = fals
   useEffect(() => {
     if (!graded || !canvas.current) return;
     let made: GradeCanvas | null = null;
-    try { made = GradeCanvas.create(canvas.current); } catch { made = null; }
+    try {
+      made = GradeCanvas.create(canvas.current);
+    } catch {
+      made = null;
+    }
     gradeRef.current = made;
-    return () => { made?.dispose(); if (gradeRef.current === made) gradeRef.current = null; };
+    return () => {
+      made?.dispose();
+      if (gradeRef.current === made) gradeRef.current = null;
+    };
   }, [graded]);
 
   useEffect(() => {
     // The loudest clip plays at full volume and every other at its distance below it.
     const headroom = Math.max(0, ...timeline.items.map((item) => item.sound?.gain_db ?? 0), ...timeline.cues.map((cue) => cue.mix.gain_db));
     const volume = (db: number) => Math.max(0, Math.min(1, dbToGain(db - headroom)));
-    const slots: Slot[] = [{ el: videoA.current!, item: null }, { el: videoB.current!, item: null }];
+    const slots: Slot[] = [
+      { el: videoA.current!, item: null },
+      { el: videoB.current!, item: null },
+    ];
     const shots = timeline.items.filter((item) => item.kind === "shot" && item.path);
     const load = (slot: Slot, item: TimelineItem) => {
       if (slot.item?.index === item.index) return;
       slot.item = item;
       const src = mediaUrl(projectId, item.path!);
       if (!slot.el.src.endsWith(src)) slot.el.src = src;
-      try { slot.el.currentTime = item.edit.in_s ?? 0; } catch { /* set once metadata loads */ }
+      try {
+        slot.el.currentTime = item.edit.in_s ?? 0;
+      } catch {
+        /* set once metadata loads */
+      }
     };
 
     // The registries are Maps filled in place and never replaced, so holding them here still pauses whatever plays at cleanup.
@@ -111,7 +141,9 @@ export function Player({ projectId, timeline, clock, aspectRatio, compare = fals
       // Picture: the shot items playing now, else the next one parked in a free slot.
       const visibleShots = visible.filter((item) => item.kind === "shot" && item.path);
       for (const item of visibleShots) {
-        const slot = slots.find((entry) => entry.item?.index === item.index) ?? slots.find((entry) => !visibleShots.some((shot) => shot.index === entry.item?.index))!;
+        const slot =
+          slots.find((entry) => entry.item?.index === item.index) ??
+          slots.find((entry) => !visibleShots.some((shot) => shot.index === entry.item?.index))!;
         load(slot, item);
       }
       const next = shots.find((item) => item.start_s > t && !visibleShots.some((shot) => shot.index === item.index));
@@ -123,7 +155,13 @@ export function Player({ projectId, timeline, clock, aspectRatio, compare = fals
         if (!on || !item) {
           slot.el.style.opacity = "0";
           if (!slot.el.paused) slot.el.pause();
-          if (item) { try { if (Math.abs(slot.el.currentTime - (item.edit.in_s ?? 0)) > 0.02) slot.el.currentTime = item.edit.in_s ?? 0; } catch { /* not loaded */ } }
+          if (item) {
+            try {
+              if (Math.abs(slot.el.currentTime - (item.edit.in_s ?? 0)) > 0.02) slot.el.currentTime = item.edit.in_s ?? 0;
+            } catch {
+              /* not loaded */
+            }
+          }
           continue;
         }
         const into = t - item.start_s;
@@ -141,10 +179,14 @@ export function Player({ projectId, timeline, clock, aspectRatio, compare = fals
         slot.el.volume = voice ? 0 : Math.max(0, Math.min(1, level * rise * fall));
         // A retimed item plays at its speed and holds still, silent, through its freeze.
         const place = takeTime(item, into);
-        slot.el.playbackRate = voice ? 1 : item.edit.speed ?? 1;
+        slot.el.playbackRate = voice ? 1 : (item.edit.speed ?? 1);
         if (!place.moving) slot.el.volume = 0;
         sync(slot.el, place.at, playing && place.moving);
-        if (voice) { voice.playbackRate = item.edit.speed ?? 1; voice.volume = place.moving ? Math.max(0, Math.min(1, level * rise * fall)) : 0; sync(voice, place.at, playing && place.moving); }
+        if (voice) {
+          voice.playbackRate = item.edit.speed ?? 1;
+          voice.volume = place.moving ? Math.max(0, Math.min(1, level * rise * fall)) : 0;
+          sync(voice, place.at, playing && place.moving);
+        }
       }
       for (const [index, el] of voiceEls.current) {
         if (!visibleShots.some((shot) => shot.index === index) && !el.paused) el.pause();
@@ -164,13 +206,17 @@ export function Player({ projectId, timeline, clock, aspectRatio, compare = fals
         if (stillItem?.path) {
           const src = mediaUrl(projectId, stillItem.path);
           if (!still.current.src.endsWith(src)) still.current.src = src;
-          const rise = stillItem.dissolve_s > 0 && t - stillItem.start_s < stillItem.dissolve_s ? (t - stillItem.start_s) / stillItem.dissolve_s : 1;
+          const rise =
+            stillItem.dissolve_s > 0 && t - stillItem.start_s < stillItem.dissolve_s ? (t - stillItem.start_s) / stillItem.dissolve_s : 1;
           still.current.style.opacity = grade ? "0" : String(rise);
           still.current.style.display = "block";
           drawn.push({ source: still.current, lut: stillItem.lut, alpha: rise, z: stillItem.index });
         } else still.current.style.display = "none";
       }
-      grade?.draw(drawn.sort((a, b) => a.z - b.z), compare ? 0.5 : 0);
+      grade?.draw(
+        drawn.sort((a, b) => a.z - b.z),
+        compare ? 0.5 : 0,
+      );
       if (title.current) {
         title.current.style.display = titleItem ? "flex" : "none";
         if (titleItem) {
@@ -180,22 +226,32 @@ export function Player({ projectId, timeline, clock, aspectRatio, compare = fals
         }
       }
       // Layers: each clip shown, timed and faded over its own stretch.
-      for (const layer of timeline.layers) for (const clip of layer.clips) {
-        const el = layerEls.current.get(clip.id);
-        if (!el) continue;
-        const into = t - clip.start_s;
-        const on = into >= 0 && into < clip.play_s;
-        el.style.display = on ? "block" : "none";
-        if (!on) { if (el instanceof HTMLVideoElement && !el.paused) el.pause(); continue; }
-        el.style.opacity = String((clip.opacity ?? 1) * envelope(into, clip.play_s, clip.fade_in_s, clip.fade_out_s));
-        if (el instanceof HTMLVideoElement) { el.muted = true; sync(el, (clip.in_s ?? 0) + into, playing); }
-      }
+      for (const layer of timeline.layers)
+        for (const clip of layer.clips) {
+          const el = layerEls.current.get(clip.id);
+          if (!el) continue;
+          const into = t - clip.start_s;
+          const on = into >= 0 && into < clip.play_s;
+          el.style.display = on ? "block" : "none";
+          if (!on) {
+            if (el instanceof HTMLVideoElement && !el.paused) el.pause();
+            continue;
+          }
+          el.style.opacity = String((clip.opacity ?? 1) * envelope(into, clip.play_s, clip.fade_in_s, clip.fade_out_s));
+          if (el instanceof HTMLVideoElement) {
+            el.muted = true;
+            sync(el, (clip.in_s ?? 0) + into, playing);
+          }
+        }
       // Cues at the render's level and fades.
       for (const cue of timeline.cues) {
         const el = cueEls.current.get(cue.id);
         if (!el) continue;
         const into = t - cue.start_s;
-        if (into < 0 || into >= cue.play_s) { if (!el.paused) el.pause(); continue; }
+        if (into < 0 || into >= cue.play_s) {
+          if (!el.paused) el.pause();
+          continue;
+        }
         el.volume = Math.max(0, Math.min(1, volume(cue.mix.gain_db) * envelope(into, cue.play_s, cue.mix.fade_in_s, cue.mix.fade_out_s)));
         sync(el, (cue.in_s ?? 0) + into, playing);
       }
@@ -208,13 +264,26 @@ export function Player({ projectId, timeline, clock, aspectRatio, compare = fals
     };
     const stop = clock.subscribe(frame);
     // A paused picture is drawn again once a seek lands or a still loads.
-    const redraw = () => { if (!clock.playing) frame(clock.time, false); };
+    const redraw = () => {
+      if (!clock.playing) frame(clock.time, false);
+    };
     if (grade) grade.onReady = redraw;
-    const sources: Array<HTMLVideoElement | HTMLImageElement> = [...slots.map((slot) => slot.el), ...(still.current ? [still.current] : [])];
-    for (const el of sources) { el.addEventListener("seeked", redraw); el.addEventListener("loadeddata", redraw); el.addEventListener("load", redraw); }
+    const sources: Array<HTMLVideoElement | HTMLImageElement> = [
+      ...slots.map((slot) => slot.el),
+      ...(still.current ? [still.current] : []),
+    ];
+    for (const el of sources) {
+      el.addEventListener("seeked", redraw);
+      el.addEventListener("loadeddata", redraw);
+      el.addEventListener("load", redraw);
+    }
     return () => {
       stop();
-      for (const el of sources) { el.removeEventListener("seeked", redraw); el.removeEventListener("loadeddata", redraw); el.removeEventListener("load", redraw); }
+      for (const el of sources) {
+        el.removeEventListener("seeked", redraw);
+        el.removeEventListener("loadeddata", redraw);
+        el.removeEventListener("load", redraw);
+      }
       if (grade) grade.onReady = () => {};
       for (const slot of slots) slot.el.pause();
       for (const el of layers.values()) if (el instanceof HTMLVideoElement) el.pause();
@@ -227,44 +296,124 @@ export function Player({ projectId, timeline, clock, aspectRatio, compare = fals
   return (
     <div className="relative h-full w-full flex items-center justify-center overflow-hidden rounded-block bg-black">
       {/* isolate: the frame's layer z-indices (999 to 2000) order its own layers and never rise above dialogs. */}
-      <div className="relative isolate max-h-full max-w-full overflow-hidden bg-black" style={{ aspectRatio: `${w || 16} / ${h || 9}`, height: "100%" }}>
+      <div
+        className="relative isolate max-h-full max-w-full overflow-hidden bg-black"
+        style={{ aspectRatio: `${w || 16} / ${h || 9}`, height: "100%" }}
+      >
         <video ref={videoA} playsInline preload="auto" className="absolute inset-0 h-full w-full object-contain" style={{ opacity: 0 }} />
         <video ref={videoB} playsInline preload="auto" className="absolute inset-0 h-full w-full object-contain" style={{ opacity: 0 }} />
-        {graded && <canvas key="grade" ref={canvas} aria-label={t("player.graded")} className="absolute inset-0 h-full w-full" style={{ zIndex: 999 }} />}
-        <div ref={backdrop} aria-hidden className="absolute inset-0 bg-contain bg-center bg-no-repeat" style={{ display: "none", zIndex: 1000 }} />
+        {graded && (
+          <canvas
+            key="grade"
+            ref={canvas}
+            aria-label={t("player.graded")}
+            className="absolute inset-0 h-full w-full"
+            style={{ zIndex: 999 }}
+          />
+        )}
+        <div
+          ref={backdrop}
+          aria-hidden
+          className="absolute inset-0 bg-contain bg-center bg-no-repeat"
+          style={{ display: "none", zIndex: 1000 }}
+        />
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img ref={still} alt="" className="absolute inset-0 h-full w-full object-contain" style={{ display: "none", zIndex: 1000 }} />
-        <div ref={title} className="absolute inset-0 flex-col items-center justify-center gap-2 bg-black text-center text-white" style={{ display: "none", zIndex: 1001 }}>
+        <div
+          ref={title}
+          className="absolute inset-0 flex-col items-center justify-center gap-2 bg-black text-center text-white"
+          style={{ display: "none", zIndex: 1001 }}
+        >
           <span data-line="title" className="text-lg" />
           <span data-line="subtitle" className="text-xs text-white/80" />
         </div>
-        {timeline.layers.map((layer, layerIndex) => layer.clips.map((clip) => (
-          <LayerElement key={clip.id} projectId={projectId} clip={clip} z={1100 + layerIndex}
-            register={(el) => { if (el) layerEls.current.set(clip.id, el); else layerEls.current.delete(clip.id); }} />
-        )))}
-        <div ref={subtitle} className="absolute inset-x-[6%] bottom-[6%] text-center text-sm text-white" style={{ display: "none", zIndex: 2000, textShadow: "0 0 3px black, 0 0 3px black" }} />
+        {timeline.layers.map((layer, layerIndex) =>
+          layer.clips.map((clip) => (
+            <LayerElement
+              key={clip.id}
+              projectId={projectId}
+              clip={clip}
+              z={1100 + layerIndex}
+              register={(el) => {
+                if (el) layerEls.current.set(clip.id, el);
+                else layerEls.current.delete(clip.id);
+              }}
+            />
+          )),
+        )}
+        <div
+          ref={subtitle}
+          className="absolute inset-x-[6%] bottom-[6%] text-center text-sm text-white"
+          style={{ display: "none", zIndex: 2000, textShadow: "0 0 3px black, 0 0 3px black" }}
+        />
       </div>
-      {timeline.cues.map((cue) => <CueElement key={cue.id} projectId={projectId} cue={cue}
-        register={(el) => { if (el) cueEls.current.set(cue.id, el); else cueEls.current.delete(cue.id); }} />)}
-      {voiced.map((item) => <audio key={`${item.index}-${item.sound!.path}`} src={mediaUrl(projectId, item.sound!.path)} preload="auto"
-        ref={(el) => { if (el) voiceEls.current.set(item.index, el); else voiceEls.current.delete(item.index); }} />)}
+      {timeline.cues.map((cue) => (
+        <CueElement
+          key={cue.id}
+          projectId={projectId}
+          cue={cue}
+          register={(el) => {
+            if (el) cueEls.current.set(cue.id, el);
+            else cueEls.current.delete(cue.id);
+          }}
+        />
+      ))}
+      {voiced.map((item) => (
+        <audio
+          key={`${item.index}-${item.sound!.path}`}
+          src={mediaUrl(projectId, item.sound!.path)}
+          preload="auto"
+          ref={(el) => {
+            if (el) voiceEls.current.set(item.index, el);
+            else voiceEls.current.delete(item.index);
+          }}
+        />
+      ))}
     </div>
   );
 }
 
 /** A layer clip, fitted inside the frame (or filling it, cropped, with fit cover), scaled, centred at its x and y, as the render places it. */
-function LayerElement({ projectId, clip, z, register }: { projectId: string; clip: LayerClip; z: number; register: (el: HTMLVideoElement | HTMLImageElement | null) => void }) {
+function LayerElement({
+  projectId,
+  clip,
+  z,
+  register,
+}: {
+  projectId: string;
+  clip: LayerClip;
+  z: number;
+  register: (el: HTMLVideoElement | HTMLImageElement | null) => void;
+}) {
   const style: React.CSSProperties = {
-    position: "absolute", left: `${(clip.x ?? 0.5) * 100}%`, top: `${(clip.y ?? 0.5) * 100}%`,
-    width: `${(clip.scale ?? 1) * 100}%`, height: `${(clip.scale ?? 1) * 100}%`, transform: "translate(-50%, -50%)",
-    objectFit: clip.fit === "cover" ? "cover" : "contain", display: "none", zIndex: z, pointerEvents: "none",
+    position: "absolute",
+    left: `${(clip.x ?? 0.5) * 100}%`,
+    top: `${(clip.y ?? 0.5) * 100}%`,
+    width: `${(clip.scale ?? 1) * 100}%`,
+    height: `${(clip.scale ?? 1) * 100}%`,
+    transform: "translate(-50%, -50%)",
+    objectFit: clip.fit === "cover" ? "cover" : "contain",
+    display: "none",
+    zIndex: z,
+    pointerEvents: "none",
   };
   const src = mediaUrl(projectId, clip.path);
   // eslint-disable-next-line @next/next/no-img-element
-  return clip.kind === "image" ? <img ref={register} src={src} alt="" style={style} />
-    : <video ref={register} src={src} muted playsInline preload="auto" style={style} />;
+  return clip.kind === "image" ? (
+    <img ref={register} src={src} alt="" style={style} />
+  ) : (
+    <video ref={register} src={src} muted playsInline preload="auto" style={style} />
+  );
 }
 
-function CueElement({ projectId, cue, register }: { projectId: string; cue: TimelineCue; register: (el: HTMLAudioElement | null) => void }) {
+function CueElement({
+  projectId,
+  cue,
+  register,
+}: {
+  projectId: string;
+  cue: TimelineCue;
+  register: (el: HTMLAudioElement | null) => void;
+}) {
   return <audio ref={register} src={mediaUrl(projectId, cue.sound?.path ?? cue.path)} preload="auto" />;
 }

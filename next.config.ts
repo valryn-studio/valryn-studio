@@ -23,6 +23,16 @@ const nextConfig: NextConfig = {
   // Upload routes stream multipart bodies directly to disk. Keep the limit
   // above the documented 1 GiB media ceiling for clients that still pass
   // through Next's request-size guard.
+  // No page may frame the app: a click on a framed Generate or Delete would be the user's own, same-origin.
+  headers: async () => [
+    {
+      source: "/:path*",
+      headers: [
+        { key: "X-Frame-Options", value: "DENY" },
+        { key: "Content-Security-Policy", value: "frame-ancestors 'none'" },
+      ],
+    },
+  ],
   experimental: {
     middlewareClientMaxBodySize: "1050mb",
   },

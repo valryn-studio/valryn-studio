@@ -2,21 +2,14 @@
 
 import React, { useCallback, useMemo, useState } from "react";
 import { Dialog } from "./Dialog";
+import { HeaderAction } from "./HeaderAction";
 import { Icon, ICON_STROKE } from "./icons";
 import { useT } from "@/src/i18n";
 
 /**
- * Bulk mode, in one place, for every library that has one.
- *
- * Images and Videos each grew their own copy: the same four pieces of state,
- * the same select-all arithmetic, the same toggle pill, the same footer bar and
- * the same confirmation dialog, differing only in the noun and in whether the
- * button trashed or deleted. Two copies of one interaction is how the two
- * libraries came to describe the same gesture with different retention words —
- * and the copy is the part a reader has to compare by hand to notice.
- *
- * What stays per-library is what genuinely differs: what the destructive action
- * *does*, and what it is honestly called.
+ * Bulk mode, for every library that has one: the selection, the select-all
+ * arithmetic, the toggle, the footer bar and the confirmation. What the
+ * destructive action does, and what it is called, stays with each library.
  */
 
 export interface BulkSelection {
@@ -76,43 +69,24 @@ export function useBulkSelection(): BulkSelection {
 
   return useMemo(
     () => ({ active, selectedIds, isSelected, toggle, clear, exit, toggleActive, selectAll, forget }),
-    [active, selectedIds, isSelected, toggle, clear, exit, toggleActive, selectAll, forget]
+    [active, selectedIds, isSelected, toggle, clear, exit, toggleActive, selectAll, forget],
   );
 }
 
-/** The Bulk Mode pill and its Select All companion, for the filter tab row. */
-export function BulkModeToggle({
-  selection,
-  visibleIds,
-}: {
-  selection: BulkSelection;
-  visibleIds: string[];
-}) {
+/** The Bulk mode action and its Select all companion, for a page's header. */
+export function BulkModeToggle({ selection, visibleIds }: { selection: BulkSelection; visibleIds: string[] }) {
   const t = useT();
-  const allVisibleSelected =
-    visibleIds.length > 0 && visibleIds.every((id) => selection.selectedIds.has(id));
+  const allVisibleSelected = visibleIds.length > 0 && visibleIds.every((id) => selection.selectedIds.has(id));
 
   return (
     <div className="flex items-center gap-1.5">
-      <button
-        type="button"
-        onClick={selection.toggleActive}
-        aria-pressed={selection.active}
-        className={`whitespace-nowrap px-3.5 py-1.5 rounded-full text-xs transition-all flex items-center gap-1.5 cursor-pointer ${
-          selection.active
-            ? "bg-accent text-bg font-medium shadow-sm"
-            : "bg-surface-2 hover:bg-surface-2/70 text-ink-dim hover:text-ink border border-hairline"
-        }`}
-      >
-        <Icon.check size={13} strokeWidth={ICON_STROKE} />
-        <span>{t("bulk.mode")}</span>
-      </button>
+      <HeaderAction icon={Icon.select} label={t("bulk.mode")} pressed={selection.active} onClick={selection.toggleActive} />
 
       {selection.active && (
         <button
           type="button"
           onClick={() => selection.selectAll(visibleIds)}
-          className="px-3.5 py-1.5 rounded-full bg-surface-2 hover:bg-surface-2/70 text-xs text-ink-dim hover:text-ink border border-hairline transition-all cursor-pointer"
+          className="whitespace-nowrap px-3.5 py-1.5 rounded-full bg-surface-2 hover:bg-surface-2/70 text-xs text-ink-dim hover:text-ink border border-hairline transition-all cursor-pointer"
         >
           {allVisibleSelected ? t("bulk.deselectAll") : t("bulk.selectAll")}
         </button>
@@ -227,7 +201,11 @@ export function BulkConfirmModal({
   const t = useT();
   // A destructive confirmation: a Dialog (named, focus kept inside, Escape cancels), opening on Cancel.
   return (
-    <Dialog label={title} onClose={onCancel} className="w-full max-w-sm bg-surface-1 border border-fail/30 rounded-block p-6 shadow-2xl space-y-4 font-sans">
+    <Dialog
+      label={title}
+      onClose={onCancel}
+      className="w-full max-w-sm bg-surface-1 border border-fail/30 rounded-block p-6 shadow-2xl space-y-4 font-sans"
+    >
       <h3 className="text-base font-light text-fail">{title}</h3>
       <p className="text-xs text-ink font-light leading-relaxed">{body}</p>
       <div className="flex items-center gap-2 pt-2">
@@ -273,7 +251,12 @@ export function useConfirmDelete() {
       onCancel={() => setPending(null)}
       onConfirm={async () => {
         setBusy(true);
-        try { await pending(); } finally { setBusy(false); setPending(null); }
+        try {
+          await pending();
+        } finally {
+          setBusy(false);
+          setPending(null);
+        }
       }}
     />
   ) : null;

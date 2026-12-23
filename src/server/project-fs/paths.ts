@@ -1,6 +1,6 @@
-import { lstatSync, realpathSync } from 'node:fs';
-import { lstat, realpath } from 'node:fs/promises';
-import path from 'node:path';
+import { lstatSync, realpathSync } from "node:fs";
+import { lstat, realpath } from "node:fs/promises";
+import path from "node:path";
 
 /**
  * Whether `candidate` lies inside `root`, lexically: the one containment test
@@ -10,26 +10,29 @@ import path from 'node:path';
  */
 export function pathWithin(root: string, candidate: string, options: { allowRoot?: boolean } = {}): boolean {
   const relative = path.relative(root, candidate);
-  if (relative === '') return options.allowRoot === true;
-  return relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative);
+  if (relative === "") return options.allowRoot === true;
+  return relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative);
 }
 
 const inside = (root: string, candidate: string) => pathWithin(root, candidate, { allowRoot: true });
 
-function assertRootUnchanged(root: string, realRoot: string): void {
+/** Whether a registered folder is still itself: one replaced by a link to somewhere else is not the folder that was registered. */
+export function rootUnchanged(root: string, realRoot: string): boolean {
   const expected = path.resolve(root);
-  const same = process.platform === 'win32'
-    ? realRoot.toLowerCase() === expected.toLowerCase() : realRoot === expected;
-  if (!same) throw new Error('Project folder moved or changed.');
+  return process.platform === "win32" ? realRoot.toLowerCase() === expected.toLowerCase() : realRoot === expected;
+}
+
+function assertRootUnchanged(root: string, realRoot: string): void {
+  if (!rootUnchanged(root, realRoot)) throw new Error("Project folder moved or changed.");
 }
 
 export function assertProjectRelativePath(relativePath: string): void {
   // A colon anywhere names a drive or an NTFS alternate data stream, never a project file.
-  if (!relativePath || path.isAbsolute(relativePath) || relativePath.includes(':') || relativePath.includes('\\')) {
-    throw new Error('Path must be relative to the project folder.');
+  if (!relativePath || path.isAbsolute(relativePath) || relativePath.includes(":") || relativePath.includes("\\")) {
+    throw new Error("Path must be relative to the project folder.");
   }
-  if (relativePath.split('/').some((part) => part === '..' || part === '.' || part === '')) {
-    throw new Error('Path traversal is not allowed.');
+  if (relativePath.split("/").some((part) => part === ".." || part === "." || part === "")) {
+    throw new Error("Path traversal is not allowed.");
   }
 }
 
@@ -38,10 +41,10 @@ export async function resolveProjectPath(root: string, relativePath: string): Pr
   assertProjectRelativePath(relativePath);
   const realRoot = await realpath(root);
   assertRootUnchanged(root, realRoot);
-  const lexical = path.resolve(realRoot, ...relativePath.split('/'));
-  if (!inside(realRoot, lexical)) throw new Error('Path leaves project folder.');
+  const lexical = path.resolve(realRoot, ...relativePath.split("/"));
+  if (!inside(realRoot, lexical)) throw new Error("Path leaves project folder.");
   const actual = await realpath(lexical);
-  if (!inside(realRoot, actual)) throw new Error('Path leaves project folder.');
+  if (!inside(realRoot, actual)) throw new Error("Path leaves project folder.");
   return actual;
 }
 
@@ -51,17 +54,17 @@ export function resolveNewProjectPathSync(root: string, relativePath: string): s
   const realRoot = realpathSync.native(root);
   assertRootUnchanged(root, realRoot);
   let current = realRoot;
-  for (const part of relativePath.split('/')) {
+  for (const part of relativePath.split("/")) {
     current = path.join(current, part);
     try {
       lstatSync(current);
       current = realpathSync.native(current);
-      if (!inside(realRoot, current)) throw new Error('Path leaves project folder.');
+      if (!inside(realRoot, current)) throw new Error("Path leaves project folder.");
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
     }
   }
-  if (!inside(realRoot, current)) throw new Error('Path leaves project folder.');
+  if (!inside(realRoot, current)) throw new Error("Path leaves project folder.");
   return current;
 }
 
@@ -70,18 +73,18 @@ export async function resolveNewProjectPath(root: string, relativePath: string):
   assertProjectRelativePath(relativePath);
   const realRoot = await realpath(root);
   assertRootUnchanged(root, realRoot);
-  const parts = relativePath.split('/');
+  const parts = relativePath.split("/");
   let current = realRoot;
   for (const part of parts) {
     current = path.join(current, part);
     try {
       await lstat(current);
       current = await realpath(current);
-      if (!inside(realRoot, current)) throw new Error('Path leaves project folder.');
+      if (!inside(realRoot, current)) throw new Error("Path leaves project folder.");
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
     }
   }
-  if (!inside(realRoot, current)) throw new Error('Path leaves project folder.');
+  if (!inside(realRoot, current)) throw new Error("Path leaves project folder.");
   return current;
 }

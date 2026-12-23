@@ -9,7 +9,15 @@ describe("comfyHistoryError", () => {
         messages: [
           ["execution_start", { prompt_id: "p", timestamp: 1 }],
           ["execution_cached", { nodes: [] }],
-          ["execution_error", { node_id: "3", node_type: "Qwen3TTS", exception_type: "ModuleNotFoundError", exception_message: "No module named 'onnxruntime'" }],
+          [
+            "execution_error",
+            {
+              node_id: "3",
+              node_type: "Qwen3TTS",
+              exception_type: "ModuleNotFoundError",
+              exception_message: "No module named 'onnxruntime'",
+            },
+          ],
         ],
       },
     };

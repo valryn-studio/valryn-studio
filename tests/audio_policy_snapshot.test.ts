@@ -19,8 +19,8 @@ vi.mock("../src/server/db/connection", () => ({ getDb: () => db }));
 const { migrate } = await import("../src/server/db/migrate");
 const { getProject } = await import("../src/server/db/accessors/projects");
 const { createProject } = await import("./helpers/project");
-const { createScene } = await import("../src/server/db/accessors/scenes");
-const { createShot } = await import("../src/server/db/accessors/shots");
+const { createScene } = await import("../src/server/project/scenes");
+const { createShot } = await import("../src/server/project/shots");
 const { resolveShotInputs, buildShotGenerationSnapshot } = await import("../src/server/prompt/snapshot");
 
 /**
@@ -39,12 +39,23 @@ describe("snapshot has_audio honesty", () => {
     db.close();
   });
 
-  function makeShot(audioOverrides?: { audio_dialogue?: "native" | "post"; audio_music?: "native" | "post"; audio_sfx?: "native" | "post" }) {
+  function makeShot(audioOverrides?: {
+    audio_dialogue?: "native" | "post";
+    audio_music?: "native" | "post";
+    audio_sfx?: "native" | "post";
+  }) {
     const project = createProject({ name: "Audio Test", aspect_ratio: "16:9", ...audioOverrides }, db);
     const scene = createScene(project.id, "Scene 1", undefined, "desc", db);
     const shot = createShot(
-      { project_id: project.id, scene_id: scene.id, mode: "T2VA", duration_s: 5, description: "A shot", intent: { action: "Something happens." } },
-      db
+      {
+        project_id: project.id,
+        scene_id: scene.id,
+        mode: "T2VA",
+        duration_s: 5,
+        description: "A shot",
+        intent: { action: "Something happens." },
+      },
+      db,
     );
     return { project, shot };
   }

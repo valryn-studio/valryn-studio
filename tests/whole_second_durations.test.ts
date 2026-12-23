@@ -3,9 +3,9 @@ import Database from "better-sqlite3";
 import { migrate } from "../src/server/db/migrate";
 import { createProject, readProjectJson } from "./helpers/project";
 import { projectModel } from "../src/server/project-fs/model";
-import { createScene } from "../src/server/db/accessors/scenes";
-import { createShot, updateShot } from "../src/server/db/accessors/shots";
-import { MAX_DURATION_S, MIN_DURATION_S } from "../src/server/comfy/dims";
+import { createScene } from "../src/server/project/scenes";
+import { createShot, updateShot } from "../src/server/project/shots";
+import { MAX_DURATION_S, MIN_DURATION_S } from "../src/media/dims";
 
 /**
  * A shot's duration is a whole number of seconds, on every path that writes one.
@@ -53,10 +53,9 @@ describe("every write path stores a whole second", () => {
 
   it("rounds through the shot PATCH route", async () => {
     const shot = createShot({ project_id: projectId, scene_id: sceneId }, db);
-    const res = await patchShot(
-      new Request("http://localhost/shot", { method: "PATCH", body: JSON.stringify({ duration_s: 6.6 }) }),
-      { params: Promise.resolve({ id: projectId, shotId: shot.id }) }
-    );
+    const res = await patchShot(new Request("http://localhost/shot", { method: "PATCH", body: JSON.stringify({ duration_s: 6.6 }) }), {
+      params: Promise.resolve({ id: projectId, shotId: shot.id }),
+    });
 
     expect(res.status).toBe(200);
     expect(durationOf(shot.id)).toBe(7);
@@ -68,7 +67,7 @@ describe("every write path stores a whole second", () => {
         method: "POST",
         body: JSON.stringify({ scene_id: sceneId, duration_s: 9.5 }),
       }),
-      { params: Promise.resolve({ id: projectId }) }
+      { params: Promise.resolve({ id: projectId }) },
     );
     const body = await res.json();
     expect(durationOf(body.shot.id)).toBe(10);

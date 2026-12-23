@@ -4,6 +4,7 @@ import path from "path";
 import { Readable } from "stream";
 import { extractVideoThumbnail } from "@/src/server/media/video-thumb";
 import { probeVideoAsync } from "@/src/server/media/probe";
+import { setBounded } from "@/src/server/bounded-map";
 import { MEDIA_ROOT, resolveMediaRequestPath } from "@/src/server/media/paths";
 
 /*
@@ -14,6 +15,7 @@ import { MEDIA_ROOT, resolveMediaRequestPath } from "@/src/server/media/paths";
   per render, forever. The browser does not cache a 404, so nothing upstream
   was going to stop it.
 */
+const THUMBNAIL_FAILURES_MAX = 2_000;
 const THUMBNAIL_FAILURES = new Map<string, number>();
 const THUMBNAIL_RETRY_MS = 5 * 60_000;
 
@@ -103,7 +105,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ path
         }
 
         if (fs.existsSync(fullPath)) THUMBNAIL_FAILURES.delete(fullPath);
-        else THUMBNAIL_FAILURES.set(fullPath, Date.now());
+        else setBounded(THUMBNAIL_FAILURES, fullPath, Date.now(), THUMBNAIL_FAILURES_MAX);
       }
 
       if (!fs.existsSync(fullPath) || fs.statSync(fullPath).size === 0) {

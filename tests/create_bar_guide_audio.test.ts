@@ -6,12 +6,25 @@ describe("generator Audio slot", () => {
 
   /** What the bar sends to generate_videos, and where. */
   const queued = async (guideAudioId: string | null, generatorKind: "frames" | "references") => {
-    const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(JSON.stringify({
-      ok: true, result: { items: [{ target: "s", status: "queued", job_ids: ["j"] }] },
-    }), { status: 200 }));
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          ok: true,
+          result: { items: [{ target: "s", status: "queued", job_ids: ["j"] }] },
+        }),
+        { status: 200 },
+      ),
+    );
     const result = await queueShotVideo({
-      projectId: "p", shotId: "s", prompt: "x", batchCount: 1, aspectRatio: "16:9", videoQuality: "768p",
-      generatorKind, attachedRefs: [], guideAudioId,
+      projectId: "p",
+      shotId: "s",
+      prompt: "x",
+      batchCount: 1,
+      aspectRatio: "16:9",
+      videoQuality: "768p",
+      generatorKind,
+      attachedRefs: [],
+      guideAudioId,
     });
     expect(result.error).toBeNull();
     expect(String(fetchMock.mock.calls[0][0])).toBe("/api/projects/p/ops/generate_videos");
@@ -28,16 +41,35 @@ describe("generator Audio slot", () => {
   });
 
   it("sends the click as the consent to render again, behind queued work, at an unknown price", async () => {
-    expect(await queued(null, "frames")).toMatchObject({ shots: ["s"], prompt: "x", rerender: true, queue_behind: true, allow_unknown_cost: true });
+    expect(await queued(null, "frames")).toMatchObject({
+      shots: ["s"],
+      prompt: "x",
+      rerender: true,
+      queue_behind: true,
+      allow_unknown_cost: true,
+    });
   });
 
   it("shows the reason when the op did not queue the take", async () => {
-    vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(JSON.stringify({
-      ok: true, result: { items: [{ target: "s", status: "waiting", reason: "The opening storyboard is missing." }] },
-    }), { status: 200 }));
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          ok: true,
+          result: { items: [{ target: "s", status: "waiting", reason: "The opening storyboard is missing." }] },
+        }),
+        { status: 200 },
+      ),
+    );
     const result = await queueShotVideo({
-      projectId: "p", shotId: "s", prompt: "x", batchCount: 1, aspectRatio: "16:9", videoQuality: "768p",
-      generatorKind: "frames", attachedRefs: [], guideAudioId: null,
+      projectId: "p",
+      shotId: "s",
+      prompt: "x",
+      batchCount: 1,
+      aspectRatio: "16:9",
+      videoQuality: "768p",
+      generatorKind: "frames",
+      attachedRefs: [],
+      guideAudioId: null,
     });
     expect(result.error).toBe("The opening storyboard is missing.");
   });

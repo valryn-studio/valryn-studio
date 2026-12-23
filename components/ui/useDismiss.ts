@@ -2,11 +2,17 @@
 
 import { useEffect, type RefObject } from "react";
 
-/** Closes an open menu on a press outside `ref`, and on Escape when asked. */
-export function useDismiss(open: boolean, ref: RefObject<HTMLElement | null>, close: () => void, { escape = false }: { escape?: boolean } = {}) {
+/** Closes an open menu on a press outside `ref` (and outside `also`, for a menu drawn elsewhere than its button), and on Escape when asked. */
+export function useDismiss(
+  open: boolean,
+  ref: RefObject<HTMLElement | null>,
+  close: () => void,
+  { escape = false, also }: { escape?: boolean; also?: RefObject<HTMLElement | null> } = {},
+) {
   useEffect(() => {
     if (!open) return;
     const onPress = (event: MouseEvent) => {
+      if (also?.current?.contains(event.target as Node)) return;
       if (ref.current && !ref.current.contains(event.target as Node)) close();
     };
     const onKey = (event: KeyboardEvent) => {

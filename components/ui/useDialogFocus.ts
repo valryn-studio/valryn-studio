@@ -36,9 +36,7 @@ export function useDialogFocus<T extends HTMLElement>(onClose: () => void, activ
     const dialog = dialogRef.current;
     if (!dialog) return;
     const opener = openerRef.current && !dialog.contains(openerRef.current) ? openerRef.current : null;
-    const focusable = () => Array.from(dialog.querySelectorAll<HTMLElement>(FOCUSABLE)).filter(
-      (element) => element.offsetParent !== null
-    );
+    const focusable = () => Array.from(dialog.querySelectorAll<HTMLElement>(FOCUSABLE)).filter((element) => element.offsetParent !== null);
     // A field that asked for focus keeps it; otherwise the first control takes it.
     if (!dialog.contains(document.activeElement)) (focusable()[0] || dialog).focus();
 

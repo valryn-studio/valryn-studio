@@ -7,7 +7,10 @@ import { useT, type MessageKey } from "@/src/i18n";
 import { filterPlaces, type Place, type PlaceItem } from "./places";
 
 const GROUP_KEYS: Record<PlaceItem["group"], MessageKey> = {
-  tabs: "palette.groupTabs", scenes: "nav.scenes", shots: "palette.groupShots", references: "nav.references",
+  tabs: "palette.groupTabs",
+  scenes: "nav.scenes",
+  shots: "palette.groupShots",
+  references: "palette.groupReferences",
 };
 /** A long project lists thousands of shots; the palette shows the first matches. */
 export const PALETTE_LIMIT = 60;
@@ -23,7 +26,9 @@ export function CommandPalette({ places, onGo, onClose }: { places: PlaceItem[];
   const [active, setActive] = useState(0);
   const listRef = useRef<HTMLDivElement>(null);
   const matches = useMemo(() => filterPlaces(places, query).slice(0, PALETTE_LIMIT), [places, query]);
-  useEffect(() => { setActive(0); }, [query]);
+  useEffect(() => {
+    setActive(0);
+  }, [query]);
   useEffect(() => {
     listRef.current?.querySelector<HTMLElement>(`[data-index="${active}"]`)?.scrollIntoView({ block: "nearest" });
   }, [active]);
@@ -49,9 +54,16 @@ export function CommandPalette({ places, onGo, onClose }: { places: PlaceItem[];
           value={query}
           onChange={(event) => setQuery(event.target.value)}
           onKeyDown={(event) => {
-            if (event.key === "ArrowDown") { event.preventDefault(); setActive((index) => Math.min(matches.length - 1, index + 1)); }
-            else if (event.key === "ArrowUp") { event.preventDefault(); setActive((index) => Math.max(0, index - 1)); }
-            else if (event.key === "Enter") { event.preventDefault(); go(matches[active]); }
+            if (event.key === "ArrowDown") {
+              event.preventDefault();
+              setActive((index) => Math.min(matches.length - 1, index + 1));
+            } else if (event.key === "ArrowUp") {
+              event.preventDefault();
+              setActive((index) => Math.max(0, index - 1));
+            } else if (event.key === "Enter") {
+              event.preventDefault();
+              go(matches[active]);
+            }
           }}
           placeholder={t("palette.placeholder")}
           aria-label={t("palette.placeholder")}
@@ -63,7 +75,13 @@ export function CommandPalette({ places, onGo, onClose }: { places: PlaceItem[];
         />
         <kbd className="text-2xs text-ink-dim font-mono">Esc</kbd>
       </div>
-      <div ref={listRef} id="command-palette-list" role="listbox" aria-label={t("palette.title")} className="max-h-[50vh] overflow-y-auto py-1.5">
+      <div
+        ref={listRef}
+        id="command-palette-list"
+        role="listbox"
+        aria-label={t("palette.title")}
+        className="max-h-[50vh] overflow-y-auto py-1.5"
+      >
         {matches.length === 0 && <p className="px-4 py-6 text-center text-xs text-ink-dim">{t("palette.none")}</p>}
         {matches.map((item, index) => (
           <React.Fragment key={`${item.place.kind}-${"id" in item.place ? item.place.id : item.place.tab}`}>

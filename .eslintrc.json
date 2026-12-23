@@ -1,6 +1,21 @@
 {
   "extends": "next/core-web-vitals",
+  "plugins": ["@typescript-eslint"],
   "rules": {
     "@next/next/no-img-element": "off"
-  }
+  },
+  "overrides": [
+    {
+      "files": ["components/**", "app/page.tsx", "app/workspace/**"],
+      "rules": {
+        "@typescript-eslint/no-restricted-imports": ["error", {
+          "patterns": [{
+            "group": ["**/src/server/**"],
+            "allowTypeImports": true,
+            "message": "The interface shares values through src/media, src/prompt and src/providers; server code stays on the server."
+          }]
+        }]
+      }
+    }
+  ]
 }

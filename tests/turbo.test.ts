@@ -11,7 +11,7 @@ import { setSetting } from "../src/server/db/accessors/settings";
 import { upsertBackend } from "../src/server/db/accessors/backends";
 import { resolveGenerationRouting } from "../src/server/providers/routing";
 import { validateWorkerDispatch } from "../src/server/queue/dispatch-rules";
-import { H3_MODEL, H3_TURBO_MODEL, QWEN_STILLS_MODEL, QWEN_STILLS_TURBO_MODEL } from "../src/server/providers/fixtures";
+import { H3_MODEL, H3_TURBO_MODEL, QWEN_STILLS_MODEL, QWEN_STILLS_TURBO_MODEL } from "../src/providers/fixtures";
 
 /** Every node of an official template, top level and inside its subgraphs. */
 function templateNodes(fileName: string): any[] {
@@ -35,7 +35,11 @@ describe("MiniMax H3 Turbo, as the official templates wire it", () => {
 
     const turbo = buildH3BaseGraph({ prompt: "p", seed: 1, turbo: true });
     const [id, lora] = loraNode(turbo)!;
-    expect(lora.inputs).toEqual({ model: ["10", 0], lora_name: templateValue("Minimax H3 Text to Video.json", "LoraLoaderModelOnly")[0], strength_model: 1 });
+    expect(lora.inputs).toEqual({
+      model: ["10", 0],
+      lora_name: templateValue("Minimax H3 Text to Video.json", "LoraLoaderModelOnly")[0],
+      strength_model: 1,
+    });
     expect(turbo["21"].inputs.model).toEqual([id, 0]);
     expect(turbo["35"].inputs.model).toEqual([id, 0]);
     expect(turbo["21"].inputs.steps).toBe(templateTurboSteps("Minimax H3 Text to Video.json"));
@@ -48,7 +52,9 @@ describe("MiniMax H3 Turbo, as the official templates wire it", () => {
     expect(lora.inputs.lora_name).toBe(templateValue("Minimax H3 Reference to Video.json", "LoraLoaderModelOnly")[0]);
     expect(turbo["21"].inputs.model).toEqual([id, 0]);
     expect(turbo["35"].inputs.model).toEqual([id, 0]);
-    expect(turbo["21"].inputs.steps).toBe(templateNodes("Minimax H3 Reference to Video.json").find((n) => n.title === "Int (Lightning LoRA)").widgets_values[0]);
+    expect(turbo["21"].inputs.steps).toBe(
+      templateNodes("Minimax H3 Reference to Video.json").find((n) => n.title === "Int (Lightning LoRA)").widgets_values[0],
+    );
     expect(turbo["21"].inputs.steps).toBe(4);
   });
 
@@ -87,8 +93,18 @@ describe("Turbo routing", () => {
     migrate(db);
     setSetting("fal_api_key", "test-fal-key", db);
     for (const kind of ["local", "fal"] as const) {
-      upsertBackend({ id: `${kind}-default`, name: kind, kind, url: kind === "fal" ? "https://queue.fal.run" : "http://127.0.0.1:8188",
-        is_active: 0, last_status: "connected", last_seen_at: new Date().toISOString() }, db);
+      upsertBackend(
+        {
+          id: `${kind}-default`,
+          name: kind,
+          kind,
+          url: kind === "fal" ? "https://queue.fal.run" : "http://127.0.0.1:8188",
+          is_active: 0,
+          last_status: "connected",
+          last_seen_at: new Date().toISOString(),
+        },
+        db,
+      );
     }
   });
   afterEach(() => db.close());
@@ -101,7 +117,13 @@ describe("Turbo routing", () => {
     expect(video.model_id).toBe(H3_TURBO_MODEL);
     expect(image.model_id).toBe(QWEN_STILLS_TURBO_MODEL);
     expect(() => validateWorkerDispatch("video_generate", { routing: video, promptGraph: {} }, "local")).not.toThrow();
-    expect(() => validateWorkerDispatch("image_generate", { routing: image, promptGraph: {}, folder: { target_id: null, target_kind: null, subfolder: "images", role: "view" } }, "local")).not.toThrow();
+    expect(() =>
+      validateWorkerDispatch(
+        "image_generate",
+        { routing: image, promptGraph: {}, folder: { target_id: null, target_kind: null, subfolder: "images", role: "view" } },
+        "local",
+      ),
+    ).not.toThrow();
   });
 
   it("refuses Turbo on FAL rather than dropping it", () => {

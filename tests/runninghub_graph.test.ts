@@ -4,7 +4,9 @@ import { buildQwenImageGraph } from "../src/server/comfy/graphs/qwen_image";
 import { graphInputValues, prepareRunningHubGraph } from "../src/server/runninghub/graph";
 
 const consumersOf = (graph: Record<string, any>, id: string) =>
-  Object.entries(graph).filter(([, node]) => Object.values(node.inputs ?? {}).some((v) => Array.isArray(v) && v[0] === id)).map(([nid]) => nid);
+  Object.entries(graph)
+    .filter(([, node]) => Object.values(node.inputs ?? {}).some((v) => Array.isArray(v) && v[0] === id))
+    .map(([nid]) => nid);
 
 describe("RunningHub graph preparation", () => {
   it("puts comfy-kitchen attention between H3's model loader and everything that read it", () => {
@@ -24,7 +26,13 @@ describe("RunningHub graph preparation", () => {
   it("renames every loader's file to the uploaded name and refuses one never uploaded", () => {
     const graph = buildQwenImageGraph({ prompt: "p", seed: 1, width: 1024, height: 1024, referenceImages: ["x.png", "y.png"] });
     expect(graphInputValues(graph)).toEqual(["x.png", "y.png"]);
-    const out = prepareRunningHubGraph(graph, new Map([["x.png", "api/1.png"], ["y.png", "api/2.png"]]));
+    const out = prepareRunningHubGraph(
+      graph,
+      new Map([
+        ["x.png", "api/1.png"],
+        ["y.png", "api/2.png"],
+      ]),
+    );
     expect(graphInputValues(out)).toEqual(["api/1.png", "api/2.png"]);
     expect(() => prepareRunningHubGraph(graph, new Map([["x.png", "api/1.png"]]))).toThrow(/y\.png was not uploaded/);
   });

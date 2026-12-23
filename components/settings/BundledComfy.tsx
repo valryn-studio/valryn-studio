@@ -50,25 +50,34 @@ export function BundledComfy({
   const [error, setError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
-    try { setStatus(await callStudioOp<BundledComfyStatus>("get_comfyui_status")); }
-    catch (err) { setError((err as Error).message); }
+    try {
+      setStatus(await callStudioOp<BundledComfyStatus>("get_comfyui_status"));
+    } catch (err) {
+      setError((err as Error).message);
+    }
   }, []);
 
-  useEffect(() => { void load(); }, [load]);
+  useEffect(() => {
+    void load();
+  }, [load]);
 
   const following = Boolean(status && (status.install.installing || status.state === "starting"));
   useEffect(() => {
     if (!following) return;
-    const timer = setInterval(() => { void load(); }, POLL_MS);
+    const timer = setInterval(() => {
+      void load();
+    }, POLL_MS);
     return () => clearInterval(timer);
   }, [following, load]);
 
   const act = async (run: () => Promise<unknown>) => {
     setBusy(true);
     setError(null);
-    try { await run(); }
-    catch (err) { setError((err as Error).message); }
-    finally {
+    try {
+      await run();
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
       await load();
       setBusy(false);
     }
@@ -80,14 +89,21 @@ export function BundledComfy({
   const nodesMissing = status.nodes.some((node) => !node.installed);
   const percent = status.install.bytes_total > 0 ? Math.floor((status.install.bytes_done / status.install.bytes_total) * 100) : 0;
 
-  const badge = status.install.installing
-    ? <span className="text-2xs text-warn tabular-nums">{t("settings.bundledInstalling", { percent })}</span>
-    : !status.installed ? <span className="text-2xs text-ink-faint">{t("settings.bundledNotInstalled")}</span>
-    : status.state === "running" ? <span className="text-2xs text-health">{t("settings.bundledRunning")}</span>
-    : status.state === "starting" ? <span className="text-2xs text-warn animate-pulse">{t("settings.bundledStarting")}</span>
-    : status.state === "other" ? <span className="text-2xs text-warn">{t("settings.bundledOther")}</span>
-    : status.state === "stopped" ? <span className="text-2xs text-ink-dim">{t("settings.bundledStopped")}</span>
-    : <span className="text-2xs text-ink-faint">{t("settings.bundledNotInstalled")}</span>;
+  const badge = status.install.installing ? (
+    <span className="text-2xs text-warn tabular-nums">{t("settings.bundledInstalling", { percent })}</span>
+  ) : !status.installed ? (
+    <span className="text-2xs text-ink-faint">{t("settings.bundledNotInstalled")}</span>
+  ) : status.state === "running" ? (
+    <span className="text-2xs text-health">{t("settings.bundledRunning")}</span>
+  ) : status.state === "starting" ? (
+    <span className="text-2xs text-warn animate-pulse">{t("settings.bundledStarting")}</span>
+  ) : status.state === "other" ? (
+    <span className="text-2xs text-warn">{t("settings.bundledOther")}</span>
+  ) : status.state === "stopped" ? (
+    <span className="text-2xs text-ink-dim">{t("settings.bundledStopped")}</span>
+  ) : (
+    <span className="text-2xs text-ink-faint">{t("settings.bundledNotInstalled")}</span>
+  );
 
   return (
     <div className={PANEL_CLASS}>
@@ -124,11 +140,18 @@ export function BundledComfy({
               onClick={() => act(() => callStudioOp("install_model_packs", { packs: ["comfyui"] }))}
               className={PRIMARY}
             >
-              {status.install.installing ? t("settings.bundledInstalling", { percent }) : t("settings.bundledInstall", { size: formatSize(status.size_bytes) })}
+              {status.install.installing
+                ? t("settings.bundledInstalling", { percent })
+                : t("settings.bundledInstall", { size: formatSize(status.size_bytes) })}
             </button>
           )}
           {status.installed && (status.state === "stopped" || status.state === "starting") && (
-            <button type="button" disabled={busy || status.state === "starting"} onClick={() => act(() => callStudioOp("start_comfyui"))} className={PRIMARY}>
+            <button
+              type="button"
+              disabled={busy || status.state === "starting"}
+              onClick={() => act(() => callStudioOp("start_comfyui"))}
+              className={PRIMARY}
+            >
               {t("settings.bundledStart")}
             </button>
           )}
@@ -141,7 +164,12 @@ export function BundledComfy({
             <button
               type="button"
               disabled={busy}
-              onClick={() => act(async () => { await callStudioOp("use_bundled_comfyui"); onChanged(); })}
+              onClick={() =>
+                act(async () => {
+                  await callStudioOp("use_bundled_comfyui");
+                  onChanged();
+                })
+              }
               className={BUTTON}
             >
               {t("settings.bundledUse")}
@@ -150,9 +178,7 @@ export function BundledComfy({
         </div>
       )}
 
-      {(error || status.install.error) && (
-        <ErrorDetails error={(error ?? status.install.error)!} />
-      )}
+      {(error || status.install.error) && <ErrorDetails error={(error ?? status.install.error)!} />}
     </div>
   );
 }

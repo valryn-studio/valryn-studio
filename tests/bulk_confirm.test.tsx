@@ -15,8 +15,16 @@ it("is a named dialog that opens on Cancel and cancels on Escape", () => {
   const onCancel = vi.fn();
   const onConfirm = vi.fn();
   render(
-    <BulkConfirmModal title="Delete 3 videos?" body="They go to the Trash." confirmLabel="Delete" busyLabel="Deleting…"
-      busy={false} count={3} onCancel={onCancel} onConfirm={onConfirm} />,
+    <BulkConfirmModal
+      title="Delete 3 videos?"
+      body="They go to the Trash."
+      confirmLabel="Delete"
+      busyLabel="Deleting…"
+      busy={false}
+      count={3}
+      onCancel={onCancel}
+      onConfirm={onConfirm}
+    />,
   );
 
   const dialog = screen.getByRole("dialog", { name: "Delete 3 videos?" });

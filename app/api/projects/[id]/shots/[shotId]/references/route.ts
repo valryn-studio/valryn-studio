@@ -1,17 +1,10 @@
 import { NextResponse } from "next/server";
 import { getDb } from "@/src/server/db/connection";
-import {
-  attachReferenceToShot,
-  detachReferenceFromShot,
-  listShotReferences,
-  getShot,
-} from "@/src/server/db/accessors/shots";
+import { attachReferenceToShot, detachReferenceFromShot, listShotReferences, getShot } from "@/src/server/project/shots";
 import { isStoredProjectMediaPath } from "@/src/server/media/paths";
+import { routeError } from "@/src/server/route-error";
 
-export async function GET(
-  _request: Request,
-  { params }: { params: Promise<{ id: string; shotId: string }> }
-) {
+export async function GET(_request: Request, { params }: { params: Promise<{ id: string; shotId: string }> }) {
   try {
     const { id, shotId } = await params;
     const db = getDb();
@@ -19,15 +12,12 @@ export async function GET(
     if (!shot || shot.project_id !== id) return NextResponse.json({ error: "Shot not found in this project" }, { status: 404 });
     const references = listShotReferences(shotId, db, id);
     return NextResponse.json({ references });
-  } catch (error: any) {
-    return NextResponse.json({ error: error.message }, { status: error.status || 500 });
+  } catch (error) {
+    return routeError(error);
   }
 }
 
-export async function POST(
-  request: Request,
-  { params }: { params: Promise<{ id: string; shotId: string }> }
-) {
+export async function POST(request: Request, { params }: { params: Promise<{ id: string; shotId: string }> }) {
   try {
     const { id: projectId, shotId } = await params;
     const body = await request.json();
@@ -59,19 +49,16 @@ export async function POST(
         label: body.label || null,
       },
       db,
-      projectId
+      projectId,
     );
 
     return NextResponse.json({ shot: getShot(shotId, db, projectId), references: listShotReferences(shotId, db, projectId) });
-  } catch (error: any) {
-    return NextResponse.json({ error: error.message }, { status: error.status || 500 });
+  } catch (error) {
+    return routeError(error);
   }
 }
 
-export async function DELETE(
-  request: Request,
-  { params }: { params: Promise<{ id: string; shotId: string }> }
-) {
+export async function DELETE(request: Request, { params }: { params: Promise<{ id: string; shotId: string }> }) {
   try {
     const { id: projectId, shotId } = await params;
     const { searchParams } = new URL(request.url);
@@ -92,7 +79,7 @@ export async function DELETE(
     detachReferenceFromShot(shotId, identifier, refId, db, projectId);
 
     return NextResponse.json({ shot: getShot(shotId, db, projectId), references: listShotReferences(shotId, db, projectId) });
-  } catch (error: any) {
-    return NextResponse.json({ error: error.message }, { status: error.status || 500 });
+  } catch (error) {
+    return routeError(error);
   }
 }

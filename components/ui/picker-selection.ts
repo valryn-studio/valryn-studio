@@ -3,11 +3,7 @@
  * In multi-select mode, items are toggled. In single-select mode, clicking an
  * already-selected item deselects it; clicking another item replaces the selection.
  */
-export function togglePickerSelection<T extends { id: string }>(
-  item: T,
-  prevMap: Map<string, T>,
-  multiSelect: boolean
-): Map<string, T> {
+export function togglePickerSelection<T extends { id: string }>(item: T, prevMap: Map<string, T>, multiSelect: boolean): Map<string, T> {
   if (multiSelect) {
     const next = new Map(prevMap);
     if (next.has(item.id)) {
@@ -33,7 +29,7 @@ export function togglePickerSelection<T extends { id: string }>(
 export function selectUploadedItem<T extends { id: string }>(
   uploadedItem: T,
   prevMap: Map<string, T>,
-  multiSelect: boolean
+  multiSelect: boolean,
 ): Map<string, T> {
   const next = multiSelect ? new Map(prevMap) : new Map<string, T>();
   next.set(uploadedItem.id, uploadedItem);
@@ -54,7 +50,7 @@ export interface ReconcilePickerResult<T> {
 export function reconcilePickerItems<T extends { id: string }>(
   newItems: T[],
   pendingInitialIds: Set<string>,
-  prevMap: Map<string, T>
+  prevMap: Map<string, T>,
 ): ReconcilePickerResult<T> {
   const nextMap = new Map(prevMap);
   const remainingInitialIds = new Set(pendingInitialIds);
@@ -77,8 +73,6 @@ export function reconcilePickerItems<T extends { id: string }>(
  * Resolves the items to submit on confirmation.
  * Returns only explicitly selected items; never substitutes an unselected preview.
  */
-export function resolveConfirmedSelections<T>(
-  selectedItemsMap: Map<string, T>
-): T[] {
+export function resolveConfirmedSelections<T>(selectedItemsMap: Map<string, T>): T[] {
   return Array.from(selectedItemsMap.values());
 }

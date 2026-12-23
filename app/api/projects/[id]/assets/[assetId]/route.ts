@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
-import { getAsset, updateAsset } from "@/src/server/db/accessors/assets";
+import { getAsset, updateAsset } from "@/src/server/project/assets";
 import { getProject } from "@/src/server/db/accessors/projects";
 import { draftReferencePrompt } from "@/src/prompt/reference-draft";
+import { routeError } from "@/src/server/route-error";
 
 export async function GET(_request: Request, { params }: { params: Promise<{ id: string; assetId: string }> }) {
   try {
@@ -11,8 +12,8 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
       return NextResponse.json({ error: "Asset not found" }, { status: 404 });
     }
     return NextResponse.json({ asset });
-  } catch (error: any) {
-    return NextResponse.json({ error: error.message }, { status: error.status || 500 });
+  } catch (error) {
+    return routeError(error);
   }
 }
 
@@ -66,18 +67,14 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
 
     const rejected = Object.keys(body ?? {}).filter((k) => !PATCHABLE_ASSET_FIELDS.has(k));
     if (rejected.length > 0) {
-      return NextResponse.json(
-        { error: `Not writable on an asset: ${rejected.join(", ")}` },
-        { status: 400 }
-      );
+      return NextResponse.json({ error: `Not writable on an asset: ${rejected.join(", ")}` }, { status: 400 });
     }
 
     updateAsset(assetId, patch, undefined, id);
     const updated = getAsset(assetId, undefined, id);
 
     return NextResponse.json({ asset: updated });
-  } catch (error: any) {
-    return NextResponse.json({ error: error.message }, { status: error.status || 500 });
+  } catch (error) {
+    return routeError(error);
   }
 }
-

@@ -9,7 +9,8 @@ type Context = { params: Promise<{ id: string }> };
 /** An uploaded subtitle file is text; anything larger is not one. */
 const MAX_SRT_BYTES = 2 * 1024 * 1024;
 
-const fail = (error: any) => NextResponse.json({ error: error?.message || "The subtitles could not be read." }, { status: error?.status || 500 });
+const fail = (error: any) =>
+  NextResponse.json({ error: error?.message || "The subtitles could not be read." }, { status: error?.status || 500 });
 
 async function rootOf(context: Context) {
   const { id } = await context.params;
@@ -36,6 +37,10 @@ export async function POST(request: Request, context: Context) {
     if (!(file instanceof File)) return NextResponse.json({ error: "Send an .srt file as file." }, { status: 400 });
     if (!/\.srt$/i.test(file.name)) return NextResponse.json({ error: "Subtitles must be an .srt file." }, { status: 400 });
     if (file.size > MAX_SRT_BYTES) return NextResponse.json({ error: "That file is too large to be subtitles." }, { status: 413 });
-    return NextResponse.json(await addSubtitleFile(root, id, file.name, await file.text(), String(form?.get("language") ?? "") || undefined));
-  } catch (error) { return fail(error); }
+    return NextResponse.json(
+      await addSubtitleFile(root, id, file.name, await file.text(), String(form?.get("language") ?? "") || undefined),
+    );
+  } catch (error) {
+    return fail(error);
+  }
 }

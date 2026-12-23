@@ -15,7 +15,11 @@ export interface Rendering {
 
 const ANIMATED: Record<string, Rendering> = {
   anime: { photographic: false, still: "Anime film still", finish: "Hand-drawn anime, clean line art, flat cel shading" },
-  "3d-animation": { photographic: false, still: "3D animated film still", finish: "3D animated render, clean modelled surfaces, soft global illumination" },
+  "3d-animation": {
+    photographic: false,
+    still: "3D animated film still",
+    finish: "3D animated render, clean modelled surfaces, soft global illumination",
+  },
 };
 
 const PHOTOGRAPHIC: Rendering = { photographic: true, still: "Cinematic film still", finish: "Photographic" };

@@ -36,16 +36,20 @@ export function parseActiveJob(row: any): ActiveJob {
     (row.type === "video_matte"
       ? t("job.removeBackground")
       : row.type === "audio_enhance"
-      ? t("job.cleanVoice")
-      : row.type === "audio_transcribe"
-      ? t("job.transcript")
-      : row.type === "video_upscale"
-      ? t("job.upscale")
-      : row.type === "motion_render"
-      ? t("job.motionGraphic")
-      : row.type === "assemble"
-      ? t("job.assembleFilm")
-      : "");
+        ? t("job.cleanVoice")
+        : row.type === "audio_transcribe"
+          ? t("job.transcript")
+          : row.type === "video_upscale"
+            ? t("job.upscale")
+            : row.type === "motion_render"
+              ? t("job.motionGraphic")
+              : row.type === "face_check"
+                ? t("job.faceCheck")
+                : row.type === "face_fix"
+                  ? t("job.faceFix")
+                  : row.type === "assemble"
+                    ? t("job.assembleFilm")
+                    : "");
 
   return {
     id: row.id,
@@ -78,11 +82,7 @@ export function parseActiveJob(row: any): ActiveJob {
  * Returns null when this list does not hold the job, so the caller can leave
  * that project's array alone.
  */
-export function withRunningProgress(
-  jobs: ActiveJob[],
-  jobId: string,
-  progress?: number
-): ActiveJob[] | null {
+export function withRunningProgress(jobs: ActiveJob[], jobId: string, progress?: number): ActiveJob[] | null {
   if (!jobs.some((j) => j.id === jobId)) return null;
   return jobs.map((j) =>
     j.id === jobId
@@ -91,7 +91,7 @@ export function withRunningProgress(
           status: "running" as const,
           progress: progress !== undefined ? progress : j.progress,
         }
-      : j
+      : j,
   );
 }
 
@@ -115,9 +115,7 @@ export async function fetchActiveJobs(projectId: string): Promise<ActiveJob[]> {
     if (!res.ok) return projectActiveJobs.get(projectId) || [];
     const data = await res.json();
     if (Array.isArray(data.jobs)) {
-      const active = data.jobs
-        .filter((j: any) => j.status === "queued" || j.status === "running")
-        .map(parseActiveJob);
+      const active = data.jobs.filter((j: any) => j.status === "queued" || j.status === "running").map(parseActiveJob);
       projectActiveJobs.set(projectId, active);
       notifyListeners();
       return active;
@@ -136,7 +134,7 @@ export async function cancelActiveJob(jobId: string): Promise<boolean> {
     before.set(pId, jobs);
     projectActiveJobs.set(
       pId,
-      jobs.filter((j) => j.id !== jobId)
+      jobs.filter((j) => j.id !== jobId),
     );
   }
   notifyListeners();
@@ -146,8 +144,7 @@ export async function cancelActiveJob(jobId: string): Promise<boolean> {
       const { results } = await callOp<{ results: Array<{ canceled: boolean }> }>(projectId, "cancel_jobs", { job_ids: [jobId] });
       if (results[0]?.canceled) return true;
     }
-  } catch {
-  }
+  } catch {}
   for (const [pId, jobs] of before) projectActiveJobs.set(pId, jobs);
   notifyListeners();
   return false;
@@ -169,7 +166,9 @@ const eventListeners = new Set<(event: QueueStreamEvent) => void>();
 /** One listener's failure never keeps the event from the others. */
 function emit(event: QueueStreamEvent) {
   for (const listener of [...eventListeners]) {
-    try { listener(event); } catch {}
+    try {
+      listener(event);
+    } catch {}
   }
 }
 function initQueueSSE() {
@@ -185,7 +184,10 @@ function initQueueSSE() {
   */
   let hasConnected = false;
   sseSource.onopen = () => {
-    if (!hasConnected) { hasConnected = true; return; }
+    if (!hasConnected) {
+      hasConnected = true;
+      return;
+    }
     emit({ status: "reconnected" });
   };
 
@@ -218,11 +220,7 @@ function initQueueSSE() {
         return;
       }
 
-      if (
-        data.status === "done" ||
-        data.status === "failed" ||
-        data.status === "canceled"
-      ) {
+      if (data.status === "done" || data.status === "failed" || data.status === "canceled") {
         let changed = false;
         for (const [pId, jobs] of projectActiveJobs.entries()) {
           const filtered = jobs.filter((j) => j.id !== data.jobId);
@@ -252,7 +250,10 @@ export function subscribeQueueEvents(listener: (event: QueueStreamEvent) => void
   initQueueSSE();
   return () => {
     eventListeners.delete(listener);
-    if (--sseRefCount <= 0) { sseSource?.close(); sseSource = null; }
+    if (--sseRefCount <= 0) {
+      sseSource?.close();
+      sseSource = null;
+    }
   };
 }
 

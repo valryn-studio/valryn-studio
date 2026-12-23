@@ -6,13 +6,19 @@
   here reads or changes a prompt.
 */
 
-import { pinyin } from 'pinyin-pro';
+import { pinyin } from "pinyin-pro";
 
 /** One word as the recognizer timed it, on the file's own clock, with the punctuation written after it. */
-export interface TranscriptWord { word: string; start_s: number; end_s: number }
+export interface TranscriptWord {
+  word: string;
+  start_s: number;
+  end_s: number;
+}
 
 export interface TranscriptSegment {
-  start_s: number; end_s: number; text: string;
+  start_s: number;
+  end_s: number;
+  text: string;
   /** Its words with their own times, where the recognizer timed them (transcripts made before word times have none; a segment is then timed as a whole). */
   words?: TranscriptWord[];
   /** The recognizer's mean probability for the segment's words (0 to 1), where it reports one; low on noise mistaken for speech. */
@@ -47,26 +53,47 @@ const NOTE = /\*([^*]+)\*|\[([^\]]+)\]|\(([^)]+)\)|（([^）]+)）|【([^】]+)�
 const letters = (text: string) => /[\p{L}\p{N}]/u.test(text);
 
 /** Timed segments made into a transcript: annotations set apart, empty segments dropped. */
-export function buildTranscript(heard: { segments: TranscriptSegment[]; language: string | null }, made: { provider: string; model: string }): Transcript {
+export function buildTranscript(
+  heard: { segments: TranscriptSegment[]; language: string | null },
+  made: { provider: string; model: string },
+): Transcript {
   const notes = new Set<string>();
   const segments: TranscriptSegment[] = [];
   for (const segment of heard.segments) {
-    const spoken = segment.text.replace(NOTE, (...match) => {
-      const note = (match.slice(1, 7).find((group) => typeof group === 'string' && group.trim()) as string | undefined)?.trim().toLowerCase();
-      if (note) notes.add(note);
-      return ' ';
-    }).replace(/\s+/g, ' ').trim();
+    const spoken = segment.text
+      .replace(NOTE, (...match) => {
+        const note = (match.slice(1, 7).find((group) => typeof group === "string" && group.trim()) as string | undefined)
+          ?.trim()
+          .toLowerCase();
+        if (note) notes.add(note);
+        return " ";
+      })
+      .replace(/\s+/g, " ")
+      .trim();
     if (!letters(spoken)) continue;
     // A note's own words ([Music]) are not speech either.
-    const words = (segment.words ?? []).filter((word) => letters(word.word.replace(NOTE, ' ')) && !/^[[(（【*♪]/u.test(word.word))
+    const words = (segment.words ?? [])
+      .filter((word) => letters(word.word.replace(NOTE, " ")) && !/^[[(（【*♪]/u.test(word.word))
       .map((word) => ({ word: word.word, start_s: round(word.start_s), end_s: round(word.end_s) }));
-    segments.push({ start_s: round(segment.start_s), end_s: round(segment.end_s), text: spoken,
-      ...(segment.confidence !== undefined ? { confidence: round(segment.confidence) } : {}), ...(words.length ? { words } : {}) });
+    segments.push({
+      start_s: round(segment.start_s),
+      end_s: round(segment.end_s),
+      text: spoken,
+      ...(segment.confidence !== undefined ? { confidence: round(segment.confidence) } : {}),
+      ...(words.length ? { words } : {}),
+    });
   }
   const text = joinSegments(segments.map((segment) => segment.text));
   return {
-    text, language: segments.length ? heard.language : null, has_speech: segments.length > 0, segments,
-    non_speech_notes: [...notes], words_on_file_clock: true, provider: made.provider, model: made.model, created_at: new Date().toISOString(),
+    text,
+    language: segments.length ? heard.language : null,
+    has_speech: segments.length > 0,
+    segments,
+    non_speech_notes: [...notes],
+    words_on_file_clock: true,
+    provider: made.provider,
+    model: made.model,
+    created_at: new Date().toISOString(),
   };
 }
 
@@ -76,7 +103,7 @@ const HAN = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u;
 
 /** Segments as one line: a space between them, except where both sides are written without spaces (Chinese, Japanese). */
 function joinSegments(parts: string[]): string {
-  return parts.reduce((line, part) => !line ? part : HAN.test(line.at(-1)!) && HAN.test(part[0]) ? line + part : `${line} ${part}`, '');
+  return parts.reduce((line, part) => (!line ? part : HAN.test(line.at(-1)!) && HAN.test(part[0]) ? line + part : `${line} ${part}`), "");
 }
 
 /**
@@ -85,7 +112,7 @@ function joinSegments(parts: string[]): string {
  * other run of letters and digits as one word.
  */
 export function lineUnits(text: string): string[] {
-  const folded = text.normalize('NFKC').toLowerCase().replace(/['’]/g, '');
+  const folded = text.normalize("NFKC").toLowerCase().replace(/['’]/g, "");
   return folded.match(/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]|[\p{L}\p{N}]+/gu) ?? [];
 }
 
@@ -96,19 +123,36 @@ export function lineUnits(text: string): string[] {
   in for a spoken line. Each is compared as lineUnits.
 */
 const STOCK_PHRASES = [
-  '谢谢观看', '感谢观看', '谢谢大家观看', '谢谢收看', '字幕志愿者', '中文字幕', '字幕由', '请不吝点赞', '订阅转发', '打赏支持', '明镜与点点', '优优独播剧场',
-  'thank you for watching', 'thanks for watching', 'amara org', 'please subscribe', 'like and subscribe',
-  'ご視聴ありがとうございました',
-].map((phrase) => lineUnits(phrase).join(' '));
+  "谢谢观看",
+  "感谢观看",
+  "谢谢大家观看",
+  "谢谢收看",
+  "字幕志愿者",
+  "中文字幕",
+  "字幕由",
+  "请不吝点赞",
+  "订阅转发",
+  "打赏支持",
+  "明镜与点点",
+  "优优独播剧场",
+  "thank you for watching",
+  "thanks for watching",
+  "amara org",
+  "please subscribe",
+  "like and subscribe",
+  "ご視聴ありがとうございました",
+].map((phrase) => lineUnits(phrase).join(" "));
 
 /** A heard segment that holds one of Whisper's stock phrases rather than speech. */
 export function isStockPhrase(text: string): boolean {
-  const units = ` ${lineUnits(text).join(' ')} `;
+  const units = ` ${lineUnits(text).join(" ")} `;
   return STOCK_PHRASES.some((phrase) => units.includes(` ${phrase} `));
 }
 
 /** A transcript's segments less Whisper's stock phrases: what was spoken, as far as text can tell. Words whose times are not on the file's clock are left out. */
-export function heardSegments(transcript: Pick<Transcript, 'segments' | 'has_speech' | 'words_on_file_clock'> | null | undefined): TranscriptSegment[] {
+export function heardSegments(
+  transcript: Pick<Transcript, "segments" | "has_speech" | "words_on_file_clock"> | null | undefined,
+): TranscriptSegment[] {
   if (!transcript?.has_speech) return [];
   const spoken = transcript.segments.filter((segment) => !isStockPhrase(segment.text));
   return transcript.words_on_file_clock ? spoken : spoken.map(({ words: _words, ...segment }) => segment);
@@ -117,11 +161,17 @@ export function heardSegments(transcript: Pick<Transcript, 'segments' | 'has_spe
 /** Units as they sound: each Chinese character as its pinyin without tones (read in the context of its run), anything else as it is. */
 function soundUnits(units: string[]): string[] {
   const out: string[] = [];
-  let run = '';
-  const flush = () => { if (run) out.push(...pinyin(run, { toneType: 'none', type: 'array', v: true })); run = ''; };
+  let run = "";
+  const flush = () => {
+    if (run) out.push(...pinyin(run, { toneType: "none", type: "array", v: true }));
+    run = "";
+  };
   for (const unit of units) {
     if (/^\p{Script=Han}$/u.test(unit)) run += unit;
-    else { flush(); out.push(unit); }
+    else {
+      flush();
+      out.push(unit);
+    }
   }
   flush();
   return out;
@@ -132,28 +182,36 @@ function occurrences(heard: string[], line: string[]): number {
   if (!line.length) return 0;
   let count = 0;
   for (let at = 0; at + line.length <= heard.length;) {
-    if (line.every((unit, index) => heard[at + index] === unit)) { count++; at += line.length; }
-    else at++;
+    if (line.every((unit, index) => heard[at + index] === unit)) {
+      count++;
+      at += line.length;
+    } else at++;
   }
   return count;
 }
 
 /** Which of `expected` and `heard` are not in their longest common run of units, in order. */
 function difference(expected: string[], heard: string[]): { missing: string[]; extra: string[] } {
-  const rows = expected.length + 1, columns = heard.length + 1;
+  const rows = expected.length + 1,
+    columns = heard.length + 1;
   const table = new Uint16Array(rows * columns);
   for (let row = expected.length - 1; row >= 0; row--) {
     for (let column = heard.length - 1; column >= 0; column--) {
-      table[row * columns + column] = expected[row] === heard[column]
-        ? table[(row + 1) * columns + column + 1] + 1
-        : Math.max(table[(row + 1) * columns + column], table[row * columns + column + 1]);
+      table[row * columns + column] =
+        expected[row] === heard[column]
+          ? table[(row + 1) * columns + column + 1] + 1
+          : Math.max(table[(row + 1) * columns + column], table[row * columns + column + 1]);
     }
   }
-  const missing: string[] = [], extra: string[] = [];
-  let row = 0, column = 0;
+  const missing: string[] = [],
+    extra: string[] = [];
+  let row = 0,
+    column = 0;
   while (row < expected.length && column < heard.length) {
-    if (expected[row] === heard[column]) { row++; column++; }
-    else if (table[(row + 1) * columns + column] >= table[row * columns + column + 1]) missing.push(expected[row++]);
+    if (expected[row] === heard[column]) {
+      row++;
+      column++;
+    } else if (table[(row + 1) * columns + column] >= table[row * columns + column + 1]) missing.push(expected[row++]);
     else extra.push(heard[column++]);
   }
   return { missing: [...missing, ...expected.slice(row)], extra: [...extra, ...heard.slice(column)] };
@@ -215,16 +273,21 @@ function lineEndS(expected: string[], spoken: TranscriptSegment[]): number | nul
  * `expected` before deciding anything. Whisper's stock phrases over silence
  * are set apart before anything is compared.
  */
-export function checkLine(dialogue: Array<{ speaker: string; text: string }>, transcript: Pick<Transcript, 'text' | 'has_speech' | 'segments'>): LineCheck {
+export function checkLine(
+  dialogue: Array<{ speaker: string; text: string }>,
+  transcript: Pick<Transcript, "text" | "has_speech" | "segments">,
+): LineCheck {
   const written = dialogue.filter((line) => lineUnits(line.text).length);
   const spoken = heardSegments(transcript);
-  const stock = transcript.has_speech ? transcript.segments.filter((segment) => isStockPhrase(segment.text)).map((segment) => segment.text) : [];
+  const stock = transcript.has_speech
+    ? transcript.segments.filter((segment) => isStockPhrase(segment.text)).map((segment) => segment.text)
+    : [];
   const heard = lineUnits(stock.length ? joinSegments(spoken.map((segment) => segment.text)) : transcript.text);
   const lines = written.map((line) => ({ speaker: line.speaker, text: line.text, times_heard: occurrences(heard, lineUnits(line.text)) }));
   const expected = written.flatMap((line) => lineUnits(line.text));
   const { missing, extra } = difference(expected, heard);
   const chinese = expected.some((unit) => /^\p{Script=Han}$/u.test(unit));
-  const sounds = (units: string[]) => soundUnits(units).join(' ');
+  const sounds = (units: string[]) => soundUnits(units).join(" ");
   const lineEnd = lineEndS(expected, spoken);
   return {
     expected: written.length ? joinSegments(written.map((line) => line.text.trim())) : null,
@@ -235,7 +298,9 @@ export function checkLine(dialogue: Array<{ speaker: string; text: string }>, tr
     speech_without_dialogue: !written.length && spoken.length > 0,
     dialogue_not_heard: written.length > 0 && !spoken.length,
     line_repeated: lines.some((line) => line.times_heard > 1),
-    lines, words_missing: missing, words_extra: extra,
+    lines,
+    words_missing: missing,
+    words_extra: extra,
     line_end_s: lineEnd,
     speech_after_line: lineEnd !== null && spoken.some((segment) => segment.start_s >= lineEnd),
   };

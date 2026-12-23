@@ -10,13 +10,18 @@ import { useEffect, useState } from "react";
 export function useRevealMore(page: number, reset: unknown) {
   const [shown, setShown] = useState(page);
   const [sentinel, setSentinel] = useState<HTMLElement | null>(null);
-  useEffect(() => { setShown(page); }, [page, reset]);
+  useEffect(() => {
+    setShown(page);
+  }, [page, reset]);
   // Observed afresh after every page, so a sentinel still in view adds the next one at once.
   useEffect(() => {
     if (!sentinel || typeof IntersectionObserver === "undefined") return;
-    const observer = new IntersectionObserver(([entry]) => {
-      if (entry.isIntersecting) setShown((count) => count + page);
-    }, { rootMargin: "600px 0px" });
+    const observer = new IntersectionObserver(
+      ([entry]) => {
+        if (entry.isIntersecting) setShown((count) => count + page);
+      },
+      { rootMargin: "600px 0px" },
+    );
     observer.observe(sentinel);
     return () => observer.disconnect();
   }, [sentinel, page, shown]);

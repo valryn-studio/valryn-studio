@@ -12,18 +12,23 @@ export function useWriteQueue() {
   const [pendingWrites, setPendingWrites] = useState(0);
   const pendingWritesRef = useRef(0);
   const writeChainRef = useRef(Promise.resolve());
-  const runWrite = <T,>(operation: () => Promise<T>): Promise<T> => {
+  const runWrite = <T>(operation: () => Promise<T>): Promise<T> => {
     pendingWritesRef.current += 1;
     setPendingWrites(pendingWritesRef.current);
-    const next = writeChainRef.current.catch(() => undefined).then(async () => {
-      try {
-        return await operation();
-      } finally {
-        pendingWritesRef.current = Math.max(0, pendingWritesRef.current - 1);
-        setPendingWrites(pendingWritesRef.current);
-      }
-    });
-    writeChainRef.current = next.then(() => undefined, () => undefined);
+    const next = writeChainRef.current
+      .catch(() => undefined)
+      .then(async () => {
+        try {
+          return await operation();
+        } finally {
+          pendingWritesRef.current = Math.max(0, pendingWritesRef.current - 1);
+          setPendingWrites(pendingWritesRef.current);
+        }
+      });
+    writeChainRef.current = next.then(
+      () => undefined,
+      () => undefined,
+    );
     return next;
   };
   return { pendingWrites, pendingWritesRef, runWrite };
@@ -68,14 +73,23 @@ export function useWorkflowPlugins(active: boolean, provider: string, kind?: "im
     let live = true;
     fetch(`/api/workflows?provider=${provider}${kind ? `&kind=${kind}` : ""}`)
       .then((res) => (res.ok ? res.json() : { workflows: [] }))
-      .then((data) => { if (live) setWorkflows(Array.isArray(data.workflows) ? data.workflows : []); })
-      .catch(() => { if (live) setWorkflows([]); });
-    return () => { live = false; };
+      .then((data) => {
+        if (live) setWorkflows(Array.isArray(data.workflows) ? data.workflows : []);
+      })
+      .catch(() => {
+        if (live) setWorkflows([]);
+      });
+    return () => {
+      live = false;
+    };
   }, [active, provider, kind]);
   return workflows;
 }
 
-export interface MeasuredEstimate { key: string; usd: number | null }
+export interface MeasuredEstimate {
+  key: string;
+  usd: number | null;
+}
 
 /** The forecast for one request, kept with the key it answers; no key asks nothing. */
 export function useMeasuredEstimate(key: string | null): MeasuredEstimate | null {
@@ -85,9 +99,15 @@ export function useMeasuredEstimate(key: string | null): MeasuredEstimate | null
     let live = true;
     fetch(`/api/compute/modal-estimate?${key}`)
       .then((res) => (res.ok ? res.json() : null))
-      .then((data) => { if (live) setEstimate({ key, usd: typeof data?.estimate_usd === "number" ? data.estimate_usd : null }); })
-      .catch(() => { if (live) setEstimate({ key, usd: null }); });
-    return () => { live = false; };
+      .then((data) => {
+        if (live) setEstimate({ key, usd: typeof data?.estimate_usd === "number" ? data.estimate_usd : null });
+      })
+      .catch(() => {
+        if (live) setEstimate({ key, usd: null });
+      });
+    return () => {
+      live = false;
+    };
   }, [key]);
   return estimate;
 }
@@ -96,7 +116,8 @@ export function useMeasuredEstimate(key: string | null): MeasuredEstimate | null
 export function useSpeakerVoices(projectId: string, assets: any[] | null | undefined, active: boolean) {
   // A voice chosen in the speaker list shows at once, before the asset list reloads.
   const [assigned, setAssigned] = useState<Record<string, VoiceRef>>({});
-  const speakerCharacters: SpeakerCharacter[] = (assets || []).filter((asset) => asset.kind === "character")
+  const speakerCharacters: SpeakerCharacter[] = (assets || [])
+    .filter((asset) => asset.kind === "character")
     .map((asset) => (assigned[asset.id] ? { ...asset, qwen_voice: assigned[asset.id] } : asset));
   const { voices, narratorVoice, reload } = useProjectVoices(active ? projectId : null);
   /** Saves the voice to the character, or to the project narrator. */

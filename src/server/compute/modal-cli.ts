@@ -39,7 +39,7 @@ export function runProcess(
   timeoutMs: number,
   timeoutError: string,
   envOverrides: Record<string, string | undefined> = {},
-  readyWhen?: RegExp
+  readyWhen?: RegExp,
 ): Promise<ModalCliResult> {
   return new Promise((resolve) => {
     const child = spawn(command, args, {
@@ -73,8 +73,14 @@ export function runProcess(
       finish({ ok: true, stdout, stderr });
       child.kill();
     };
-    child.stdout.on("data", (d) => { stdout += d.toString(); ready(); });
-    child.stderr.on("data", (d) => { stderr += d.toString(); ready(); });
+    child.stdout.on("data", (d) => {
+      stdout += d.toString();
+      ready();
+    });
+    child.stderr.on("data", (d) => {
+      stderr += d.toString();
+      ready();
+    });
     child.on("error", (err) => {
       finish({ ok: false, stdout, stderr, error: err.message });
     });
@@ -116,13 +122,11 @@ async function runPython(args: string[], timeoutMs: number, timeoutError: string
       // uv's AppData cache. Keep recovery self-contained beside the venv, where
       // the application already has write permission.
       UV_CACHE_DIR: process.env.UV_CACHE_DIR || path.join(modalRoot, ".uv-cache"),
-      UV_PYTHON_INSTALL_DIR:
-        process.env.UV_PYTHON_INSTALL_DIR || path.join(modalRoot, ".uv-python"),
-      UV_PROJECT_ENVIRONMENT:
-        process.env.UV_PROJECT_ENVIRONMENT || path.join(modalRoot, ".uv-venv"),
+      UV_PYTHON_INSTALL_DIR: process.env.UV_PYTHON_INSTALL_DIR || path.join(modalRoot, ".uv-python"),
+      UV_PROJECT_ENVIRONMENT: process.env.UV_PROJECT_ENVIRONMENT || path.join(modalRoot, ".uv-venv"),
       UV_MANAGED_PYTHON: process.env.UV_MANAGED_PYTHON || "1",
     },
-    readyWhen
+    readyWhen,
   );
   if (recovered.ok) return recovered;
 

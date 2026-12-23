@@ -3,6 +3,7 @@
 import React, { useState, useEffect, useRef, useCallback } from "react";
 import { useDismiss } from "../ui/useDismiss";
 import { Icon, ICON_STROKE } from "@/components/ui/icons";
+import { checkedAt, formatAge, isStaleCheck } from "@/components/settings/shared";
 import { useT } from "@/src/i18n";
 
 export interface ProviderItem {
@@ -39,12 +40,7 @@ function formatHostAddress(urlStr?: string | null): string {
   }
 }
 
-export function ProviderDropdown({
-  onOpenSettings,
-  onProviderChange,
-  className = "",
-  refreshTrigger,
-}: ProviderDropdownProps) {
+export function ProviderDropdown({ onOpenSettings, onProviderChange, className = "", refreshTrigger }: ProviderDropdownProps) {
   const t = useT();
   const [isOpen, setIsOpen] = useState(false);
   // Empty until the server answers: availability is only ever a stored check,
@@ -162,13 +158,13 @@ export function ProviderDropdown({
     }
   };
 
-  const activeItem = currentProvider
-    ? providers.find((p) => p.provider === currentProvider.provider)
-    : undefined;
+  const activeItem = currentProvider ? providers.find((p) => p.provider === currentProvider.provider) : undefined;
 
-  const getStatusDotColor = (status: ProviderItem["status"]) => {
+  const getStatusDotColor = ({ status, last_seen_at }: ProviderItem) => {
     switch (status) {
       case "available":
+        // Green is for a check made today; an older one says nothing about now.
+        if (isStaleCheck(last_seen_at)) return "bg-ink-faint/60";
         return "bg-health shadow-[0_0_6px_var(--health)]";
       case "unavailable":
         return "bg-fail shadow-[0_0_6px_rgb(var(--fail-rgb)/0.5)]";
@@ -197,9 +193,7 @@ export function ProviderDropdown({
       if (item.status === "not_setup") return null;
       if (modalSpend !== null && modalSpend !== undefined) {
         return (
-          <span className="text-2xs font-mono text-ink-dim tabular-nums">
-            {t("provider.spend", { amount: modalSpend.toFixed(2) })}
-          </span>
+          <span className="text-2xs font-mono text-ink-dim tabular-nums">{t("provider.spend", { amount: modalSpend.toFixed(2) })}</span>
         );
       }
       return <span className="text-2xs text-ink-faint">{t("provider.spendUnknown")}</span>;
@@ -210,11 +204,18 @@ export function ProviderDropdown({
 
     // Local
     if (item.status === "not_setup") return null;
-    return (
-      <span className="text-2xs font-mono text-ink-dim tabular-nums whitespace-nowrap">
-        {formatHostAddress(item.url)}
-      </span>
-    );
+    return <span className="text-2xs font-mono text-ink-dim tabular-nums whitespace-nowrap">{formatHostAddress(item.url)}</span>;
+  };
+
+  /** A provider's state in the interface language; the server's own `statusDetail` is English, so only an error's text is shown from it. */
+  const statusText = (item: ProviderItem): string => {
+    if (item.status === "not_setup") return t("provider.notSetUp");
+    if (item.status === "not_tested") return t("provider.notTested");
+    if (item.status === "unavailable")
+      return t("provider.unavailableDetail", { detail: item.statusDetail || item.last_error || t("provider.error") });
+    if (!item.last_seen_at) return t("provider.available");
+    const age = formatAge(checkedAt(item.last_seen_at));
+    return isStaleCheck(item.last_seen_at) ? t("provider.lastChecked", { age }) : t("provider.availableDetail", { detail: age });
   };
 
   return (
@@ -224,11 +225,11 @@ export function ProviderDropdown({
         type="button"
         onClick={handleToggle}
         className="h-7 px-2.5 rounded-full bg-surface-2 hover:bg-surface-2/80 border border-hairline text-xs text-ink flex items-center gap-2 transition-colors cursor-pointer focus:outline-none focus:border-accent"
-        title={activeItem ? t("provider.triggerTitle", { name: activeItem.name, status: activeItem.statusDetail || activeItem.status }) : t("provider.label")}
+        title={activeItem ? t("provider.triggerTitle", { name: activeItem.name, status: statusText(activeItem) }) : t("provider.label")}
         aria-haspopup="true"
         aria-expanded={isOpen}
       >
-        <span className={`w-1.5 h-1.5 rounded-full flex-none ${activeItem ? getStatusDotColor(activeItem.status) : "bg-ink-faint/60"}`} />
+        <span className={`w-1.5 h-1.5 rounded-full flex-none ${activeItem ? getStatusDotColor(activeItem) : "bg-ink-faint/60"}`} />
         <span className="font-medium text-xs text-ink">{activeItem?.name ?? t("provider.label")}</span>
         <Icon.chevronDown size={12} strokeWidth={ICON_STROKE} className="text-ink-dim flex-none" />
       </button>
@@ -270,47 +271,35 @@ export function ProviderDropdown({
                     isSelected
                       ? "bg-surface-2 text-ink font-medium"
                       : isNotSetup
-                      ? "hover:bg-surface-2/60 text-ink-dim opacity-75"
-                      : "hover:bg-surface-2/60 text-ink"
+                        ? "hover:bg-surface-2/60 text-ink-dim opacity-75"
+                        : "hover:bg-surface-2/60 text-ink"
                   }`}
                   role="menuitem"
                 >
                   <div className="flex flex-col min-w-0 flex-1">
                     <div className="flex items-center gap-2">
-                      <span className={`w-1.5 h-1.5 rounded-full flex-none ${getStatusDotColor(item.status)}`} />
+                      <span className={`w-1.5 h-1.5 rounded-full flex-none ${getStatusDotColor(item)}`} />
                       <span className="text-xs font-medium text-ink truncate">{item.name}</span>
                       {isSelected && (
-                        <span className="text-2xs px-1.5 py-0.5 rounded bg-accent/20 text-accent flex-none">
-                          {t("provider.active")}
-                        </span>
+                        <span className="text-2xs px-1.5 py-0.5 rounded bg-accent/20 text-accent flex-none">{t("provider.active")}</span>
                       )}
                     </div>
 
                     <div className="mt-0.5 pl-3.5 flex items-center gap-1.5 text-2xs text-ink-dim">
                       {isNotSetup ? (
                         // The whole row opens Settings for a provider not set up; a control inside a menu item would be a second one.
-                        <span className="text-accent underline">
-                          {t("provider.notSetUpConfigure")}
-                        </span>
+                        <span className="text-accent underline">{t("provider.notSetUpConfigure")}</span>
                       ) : isUnavailable ? (
-                        <span className="text-fail truncate">
-                          {t("provider.unavailableDetail", { detail: item.statusDetail || item.last_error || t("provider.error") })}
-                        </span>
+                        <span className="text-fail truncate">{statusText(item)}</span>
                       ) : item.status === "not_tested" ? (
-                        <span className="text-warn truncate">
-                          {t("provider.notTested")}
-                        </span>
+                        <span className="text-warn truncate">{t("provider.notTested")}</span>
                       ) : (
-                        <span className="text-ink-faint truncate">
-                          {item.statusDetail ? t("provider.availableDetail", { detail: item.statusDetail }) : t("provider.available")}
-                        </span>
+                        <span className="text-ink-faint truncate">{statusText(item)}</span>
                       )}
                     </div>
                   </div>
 
-                  <div className="flex flex-col items-end justify-center self-center flex-none">
-                    {renderSpendDetail(item)}
-                  </div>
+                  <div className="flex flex-col items-end justify-center self-center flex-none">{renderSpendDetail(item)}</div>
                 </div>
               );
             })}

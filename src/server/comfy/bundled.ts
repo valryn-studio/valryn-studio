@@ -4,6 +4,7 @@ import { closeSync, existsSync, mkdirSync, openSync, promises as fsp } from "nod
 import path from "node:path";
 import { logWarn } from "../logs";
 import { hostEntries, type NodeEntry, type PortableEntry } from "./manifest";
+import { resolveInstallDir } from "../media/install-paths";
 import { hostEntryInstalled } from "../models/download";
 import { hostRoot } from "../models/host";
 import { runProgram } from "../models/unpack";
@@ -43,7 +44,11 @@ export interface BundledDeps {
   kill?: (pid: number) => Promise<void>;
 }
 
-interface Record_ { pid: number; port: number; started_at: string }
+interface Record_ {
+  pid: number;
+  port: number;
+  started_at: string;
+}
 
 export interface BundledPaths {
   /** The portable build's own folder (`ComfyUI_windows_portable`). */
@@ -63,7 +68,7 @@ function portableEntry(): PortableEntry | null {
 export function bundledPaths(root = hostRoot()): BundledPaths | null {
   const entry = portableEntry();
   if (!entry) return null;
-  const python = path.resolve(root, entry.directory, entry.key_file);
+  const python = path.resolve(resolveInstallDir(entry.directory, root), entry.key_file);
   // The key file is `<home>/python_embeded/python.exe`.
   const home = path.dirname(path.dirname(python));
   return { home, python, main: path.join(home, "ComfyUI", "main.py"), modelsDir: path.join(home, "ComfyUI", "models") };
@@ -106,8 +111,12 @@ function processImage(pid: number): Promise<string | null> {
   if (process.platform !== "win32") return Promise.resolve(null);
   const powershell = path.join(process.env.SystemRoot || "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
   return new Promise((resolve) => {
-    execFile(powershell, ["-NoProfile", "-NonInteractive", "-Command", `(Get-Process -Id ${pid} -ErrorAction SilentlyContinue).Path`],
-      { windowsHide: true, timeout: 10_000 }, (error, stdout) => resolve(error ? null : stdout.trim() || null));
+    execFile(
+      powershell,
+      ["-NoProfile", "-NonInteractive", "-Command", `(Get-Process -Id ${pid} -ErrorAction SilentlyContinue).Path`],
+      { windowsHide: true, timeout: 10_000 },
+      (error, stdout) => resolve(error ? null : stdout.trim() || null),
+    );
   });
 }
 
@@ -119,7 +128,9 @@ async function defaultOwns(pid: number, python: string): Promise<boolean> {
 async function defaultKill(pid: number): Promise<void> {
   if (process.platform === "win32") {
     // /T takes ComfyUI's own child processes with it.
-    await runProgram(path.join(process.env.SystemRoot || "C:\\Windows", "System32", "taskkill.exe"), ["/PID", String(pid), "/T", "/F"], { cwd: process.cwd() });
+    await runProgram(path.join(process.env.SystemRoot || "C:\\Windows", "System32", "taskkill.exe"), ["/PID", String(pid), "/T", "/F"], {
+      cwd: process.cwd(),
+    });
     return;
   }
   process.kill(pid, "SIGTERM");
@@ -146,16 +157,26 @@ export async function bundledStatus(deps: BundledDeps = {}): Promise<BundledStat
   const port = deps.port ?? BUNDLED_PORT;
   const url = `http://127.0.0.1:${port}`;
   const paths = bundledPaths(root);
-  const nodes = await Promise.all(hostEntries("comfyui").filter((entry): entry is NodeEntry => entry.kind === "node").map(async (entry) => ({
-    id: entry.id, repo: entry.repo, installed: await hostEntryInstalled(entry, root),
-  })));
+  const nodes = await Promise.all(
+    hostEntries("comfyui")
+      .filter((entry): entry is NodeEntry => entry.kind === "node")
+      .map(async (entry) => ({
+        id: entry.id,
+        repo: entry.repo,
+        installed: await hostEntryInstalled(entry, root),
+      })),
+  );
   const installed = Boolean(paths && existsSync(paths.python) && existsSync(paths.main));
   const record = await readRecord(deps);
-  const ours = record && paths && await (deps.owns ?? defaultOwns)(record.pid, paths.python) ? record : null;
+  const ours = record && paths && (await (deps.owns ?? defaultOwns)(record.pid, paths.python)) ? record : null;
   const answers = await (deps.probe ?? defaultProbe)(url);
   const state: BundledState = answers ? (ours ? "running" : "other") : ours ? "starting" : installed ? "stopped" : "not_installed";
   return {
-    available: Boolean(paths), installed, nodes, state, url,
+    available: Boolean(paths),
+    installed,
+    nodes,
+    state,
+    url,
     size_bytes: hostEntries("comfyui").reduce((sum, entry) => sum + entry.size_bytes, 0),
     pid: ours?.pid ?? null,
     models_dir: installed && paths ? paths.modelsDir : null,
@@ -165,7 +186,10 @@ export async function bundledStatus(deps: BundledDeps = {}): Promise<BundledStat
 
 /** A refusal with the HTTP status an op reports it under. */
 export class BundledError extends Error {
-  constructor(public status: number, message: string) {
+  constructor(
+    public status: number,
+    message: string,
+  ) {
     super(message);
     this.name = "BundledError";
   }
@@ -183,7 +207,10 @@ export async function startBundled(deps: BundledDeps = {}): Promise<BundledStatu
     throw new BundledError(409, `A ComfyUI that Valryn did not start already answers at ${status.url}. Use that one, or stop it first.`);
   }
   if (!status.installed) {
-    throw new BundledError(409, "The bundled ComfyUI is not installed. Install the ComfyUI pack under Settings › Providers › Local (install_model_packs({packs: [\"comfyui\"]})).");
+    throw new BundledError(
+      409,
+      'The bundled ComfyUI is not installed. Install the ComfyUI pack under Settings › Providers › Local (install_model_packs({packs: ["comfyui"]})).',
+    );
   }
   const paths = bundledPaths(deps.root ?? hostRoot())!;
   const port = deps.port ?? BUNDLED_PORT;
@@ -193,7 +220,16 @@ export async function startBundled(deps: BundledDeps = {}): Promise<BundledStatu
   try {
     child = (deps.spawn ?? spawnChild)(
       paths.python,
-      ["-s", path.join("ComfyUI", "main.py"), "--windows-standalone-build", "--listen", "127.0.0.1", "--port", String(port), "--disable-auto-launch"],
+      [
+        "-s",
+        path.join("ComfyUI", "main.py"),
+        "--windows-standalone-build",
+        "--listen",
+        "127.0.0.1",
+        "--port",
+        String(port),
+        "--disable-auto-launch",
+      ],
       // Detached, so a Valryn restart leaves it running; the record lets the next Valryn stop it.
       { cwd: paths.home, detached: true, windowsHide: true, stdio: ["ignore", log, log] },
     );

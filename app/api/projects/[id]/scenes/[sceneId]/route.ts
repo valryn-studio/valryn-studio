@@ -1,10 +1,7 @@
 import { NextResponse } from "next/server";
-import {
-  getScene,
-  updateScene,
-  getSceneDeletionImpact,
-} from "@/src/server/db/accessors/scenes";
+import { getScene, updateScene, getSceneDeletionImpact } from "@/src/server/project/scenes";
 import { projectModel } from "@/src/server/project-fs/model";
+import { routeError } from "@/src/server/route-error";
 
 /**
  * One scene, always scoped to the project in the path.
@@ -12,10 +9,7 @@ import { projectModel } from "@/src/server/project-fs/model";
  * The scope is the point: a scene id addressed under the wrong project must
  * read as "not found", never as a cross-project edit that quietly succeeds.
  */
-export async function GET(
-  _request: Request,
-  { params }: { params: Promise<{ id: string; sceneId: string }> }
-) {
+export async function GET(_request: Request, { params }: { params: Promise<{ id: string; sceneId: string }> }) {
   try {
     const { id, sceneId } = await params;
     const scene = getScene(sceneId, id);
@@ -24,19 +18,19 @@ export async function GET(
     }
     // What a delete would take with it, so the confirm can say it out loud.
     return NextResponse.json({ scene, impact: getSceneDeletionImpact(sceneId, id) });
-  } catch (error: any) {
-    return NextResponse.json({ error: error.message }, { status: error.status || 500 });
+  } catch (error) {
+    return routeError(error);
   }
 }
 
-export async function PATCH(
-  request: Request,
-  { params }: { params: Promise<{ id: string; sceneId: string }> }
-) {
+export async function PATCH(request: Request, { params }: { params: Promise<{ id: string; sceneId: string }> }) {
   try {
     const { id, sceneId } = await params;
     const body = await request.json();
-    if (body.location_asset_id && !projectModel(id)?.assets.some((asset) => asset.id === body.location_asset_id && asset.kind === "location")) {
+    if (
+      body.location_asset_id &&
+      !projectModel(id)?.assets.some((asset) => asset.id === body.location_asset_id && asset.kind === "location")
+    ) {
       return NextResponse.json({ error: "Location asset not found in this project" }, { status: 404 });
     }
 
@@ -53,8 +47,7 @@ export async function PATCH(
     const updated = updateScene(sceneId, id, {
       name,
       // A description may legitimately be blanked, unlike a name.
-      description:
-        body.description !== undefined ? String(body.description).trim() || null : undefined,
+      description: body.description !== undefined ? String(body.description).trim() || null : undefined,
       location_asset_id: body.location_asset_id !== undefined ? body.location_asset_id : undefined,
       order_index: typeof body.order_index === "number" ? body.order_index : undefined,
     });
@@ -64,8 +57,7 @@ export async function PATCH(
     }
 
     return NextResponse.json({ scene: getScene(sceneId, id) });
-  } catch (error: any) {
-    return NextResponse.json({ error: error.message }, { status: error.status || 500 });
+  } catch (error) {
+    return routeError(error);
   }
 }
-

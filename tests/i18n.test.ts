@@ -48,7 +48,26 @@ describe("the Chinese dictionary", () => {
       else matching its English string means the key was added and never
       translated, which is invisible in the UI because it simply reads English.
     */
-    const sharedOnPurpose = new Set<string>(["media.assetLabel", "units.gib", "units.mib", "timeline.cueAria", "pack.comfyui", "pack.turbo", "pack.foley", "pack.breeze", "pack.drama", "pack.dramaLocal", "createBar.dramaModel", "pack.video", "pack.images", "pack.krea", "createBar.kreaModel", "pack.speech", "pack.music", "createBar.breezeModel", "upscale.proteus"]);
+    const sharedOnPurpose = new Set<string>([
+      "media.assetLabel",
+      "units.gib",
+      "units.mib",
+      "timeline.cueAria",
+      "pack.comfyui",
+      "pack.turbo",
+      "pack.foley",
+      "pack.breeze",
+      "pack.drama",
+      "pack.dramaLocal",
+      "createBar.dramaModel",
+      "pack.video",
+      "pack.images",
+      "pack.speech",
+      "pack.music",
+      "pack.aceMusic",
+      "createBar.breezeModel",
+      "upscale.proteus",
+    ]);
     const untranslated = Object.entries(en)
       .filter(([key, english]) => !sharedOnPurpose.has(key) && zh[key] === english)
       .map(([key]) => key);

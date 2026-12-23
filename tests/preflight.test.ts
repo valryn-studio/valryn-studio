@@ -14,10 +14,7 @@ import { collectAvailableFiles, probeModalVolume, loadModelManifest } from "../s
 
 const MODAL_URL = "https://example-ws--valryn-studio-proxy.modal.run";
 
-function mockVolumeResponse(
-  models: Array<{ id: string; present: boolean }>,
-  bootRecord?: unknown
-) {
+function mockVolumeResponse(models: Array<{ id: string; present: boolean }>, bootRecord?: unknown) {
   return vi.spyOn(globalThis, "fetch").mockResolvedValue({
     ok: true,
     json: async () => ({
@@ -65,30 +62,27 @@ describe("the Modal volume probe", () => {
     measurement, and it has to arrive with the timestamp that says so.
   */
   it("reports the node list the GPU container recorded at boot, with its age", async () => {
-    mockVolumeResponse(
-      [{ id: "h3-ref2va", present: true }],
-      {
-        recorded_at: "2026-08-19T02:00:00.000Z",
-        boot_seconds: 17.42,
-        comfyui_version: "0.3.60",
-        nodes: [
-          "MiniMaxH3ReferenceToVideo",
-          "MiniMaxH3ImageToVideo",
-          "UNETLoader",
-          "CLIPLoader",
-          "VAELoader",
-          "VAEDecode",
-          "VAEDecodeAudio",
-          "CreateVideo",
-          "SaveVideo",
-          "KSamplerSelect",
-          "SamplerCustomAdvanced",
-          "BasicScheduler",
-          "BasicGuider",
-          "RandomNoise",
-        ],
-      }
-    );
+    mockVolumeResponse([{ id: "h3-ref2va", present: true }], {
+      recorded_at: "2026-08-19T02:00:00.000Z",
+      boot_seconds: 17.42,
+      comfyui_version: "0.3.60",
+      nodes: [
+        "MiniMaxH3ReferenceToVideo",
+        "MiniMaxH3ImageToVideo",
+        "UNETLoader",
+        "CLIPLoader",
+        "VAELoader",
+        "VAEDecode",
+        "VAEDecodeAudio",
+        "CreateVideo",
+        "SaveVideo",
+        "KSamplerSelect",
+        "SamplerCustomAdvanced",
+        "BasicScheduler",
+        "BasicGuider",
+        "RandomNoise",
+      ],
+    });
 
     const report = (await probeModalVolume(MODAL_URL, loadModelManifest(), {
       modalTokenId: "wk-test",
@@ -106,10 +100,7 @@ describe("the Modal volume probe", () => {
   });
 
   it("names the nodes a recorded boot was missing", async () => {
-    mockVolumeResponse(
-      [{ id: "h3-ref2va", present: true }],
-      { recorded_at: "2026-08-19T02:00:00.000Z", nodes: ["UNETLoader"] }
-    );
+    mockVolumeResponse([{ id: "h3-ref2va", present: true }], { recorded_at: "2026-08-19T02:00:00.000Z", nodes: ["UNETLoader"] });
 
     const report = (await probeModalVolume(MODAL_URL, loadModelManifest(), {
       modalTokenId: "wk-test",
@@ -193,9 +184,7 @@ describe("the Modal volume probe", () => {
     // A 404 means the app was deployed without check-status. Falling through to
     // ComfyUI would cold-start a GPU costing dollars an hour to answer a status
     // read nobody asked for, so an incidental caller gets an honest failure.
-    const fetchSpy = vi
-      .spyOn(globalThis, "fetch")
-      .mockResolvedValue({ ok: false, status: 404 } as any);
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue({ ok: false, status: 404 } as any);
 
     const report = await probeModalVolume(MODAL_URL, loadModelManifest(), {
       modalTokenId: "wk-test",
@@ -223,10 +212,12 @@ describe("the model files a backend lists", () => {
   it("reads a loader's files in ComfyUI's newer COMBO form as well as the older list", () => {
     // ComfyUI 0.38 lists BiRefNet's file as ["COMBO", {options}]; read as the older form, every local cutout was refused at preflight.
     const files = collectAvailableFiles({
-      LoadBackgroundRemovalModel: { input: { required: { bg_removal_name: ["COMBO", { multiselect: false, options: ["birefnet.safetensors"] }] } } },
+      LoadBackgroundRemovalModel: {
+        input: { required: { bg_removal_name: ["COMBO", { multiselect: false, options: ["birefnet_v2_dis5k_bf16.safetensors"] }] } },
+      },
       VAELoader: { input: { required: { vae_name: [["qwen_image_vae.safetensors"], {}] } } },
     });
-    expect(files.has("birefnet.safetensors")).toBe(true);
+    expect(files.has("birefnet_v2_dis5k_bf16.safetensors")).toBe(true);
     expect(files.has("qwen_image_vae.safetensors")).toBe(true);
   });
 });

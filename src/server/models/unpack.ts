@@ -12,14 +12,15 @@ import path from "node:path";
   GNU tar, which reads `D:` as a remote host and cannot open 7z.
 */
 
-export interface RunOptions { cwd: string; signal?: AbortSignal }
+export interface RunOptions {
+  cwd: string;
+  signal?: AbortSignal;
+}
 export type RunProgram = (program: string, args: string[], options: RunOptions) => Promise<void>;
 
 /** The extractor: Windows' own bsdtar there, `bsdtar` from PATH elsewhere. */
 export function extractor(): string {
-  return process.platform === "win32"
-    ? path.join(process.env.SystemRoot || "C:\\Windows", "System32", "tar.exe")
-    : "bsdtar";
+  return process.platform === "win32" ? path.join(process.env.SystemRoot || "C:\\Windows", "System32", "tar.exe") : "bsdtar";
 }
 
 /** Run a program to completion, failing with the end of what it printed when it exits non-zero. */
@@ -27,13 +28,20 @@ export const runProgram: RunProgram = (program, args, { cwd, signal }) =>
   new Promise((resolve, reject) => {
     const child = spawn(program, args, { cwd, windowsHide: true, signal, stdio: ["ignore", "pipe", "pipe"] });
     let tail = "";
-    const keep = (chunk: Buffer) => { tail = (tail + chunk.toString("utf8")).slice(-2000); };
+    const keep = (chunk: Buffer) => {
+      tail = (tail + chunk.toString("utf8")).slice(-2000);
+    };
     child.stdout.on("data", keep);
     child.stderr.on("data", keep);
     child.on("error", reject);
     child.on("close", (code) => {
       if (code === 0) resolve();
-      else reject(new Error(`${path.basename(program)} ${args.slice(0, 4).join(" ")} exited with ${code}: ${tail.trim().split(/\r?\n/).slice(-5).join(" ")}`));
+      else
+        reject(
+          new Error(
+            `${path.basename(program)} ${args.slice(0, 4).join(" ")} exited with ${code}: ${tail.trim().split(/\r?\n/).slice(-5).join(" ")}`,
+          ),
+        );
     });
   });
 

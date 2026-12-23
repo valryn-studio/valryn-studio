@@ -56,10 +56,7 @@ export function getRememberedProvider(db?: Database.Database): RememberedProvide
  * Set the application-wide remembered generation provider.
  * Switching providers marks open assistant proposals for a different provider as stale.
  */
-export function setRememberedProvider(
-  connectionIdOrProvider: string,
-  db?: Database.Database
-): RememberedProvider {
+export function setRememberedProvider(connectionIdOrProvider: string, db?: Database.Database): RememberedProvider {
   const targetDb = db || getDb();
   const kindAliases: Record<string, ProviderKind> = {
     fal: "fal",
@@ -73,13 +70,12 @@ export function setRememberedProvider(
   };
 
   /*
-    The selection must name a connection that exists. An unknown id used to be
-    stored as-is, with its kind guessed from the prefix; every job queued after
-    that pinned the missing id and paused as "deleted" forever.
+    The selection must name a connection that exists. Every job
+    queued after an unknown id would pin it and pause as "deleted" forever.
   */
   const alias = kindAliases[connectionIdOrProvider];
   const backend = alias
-    ? getBackendByKind(alias, targetDb) ?? getBackend(`${alias}-default`, targetDb)
+    ? (getBackendByKind(alias, targetDb) ?? getBackend(`${alias}-default`, targetDb))
     : getBackend(connectionIdOrProvider, targetDb);
   if (!backend) {
     const err: any = new Error(`Unknown connection '${connectionIdOrProvider}'.`);
@@ -99,7 +95,6 @@ export function setRememberedProvider(
   setSetting("generation_provider", JSON.stringify({ connection_id }), targetDb);
   return { provider, connection_id };
 }
-
 
 /** Return model name implied by provider for the given media kind. */
 export { getProviderModelLabel, getProviderDisplayName } from "../../providers/labels";

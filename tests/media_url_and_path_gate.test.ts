@@ -15,9 +15,7 @@ describe("the stored-path to request-URL transform", () => {
     path carrying the prefix inside it cannot be silently mangled.
   */
   it("leaves a later occurrence of the prefix inside the path alone", () => {
-    expect(mediaRequestUrl("/data/assets/p1/data/assets/clip.mp4")).toBe(
-      "/api/media/p1/data/assets/clip.mp4"
-    );
+    expect(mediaRequestUrl("/data/assets/p1/data/assets/clip.mp4")).toBe("/api/media/p1/data/assets/clip.mp4");
   });
 
   it("returns the path unchanged under /api/media when it carries no stored prefix", () => {
@@ -35,12 +33,8 @@ describe("the stored-path to request-URL transform", () => {
   */
   it("agrees with the server's extension handling", () => {
     // A dot in a directory name is not an extension.
-    expect(mediaThumbRequestUrl("/data/assets/p1/my.dir/clip.webm")).toBe(
-      "/api/media/p1/my.dir/clip_thumb.jpg"
-    );
-    expect(thumbnailPathFor("/data/assets/p1/my.dir/clip.webm")).toBe(
-      "/data/assets/p1/my.dir/clip_thumb.jpg"
-    );
+    expect(mediaThumbRequestUrl("/data/assets/p1/my.dir/clip.webm")).toBe("/api/media/p1/my.dir/clip_thumb.jpg");
+    expect(thumbnailPathFor("/data/assets/p1/my.dir/clip.webm")).toBe("/data/assets/p1/my.dir/clip_thumb.jpg");
 
     // A file with no extension has no thumbnail sibling to name.
     expect(thumbnailPathFor("/data/assets/p1/take")).toBeNull();
@@ -63,15 +57,13 @@ describe("the project media gate agrees with the resolver", () => {
     which a path *ending* in ".." does not contain, so these passed a gate the
     resolver rejects.
   */
-  it.each([
-    "/data/assets/p1/..",
-    "/data/assets/p1/a/..",
-    "/data/assets/p1/../p2/x.png",
-    "/api/media/p1/..",
-  ])("refuses the traversal %s, exactly as the resolver does", (candidate) => {
-    expect(isStoredProjectMediaPath(candidate, PROJECT)).toBe(false);
-    expect(resolveProjectMediaPath(candidate, PROJECT)).toBeNull();
-  });
+  it.each(["/data/assets/p1/..", "/data/assets/p1/a/..", "/data/assets/p1/../p2/x.png", "/api/media/p1/.."])(
+    "refuses the traversal %s, exactly as the resolver does",
+    (candidate) => {
+      expect(isStoredProjectMediaPath(candidate, PROJECT)).toBe(false);
+      expect(resolveProjectMediaPath(candidate, PROJECT)).toBeNull();
+    },
+  );
 
   it("does not confuse a project whose id is a prefix of another", () => {
     expect(isStoredProjectMediaPath("/data/assets/p10/x.png", PROJECT)).toBe(false);

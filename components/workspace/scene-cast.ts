@@ -24,7 +24,9 @@ export function sceneCharacters(shots: any[], assets: any[] | null | undefined):
       if (match) found.set(match.id, match);
     }
     for (const line of shot.intent?.dialogue || []) {
-      const speaker = String(line?.speaker || "").trim().toLowerCase();
+      const speaker = String(line?.speaker || "")
+        .trim()
+        .toLowerCase();
       const match = speaker ? characters.find((c) => c.name.toLowerCase() === speaker) : null;
       if (match) found.set(match.id, match);
     }

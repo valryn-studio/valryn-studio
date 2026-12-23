@@ -51,7 +51,7 @@ export async function GET(request: Request) {
   } catch (error: any) {
     return NextResponse.json(
       { ok: false, error: redactProviderMessage(error?.message) || "Failed to fetch compute balance" },
-      { status: 500 }
+      { status: 500 },
     );
   }
 }

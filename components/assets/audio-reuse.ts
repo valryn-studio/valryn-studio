@@ -25,7 +25,11 @@ export interface AudioReuseOptions {
 
 function parse(text: string | null): Record<string, any> {
   if (!text) return {};
-  try { return JSON.parse(text) ?? {}; } catch { return {}; }
+  try {
+    return JSON.parse(text) ?? {};
+  } catch {
+    return {};
+  }
 }
 
 /**
@@ -38,10 +42,13 @@ function parse(text: string | null): Record<string, any> {
 export function audioReuseOptions(audio: ReusableAudio): AudioReuseOptions | null {
   const settings = parse(audio.prompt_json);
   const kind: AudioCreateKind | null =
-    settings.audio_kind === "voice" ? "voice"
-    : audio.prompt_mode === "tts" ? "speech"
-    : audio.prompt_mode === "music" || audio.prompt_mode === "sfx" ? audio.prompt_mode
-    : null;
+    settings.audio_kind === "voice"
+      ? "voice"
+      : audio.prompt_mode === "tts"
+        ? "speech"
+        : audio.prompt_mode === "music" || audio.prompt_mode === "sfx"
+          ? audio.prompt_mode
+          : null;
   if (!kind) return null;
   const prompt = kind === "voice" ? settings.voice_design : settings.text;
   if (typeof prompt !== "string" || !prompt.trim()) return null;

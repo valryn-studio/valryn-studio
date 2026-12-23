@@ -1,23 +1,14 @@
-import { createScene } from "../src/server/db/accessors/scenes";
+import { createScene } from "../src/server/project/scenes";
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import Database from "better-sqlite3";
 import { migrate } from "../src/server/db/migrate";
 import { createProject, generationOf, projectRoot, stageFile, writeProjectMedia, trashFile } from "./helpers/project";
 import fs from "node:fs";
 import path from "node:path";
-import {
-  createAsset,
-  createAssetImage,
-  listProjectImages,
-} from "../src/server/db/accessors/assets";
-import {
-  attachAssetToShot,
-  createShot,
-  detachAssetFromShot,
-  getShot,
-  listProjectVideos,
-  setPinnedTake,
-} from "../src/server/db/accessors/shots";
+import { createAsset, createAssetImage } from "../src/server/project/assets";
+import { listProjectImages } from "../src/server/project/media-library";
+import { attachAssetToShot, createShot, detachAssetFromShot, getShot, setPinnedTake } from "../src/server/project/shots";
+import { listProjectVideos } from "../src/server/project/media-library";
 import { formatShotIdentifier, formatTakeIdentifier } from "../components/ui/identifiers";
 
 /**
@@ -32,7 +23,7 @@ function seed(db: Database.Database) {
   const project = createProject({ name: "Single Assignment" }, db);
   // Creating a shot must never require creating a scene first, so every project
   // arrives with one. Using it keeps the act numbering in these fixtures honest.
-  const scene = ({ id: createScene(project.id, "Scene 1", undefined, null, db).id }) as { id: string };
+  const scene = { id: createScene(project.id, "Scene 1", undefined, null, db).id } as { id: string };
   const shot = createShot({ project_id: project.id, scene_id: scene.id }, db);
   return { projectId: project.id, sceneId: scene.id, shotId: shot.id };
 }
@@ -60,14 +51,14 @@ describe("asset image folders", () => {
 
     const first = createAssetImage(
       { asset_id: location.id, role: "view", file_path: stageFile(projectId, "vault_v1.jpg"), source: "generation" },
-      db
+      db,
     );
     attachAssetToShot(shotId, location.id, { assetImageId: first.id }, db);
 
     // Another render joins the location folder; it does not replace the first.
     const second = createAssetImage(
       { asset_id: location.id, role: "view", file_path: stageFile(projectId, "vault_v2.jpg"), source: "generation" },
-      db
+      db,
     );
 
     const attachments = getShot(shotId, db)!.attached_assets;
@@ -82,26 +73,20 @@ describe("asset image folders", () => {
     expect(attachments[0].image_path).toBe(first.file_path);
     expect(attachments[0].image_count).toBe(1);
 
-    expect(listProjectImages(projectId, "location", db).map((i) => i.id).sort())
-      .toEqual([first.id, second.id].sort());
+    expect(
+      listProjectImages(projectId, "location", db)
+        .map((i) => i.id)
+        .sort(),
+    ).toEqual([first.id, second.id].sort());
   });
 
   it("keeps several images with the same character framing", () => {
     const { projectId } = seed(db);
     const elaine = createAsset({ project_id: projectId, kind: "character", name: "Elaine" }, db);
 
-    const face1 = createAssetImage(
-      { asset_id: elaine.id, role: "face", file_path: stageFile(projectId, "face1.jpg") },
-      db
-    );
-    const body = createAssetImage(
-      { asset_id: elaine.id, role: "body", file_path: stageFile(projectId, "body.jpg") },
-      db
-    );
-    const face2 = createAssetImage(
-      { asset_id: elaine.id, role: "face", file_path: stageFile(projectId, "face2.jpg") },
-      db
-    );
+    const face1 = createAssetImage({ asset_id: elaine.id, role: "face", file_path: stageFile(projectId, "face1.jpg") }, db);
+    const body = createAssetImage({ asset_id: elaine.id, role: "body", file_path: stageFile(projectId, "body.jpg") }, db);
+    const face2 = createAssetImage({ asset_id: elaine.id, role: "face", file_path: stageFile(projectId, "face2.jpg") }, db);
 
     const assigned = listProjectImages(projectId, "character", db).filter((i) => i.asset_id === elaine.id);
     expect(assigned.map((i) => i.id).sort()).toEqual([face1.id, body.id, face2.id].sort());
@@ -282,7 +267,11 @@ describe("acts and shots are numbered by position", () => {
       fs.mkdirSync(path.dirname(path.join(root, relative)), { recursive: true });
       fs.writeFileSync(path.join(root, relative), JSON.stringify(value));
     };
-    for (const [folder, id, name] of [["02-a", crypto.randomUUID(), "Act 1"], ["05-b", crypto.randomUUID(), "Act 2"], ["09-c", crypto.randomUUID(), "Act 3"]]) {
+    for (const [folder, id, name] of [
+      ["02-a", crypto.randomUUID(), "Act 1"],
+      ["05-b", crypto.randomUUID(), "Act 2"],
+      ["09-c", crypto.randomUUID(), "Act 3"],
+    ]) {
       write(`scenes/${folder}/scene.json`, { id, name });
     }
     const a = crypto.randomUUID();

@@ -1,14 +1,14 @@
 import type Database from "better-sqlite3";
-import type { ComfyClient } from "../comfy/client";
 import { getBackend } from "../db/accessors/backends";
 import { setSetting } from "../db/accessors/settings";
 import { logWarn } from "../logs";
 import type { ModalJobClient, ModalJobState } from "../modal/job-client";
 import type { ProviderKind } from "../providers/connections";
-import { JobCanceledError, type Recovery, type WorkerContext } from "./job-context";
+import { JobCanceledError, type ComfyOutputClient, type Recovery, type WorkerContext } from "./job-context";
 import { collectGraphInputs } from "./job-inputs";
 import { PENDING_RELEASES_KEY, pendingReleases, RELEASE_RETRY_MS, type PendingRelease } from "./job-ledger";
 import type { QueueJob } from "./job-types";
+import { outputIsGone } from "./output-gone";
 import { measuredModalCost, recordModalBoots } from "./modal-cost";
 
 /**
@@ -18,7 +18,9 @@ import { measuredModalCost, recordModalBoots } from "./modal-cost";
  * failed and bought a second time.
  */
 export class ModalOutputPending extends Error {
-  constructor(cause: unknown) { super(`The Modal output could not be fetched yet: ${(cause as Error)?.message ?? cause}`); }
+  constructor(cause: unknown) {
+    super(`The Modal output could not be fetched yet: ${(cause as Error)?.message ?? cause}`, { cause });
+  }
 }
 
 /**
@@ -31,7 +33,12 @@ export class ModalOutputPending extends Error {
   and row exist. A release that fails is remembered and retried from idle
   ticks; job-control is the CPU service, so a retry never wakes a GPU.
 */
-export async function releaseModalOutputs(worker: WorkerContext, modal: ModalJobClient, job: QueueJob, db: Database.Database): Promise<void> {
+export async function releaseModalOutputs(
+  worker: WorkerContext,
+  modal: ModalJobClient,
+  job: QueueJob,
+  db: Database.Database,
+): Promise<void> {
   try {
     await modal.release(job.id);
   } catch (err: any) {
@@ -69,12 +76,18 @@ export async function retryPendingReleases(worker: WorkerContext, db: Database.D
  * is adopted and collected like any other, and only a job it has never
  * heard of (404) is failed with the submit's own error. A claim still being
  * spawned, or a control plane that does not answer, is asked again for the
- * same five minutes a status read gets.
+ * same five minutes a status read gets. A job canceled meanwhile is looked up
+ * all the same: its call has to be known to be canceled.
  */
-async function adoptSubmittedModalCall(worker: WorkerContext, modal: ModalJobClient, job: QueueJob, db: Database.Database, submitError: unknown): Promise<string> {
+async function adoptSubmittedModalCall(
+  worker: WorkerContext,
+  modal: ModalJobClient,
+  job: QueueJob,
+  db: Database.Database,
+  submitError: unknown,
+): Promise<string> {
   const deadline = Date.now() + 5 * 60_000;
   for (;;) {
-    worker.assertLive(db, job);
     try {
       const state = await modal.status(job.id);
       if (typeof state.call_id === "string") {
@@ -82,10 +95,63 @@ async function adoptSubmittedModalCall(worker: WorkerContext, modal: ModalJobCli
         return state.call_id;
       }
     } catch (error) {
-      if ((error as { status?: number })?.status === 404) throw submitError;
+      if ((error as { status?: number })?.status === 404) {
+        worker.assertLive(db, job);
+        throw submitError;
+      }
     }
     if (Date.now() >= deadline) throw submitError;
     await new Promise((resolve) => setTimeout(resolve, worker.modalPollMs));
+  }
+}
+
+/** When a restart first found each job's claim without a call, so a spawn that never happened is not waited on for good. */
+const unspawnedSince = new Map<string, number>();
+
+/**
+ * A job the app stopped on before its call id was recorded. The control plane
+ * knows calls by job id, so ask it before giving up on one that may be
+ * rendering and billing: the id found is recorded and collected like any
+ * other. Null when Modal has no call for this job.
+ */
+export async function findInterruptedModalCall(
+  worker: WorkerContext,
+  job: QueueJob,
+  backend: { url: string; name: string; kind: ProviderKind },
+  db: Database.Database,
+): Promise<{ callId: string } | Recovery | null> {
+  let state: ModalJobState;
+  try {
+    state = await worker.getModalJobClient(backend, db).status(job.id);
+  } catch (error) {
+    if ((error as { status?: number })?.status === 404) return null;
+    worker.setBackendAvailability(false, backend.name, backend.url, `Recovery paused: ${(error as Error).message}`, backend.kind);
+    return "hold";
+  }
+  if (typeof state.call_id === "string") {
+    unspawnedSince.delete(job.id);
+    db.prepare("UPDATE jobs SET remote_id = ? WHERE id = ?").run(state.call_id, job.id);
+    return { callId: state.call_id };
+  }
+  const since = unspawnedSince.get(job.id) ?? Date.now();
+  unspawnedSince.set(job.id, since);
+  if (Date.now() - since < 5 * 60_000) return "next";
+  unspawnedSince.delete(job.id);
+  return null;
+}
+
+/**
+ * Cancel a durable call. A 404 or 409 says the control plane holds no such
+ * call for this job (its record expired, or names another call), so nothing is
+ * left to cancel; asking forever would hold the lane behind it.
+ */
+export async function cancelModalCall(modal: ModalJobClient, jobId: string, callId: string): Promise<void> {
+  try {
+    await modal.cancel(jobId, callId);
+  } catch (error) {
+    const status = (error as { status?: number })?.status;
+    if (status !== 404 && status !== 409) throw error;
+    logWarn("modal", `Modal no longer holds call ${callId} of job ${jobId}; nothing is left to cancel`, (error as Error).message);
   }
 }
 
@@ -94,8 +160,8 @@ export async function runDurableModalJob(
   job: QueueJob,
   graph: Record<string, any>,
   backend: { url: string },
-  db: Database.Database
-): Promise<{ outputs: Record<string, any>; client: ComfyClient } | null> {
+  db: Database.Database,
+): Promise<{ outputs: Record<string, any>; client: ComfyOutputClient } | null> {
   const modal = worker.getModalJobClient(backend, db);
   const inputs = collectGraphInputs(graph, job);
   let callId: string;
@@ -114,7 +180,8 @@ export async function runDurableModalJob(
   let lastStatusOkAt = Date.now();
   for (;;) {
     if (!worker.isLive(db, job)) {
-      await modal.cancel(job.id, callId);
+      await cancelModalCall(modal, job.id, callId);
+      db.prepare("UPDATE jobs SET remote_id = NULL WHERE id = ? AND status = 'canceled'").run(job.id);
       return null;
     }
     if (Date.now() >= absoluteDeadline) {
@@ -138,7 +205,13 @@ export async function runDurableModalJob(
       lastStatusOkAt = Date.now();
     } catch (err: any) {
       if (Date.now() - lastStatusOkAt >= 5 * 60_000) {
-        worker.setBackendAvailability(false, undefined, undefined, `Recovery paused: Modal status could not be read for five minutes: ${err?.message ?? err}`, "modal");
+        worker.setBackendAvailability(
+          false,
+          undefined,
+          undefined,
+          `Recovery paused: Modal status could not be read for five minutes: ${err?.message ?? err}`,
+          "modal",
+        );
         return null;
       }
       logWarn("modal", `Modal status read failed for job ${job.id}; retrying`, err?.message);
@@ -147,12 +220,16 @@ export async function runDurableModalJob(
     }
     recordModalBoots(db, job, state);
     if (state.gpu_attempts) {
-      db.prepare('UPDATE jobs SET gpu_attempts_json = ? WHERE id = ?').run(JSON.stringify(state.gpu_attempts), job.id);
+      db.prepare("UPDATE jobs SET gpu_attempts_json = ? WHERE id = ?").run(JSON.stringify(state.gpu_attempts), job.id);
     }
-    if (['completed', 'failed', 'canceled'].includes(state.status)) {
+    if (["completed", "failed", "canceled"].includes(state.status)) {
       const cost = measuredModalCost(state);
-      db.prepare('UPDATE jobs SET cost_usd = ?, cost_basis = ?, cost_reason = ? WHERE id = ?')
-        .run(cost.usd, cost.basis, cost.reason, job.id);
+      db.prepare("UPDATE jobs SET cost_usd = ?, cost_basis = ?, cost_reason = ? WHERE id = ?").run(
+        cost.usd,
+        cost.basis,
+        cost.reason,
+        job.id,
+      );
     }
     if (state.updated_at && state.updated_at !== lastUpdatedAt) {
       lastUpdatedAt = state.updated_at;
@@ -180,13 +257,14 @@ export async function runDurableModalJob(
       if (!state.result?.outputs) throw new Error("Modal completed without an output manifest.");
       const outputClient = {
         downloadViewMedia: async (filename: string, destination: string, subfolder?: string, _type?: string, signal?: AbortSignal) => {
-          try { return await modal.download(subfolder || job.id, filename, destination, signal); }
-          catch (error) {
+          try {
+            return await modal.download(subfolder || job.id, filename, destination, signal);
+          } catch (error) {
             if (signal?.aborted) throw error;
             throw new ModalOutputPending(error);
           }
         },
-      } as unknown as ComfyClient;
+      };
       return { outputs: state.result.outputs, client: outputClient };
     }
     if (state.status === "failed") throw new Error(state.error || "Modal generation failed.");
@@ -200,11 +278,16 @@ export async function runDurableModalJob(
 }
 
 /** Ask the control plane after an interrupted job: send its owed cancel, collect what finished, or keep waiting. */
-export async function recoverModalRun(worker: WorkerContext, job: QueueJob & { remote_id: string }, backend: { url: string; name: string; kind: ProviderKind }, db: Database.Database): Promise<Recovery> {
+export async function recoverModalRun(
+  worker: WorkerContext,
+  job: QueueJob & { remote_id: string },
+  backend: { url: string; name: string; kind: ProviderKind },
+  db: Database.Database,
+): Promise<Recovery> {
   try {
     const modal = worker.getModalJobClient(backend, db);
     if (job.status === "canceled") {
-      await modal.cancel(job.id, job.remote_id);
+      await cancelModalCall(modal, job.id, job.remote_id);
       db.prepare("UPDATE jobs SET remote_id = NULL WHERE id = ? AND status = 'canceled'").run(job.id);
       worker.cancelRequested.delete(job.id);
       return "next";
@@ -212,9 +295,15 @@ export async function recoverModalRun(worker: WorkerContext, job: QueueJob & { r
     const state = await modal.status(job.id);
     recordModalBoots(db, job, state);
     const recordedCost = measuredModalCost(state);
-    db.prepare('UPDATE jobs SET cost_usd = ?, cost_basis = ?, cost_reason = ?, gpu_attempts_json = ? WHERE id = ?')
-      .run(recordedCost.usd, recordedCost.basis, recordedCost.reason, JSON.stringify(state.gpu_attempts ?? []), job.id);
-    if (state.status === "pending" || state.status === "running") return "hold";
+    db.prepare("UPDATE jobs SET cost_usd = ?, cost_basis = ?, cost_reason = ?, gpu_attempts_json = ? WHERE id = ?").run(
+      recordedCost.usd,
+      recordedCost.basis,
+      recordedCost.reason,
+      JSON.stringify(state.gpu_attempts ?? []),
+      job.id,
+    );
+    // Still rendering there: asked again next tick, while the others are checked.
+    if (state.status === "pending" || state.status === "running") return "next";
     if (state.status === "failed") {
       worker.failJob(db, job, state.error || "Durable Modal generation failed.");
       return "next";
@@ -230,7 +319,7 @@ export async function recoverModalRun(worker: WorkerContext, job: QueueJob & { r
     const outputClient = {
       downloadViewMedia: (filename: string, destination: string, subfolder?: string, _type?: string, signal?: AbortSignal) =>
         modal.download(subfolder || job.id, filename, destination, signal),
-    } as unknown as ComfyClient;
+    };
     const stored = db.prepare("SELECT 1 FROM jobs WHERE id = ? AND output_path IS NOT NULL").get(job.id);
     if (!stored) await worker.handleJobOutputs(job, state.result.outputs, outputClient, db);
     worker.finishJob(db, job, "done");
@@ -239,6 +328,10 @@ export async function recoverModalRun(worker: WorkerContext, job: QueueJob & { r
   } catch (err: any) {
     // A job canceled while it was being collected is no outage of Modal.
     if (err instanceof JobCanceledError || !worker.isLive(db, job)) return "hold";
+    if (outputIsGone(job.id, err)) {
+      worker.failJob(db, job, `Modal finished this job but its file is gone: ${err.message}`);
+      return "next";
+    }
     worker.setBackendAvailability(false, backend.name, backend.url, `Recovery paused: ${err.message}`, backend.kind);
     return "hold";
   }

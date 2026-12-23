@@ -81,7 +81,11 @@ export class RunningHubClient {
     return text.split(this.apiKey).join("[redacted]");
   }
 
-  private async post(pathname: string, body: Record<string, unknown>, keyField = "apiKey"): Promise<{ code: number; msg: string; data: any }> {
+  private async post(
+    pathname: string,
+    body: Record<string, unknown>,
+    keyField = "apiKey",
+  ): Promise<{ code: number; msg: string; data: any }> {
     let res: Response;
     try {
       res = await fetch(RUNNINGHUB_ORIGIN + pathname, {
@@ -94,9 +98,14 @@ export class RunningHubClient {
       throw unanswered(this.redact(`RunningHub did not answer: ${error?.message ?? error}`));
     }
     let text: string;
-    try { text = await res.text(); } catch (error: any) { throw unanswered(this.redact(`RunningHub's answer was cut off: ${error?.message ?? error}`)); }
+    try {
+      text = await res.text();
+    } catch (error: any) {
+      throw unanswered(this.redact(`RunningHub's answer was cut off: ${error?.message ?? error}`));
+    }
     if (res.status >= 500) throw unanswered(this.redact(`RunningHub returned HTTP ${res.status}: ${text.slice(0, 300)}`));
-    if (!res.ok) throw Object.assign(new Error(this.redact(`RunningHub returned HTTP ${res.status}: ${text.slice(0, 300)}`)), { status: res.status });
+    if (!res.ok)
+      throw Object.assign(new Error(this.redact(`RunningHub returned HTTP ${res.status}: ${text.slice(0, 300)}`)), { status: res.status });
     try {
       const json = JSON.parse(text);
       return { code: Number(json.code), msg: String(json.msg ?? ""), data: json.data };
@@ -109,7 +118,11 @@ export class RunningHubClient {
   async account(): Promise<RunningHubAccount> {
     const r = await this.post("/uc/openapi/accountStatus", {}, "apikey");
     if (r.code !== CODE_OK) throw new Error(this.redact(`RunningHub refused the key: ${r.msg || r.code}`));
-    return { credits: numberOrNull(r.data?.remainPoint), coins: numberOrNull(r.data?.remainCoins), runningTasks: numberOrNull(r.data?.currentTaskCounts) };
+    return {
+      credits: numberOrNull(r.data?.remainPoint),
+      coins: numberOrNull(r.data?.remainCoins),
+      runningTasks: numberOrNull(r.data?.currentTaskCounts),
+    };
   }
 
   /** Upload one input file; returns the name a graph's loader uses for it. */
@@ -132,7 +145,11 @@ export class RunningHubClient {
     }
     const text = await res.text();
     let json: any;
-    try { json = JSON.parse(text); } catch { throw new Error(this.redact(`RunningHub upload returned HTTP ${res.status}: ${text.slice(0, 200)}`)); }
+    try {
+      json = JSON.parse(text);
+    } catch {
+      throw new Error(this.redact(`RunningHub upload returned HTTP ${res.status}: ${text.slice(0, 200)}`));
+    }
     if (!res.ok || Number(json.code) !== CODE_OK || typeof json.data?.fileName !== "string") {
       throw new Error(this.redact(`RunningHub refused the upload of ${path.basename(filePath)}: ${json.msg || res.status}`));
     }
@@ -160,7 +177,8 @@ export class RunningHubClient {
     const r = await this.post("/task/openapi/outputs", { taskId });
     if (r.code === CODE_QUEUED) return { status: "queued" };
     if (r.code === CODE_RUNNING) return { status: "running" };
-    if (r.code === CODE_FAILED) return { status: "failed", error: this.redact(failureText(r.data?.failedReason) || r.msg || "RunningHub task failed.") };
+    if (r.code === CODE_FAILED)
+      return { status: "failed", error: this.redact(failureText(r.data?.failedReason) || r.msg || "RunningHub task failed.") };
     if (r.code === CODE_OK && Array.isArray(r.data)) {
       const files: RunningHubFile[] = r.data
         .filter((f: any) => typeof f?.fileUrl === "string")
@@ -169,7 +187,13 @@ export class RunningHubClient {
       // settle in credits (`chargedPoint`), or in coins (`consumeCoins`) while an older
       // balance lasts; `taskCostTime` now reads 0, which says nothing.
       const seconds = numberOrNull(r.data[0]?.taskCostTime);
-      return { status: "completed", files, credits: numberOrNull(r.data[0]?.chargedPoint), coins: numberOrNull(r.data[0]?.consumeCoins), seconds: seconds ? seconds : null };
+      return {
+        status: "completed",
+        files,
+        credits: numberOrNull(r.data[0]?.chargedPoint),
+        coins: numberOrNull(r.data[0]?.consumeCoins),
+        seconds: seconds ? seconds : null,
+      };
     }
     throw new Error(this.redact(`RunningHub could not report task ${taskId}: ${r.msg || r.code}`));
   }

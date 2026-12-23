@@ -1,12 +1,7 @@
 import { NextResponse } from "next/server";
 import { checkAvailability } from "@/src/server/comfy/availability";
 import { ComfyClient, isModalApiToken, MODAL_TOKEN_KIND_HINT } from "@/src/server/comfy/client";
-import {
-  REQUIRED_NODES,
-  loadConnectionModels,
-  collectAvailableFiles,
-  probeModalVolume,
-} from "@/src/server/comfy/preflight";
+import { REQUIRED_NODES, loadConnectionModels, collectAvailableFiles, probeModalVolume } from "@/src/server/comfy/preflight";
 import { getQueueWorker } from "@/src/server/queue/worker";
 import { getSetting } from "@/src/server/db/accessors/settings";
 import { getBackend, getBackendByKind, updateBackendTestStatus, upsertBackend } from "@/src/server/db/accessors/backends";
@@ -26,7 +21,8 @@ export async function POST(request: Request) {
   const response = await testConnection(request);
   const body = await response.json();
   for (const key of ["error", "reason"]) if (typeof body[key] === "string") body[key] = redactSecrets(body[key]);
-  if (Array.isArray(body.failed_checks)) body.failed_checks = body.failed_checks.map((check: unknown) => typeof check === "string" ? redactSecrets(check) : check);
+  if (Array.isArray(body.failed_checks))
+    body.failed_checks = body.failed_checks.map((check: unknown) => (typeof check === "string" ? redactSecrets(check) : check));
   return NextResponse.json(body, { status: response.status });
 }
 
@@ -43,10 +39,10 @@ async function testConnection(request: Request): Promise<Response> {
       body.kind === "fal" || backend?.kind === "fal" || (!backend && connectionId?.startsWith("fal"))
         ? "fal"
         : body.kind === "runninghub" || backend?.kind === "runninghub" || (!backend && connectionId?.startsWith("runninghub"))
-        ? "runninghub"
-        : body.kind === "modal" || backend?.kind === "modal"
-        ? "modal"
-        : "local";
+          ? "runninghub"
+          : body.kind === "modal" || backend?.kind === "modal"
+            ? "modal"
+            : "local";
 
     if (!backend) {
       backend = getBackendByKind(kind, db) ?? null;
@@ -72,7 +68,7 @@ async function testConnection(request: Request): Promise<Response> {
               last_status: null,
               last_error: null,
             },
-            db
+            db,
           );
           backend = getBackend("fal-default", db);
         }
@@ -96,7 +92,7 @@ async function testConnection(request: Request): Promise<Response> {
 
       const result = await testFalApiKey(falKey);
       const ok = result.valid;
-      const error = ok ? undefined : (result.error || "Key rejected");
+      const error = ok ? undefined : result.error || "Key rejected";
       if (backend) {
         updateBackendTestStatus(backend.id, ok ? "connected" : "failed", undefined, error || null, db);
       }
@@ -113,7 +109,18 @@ async function testConnection(request: Request): Promise<Response> {
     // 2. RunningHub: the account read is free and runs nothing.
     if (kind === "runninghub") {
       if (!backend) {
-        upsertBackend({ id: "runninghub-default", name: "RunningHub", kind: "runninghub", url: RUNNINGHUB_ORIGIN, is_active: 0, last_status: null, last_error: null }, db);
+        upsertBackend(
+          {
+            id: "runninghub-default",
+            name: "RunningHub",
+            kind: "runninghub",
+            url: RUNNINGHUB_ORIGIN,
+            is_active: 0,
+            last_status: null,
+            last_error: null,
+          },
+          db,
+        );
         backend = getBackend("runninghub-default", db);
       }
       const key = getSetting("runninghub_api_key", db)?.trim();
@@ -121,8 +128,11 @@ async function testConnection(request: Request): Promise<Response> {
       let account: { credits: number | null; runningTasks: number | null } | null = null;
       if (!key) error = "RunningHub API key is not configured in Settings";
       else {
-        try { account = await new RunningHubClient(key).account(); }
-        catch (err: any) { error = err?.message || "Key rejected"; }
+        try {
+          account = await new RunningHubClient(key).account();
+        } catch (err: any) {
+          error = err?.message || "Key rejected";
+        }
       }
       if (backend) updateBackendTestStatus(backend.id, error ? "failed" : "connected", undefined, error ?? null, db);
       return NextResponse.json({
@@ -167,9 +177,7 @@ async function testConnection(request: Request): Promise<Response> {
         const missingNodes = REQUIRED_NODES.filter((n) => !availableNodes.includes(n));
         const configuredModels = loadConnectionModels();
         const availableFiles = collectAvailableFiles(objectInfo);
-        const missingFiles = configuredModels
-          .filter((m) => !availableFiles.has(m.filename))
-          .map((m) => m.filename);
+        const missingFiles = configuredModels.filter((m) => !availableFiles.has(m.filename)).map((m) => m.filename);
 
         const failedChecks: string[] = [];
         if (missingNodes.length > 0) {
@@ -246,8 +254,7 @@ async function testConnection(request: Request): Promise<Response> {
         both the deployment and the check-status endpoint answer the wrong one
         with a plain 401 — indistinguishable from a typo, an undeployed app or
         an outage. Saying which it is turns three dead ends into one fixable
-        message. This guard used to live only in the models-preflight route,
-        which nothing called.
+        message.
       */
       if (isModalApiToken(getSetting("modal_token_id", db))) {
         if (backend) {
@@ -264,10 +271,7 @@ async function testConnection(request: Request): Promise<Response> {
       }
 
       // 2. App deployed and reachable through free CPU/edge path
-      const availability = await checkAvailability(
-        { kind: "modal", url: modalUrl },
-        getQueueWorker().lastActivityAt
-      );
+      const availability = await checkAvailability({ kind: "modal", url: modalUrl }, getQueueWorker().lastActivityAt);
       if (!availability.deployed) {
         const error = availability.reason || "Modal app not deployed";
         if (backend) {
@@ -346,14 +350,8 @@ async function testConnection(request: Request): Promise<Response> {
       });
     }
 
-    return NextResponse.json(
-      { ok: false, reachable: false, free: true, error: "Unsupported connection kind" },
-      { status: 400 }
-    );
+    return NextResponse.json({ ok: false, reachable: false, free: true, error: "Unsupported connection kind" }, { status: 400 });
   } catch (error: any) {
-    return NextResponse.json(
-      { ok: false, reachable: false, free: true, error: error.message },
-      { status: 200 }
-    );
+    return NextResponse.json({ ok: false, reachable: false, free: true, error: error.message }, { status: 200 });
   }
 }

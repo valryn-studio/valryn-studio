@@ -41,7 +41,12 @@ function safeExtension(name: string, fallback: string): string {
   // A name's last dot is not always a type: `Screenshot 2026.10.11` has none.
   if (!/^\.[a-z][a-z0-9]{1,4}$/.test(extension)) return fallback;
   if (!KNOWN_MEDIA_EXTENSIONS.has(extension)) {
-    throw Object.assign(new Error(`Valryn does not take ${extension} files. Convert it to one of: ${[...KNOWN_MEDIA_EXTENSIONS].map((known) => known.slice(1)).join(", ")}.`), { status: 400 });
+    throw Object.assign(
+      new Error(
+        `Valryn does not take ${extension} files. Convert it to one of: ${[...KNOWN_MEDIA_EXTENSIONS].map((known) => known.slice(1)).join(", ")}.`,
+      ),
+      { status: 400 },
+    );
   }
   return extension;
 }
@@ -62,13 +67,15 @@ async function removeIfPresent(filePath: string | null): Promise<void> {
 export async function withIngestedUpload<T>(
   file: File,
   options: IngestOptions,
-  persist: (upload: IngestedUpload) => Promise<T> | T
+  persist: (upload: IngestedUpload) => Promise<T> | T,
 ): Promise<T> {
   if (file.size <= 0 || file.size > options.maxBytes) {
     throw new Error(`Upload must be between 1 byte and ${options.maxBytes} bytes.`);
   }
-  const audioFallback = options.allowedMimePrefixes.includes("audio/") &&
-    (!file.type || file.type === "application/octet-stream") && /\.(mp3|wav|m4a|aac|ogg|flac|wma|opus|aiff?)$/i.test(file.name);
+  const audioFallback =
+    options.allowedMimePrefixes.includes("audio/") &&
+    (!file.type || file.type === "application/octet-stream") &&
+    /\.(mp3|wav|m4a|aac|ogg|flac|wma|opus|aiff?)$/i.test(file.name);
   if (!audioFallback && !options.allowedMimePrefixes.some((prefix) => file.type.startsWith(prefix))) {
     throw Object.assign(new Error("Unsupported upload media type."), { status: 400 });
   }
@@ -94,7 +101,8 @@ export async function withIngestedUpload<T>(
     try {
       if (audioFallback) {
         const probe = await probeAudioAsync(localPath);
-        if (probe.channels === null || probe.sample_rate === null) throw Object.assign(new Error("File does not contain readable audio."), { status: 400 });
+        if (probe.channels === null || probe.sample_rate === null)
+          throw Object.assign(new Error("File does not contain readable audio."), { status: 400 });
       }
       return await persist({ filename, localPath, relativePath });
     } catch (error) {

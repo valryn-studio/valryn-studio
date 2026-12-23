@@ -38,10 +38,7 @@ describe("Model Manifest Security Allowlist", () => {
     for (const model of manifest.models) {
       const allowed = ALLOWED_REPO_PREFIXES.some((prefix) => model.repo.startsWith(prefix));
       if (!allowed) {
-        throw new Error(
-          `Security violation: model ${model.id} names repository "${model.repo}", ` +
-            "which is not on the approved list.",
-        );
+        throw new Error(`Security violation: model ${model.id} names repository "${model.repo}", ` + "which is not on the approved list.");
       }
     }
   });

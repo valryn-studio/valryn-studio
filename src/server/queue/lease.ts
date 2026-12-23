@@ -70,14 +70,18 @@ export function holdLease(db: Database.Database, key: string, options: LeaseOpti
   const pid = options.pid ?? process.pid;
   const alive = options.alive ?? processAlive;
   // IMMEDIATE: two servers starting together cannot both read "free" and both take it.
-  return db.transaction(() => {
-    const current = readLease(db, key);
-    if (current && current.pid !== pid && now - current.heartbeat_ms < LEASE_STALE_MS && alive(current.pid)) return false;
-    const started_at = current?.pid === pid ? current.started_at : new Date(now).toISOString();
-    db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)")
-      .run(key, JSON.stringify({ pid, heartbeat_ms: now, started_at } satisfies QueueLease));
-    return true;
-  }).immediate();
+  return db
+    .transaction(() => {
+      const current = readLease(db, key);
+      if (current && current.pid !== pid && now - current.heartbeat_ms < LEASE_STALE_MS && alive(current.pid)) return false;
+      const started_at = current?.pid === pid ? current.started_at : new Date(now).toISOString();
+      db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)").run(
+        key,
+        JSON.stringify({ pid, heartbeat_ms: now, started_at } satisfies QueueLease),
+      );
+      return true;
+    })
+    .immediate();
 }
 
 /** Give up the lease under `key` if this process holds it. */
@@ -99,8 +103,9 @@ export function queueOwner(db: Database.Database, now = Date.now()) {
     pid: current ? lease!.pid : null,
     this_server: thisServer,
     renewed_at: current ? new Date(lease!.heartbeat_ms).toISOString() : null,
-    note: current && !thisServer
-      ? `Another Valryn server (process ${lease!.pid}) runs the queue for this data folder. Jobs queued through this server wait for it; it collects and runs them.`
-      : null,
+    note:
+      current && !thisServer
+        ? `Another Valryn server (process ${lease!.pid}) runs the queue for this data folder. Jobs queued through this server wait for it; it collects and runs them.`
+        : null,
   };
 }

@@ -10,9 +10,9 @@ vi.mock("../src/server/db/connection", () => ({ getDb: () => db }));
 const { migrate } = await import("../src/server/db/migrate");
 const { createProject, projectRoot, stageFile, writeProjectMedia } = await import("./helpers/project");
 const { projectModel } = await import("../src/server/project-fs/model");
-const { createAsset, createAssetImage } = await import("../src/server/db/accessors/assets");
-const { createScene } = await import("../src/server/db/accessors/scenes");
-const { createShot, listShots, attachAssetToShot } = await import("../src/server/db/accessors/shots");
+const { createAsset, createAssetImage } = await import("../src/server/project/assets");
+const { createScene } = await import("../src/server/project/scenes");
+const { createShot, listShots, attachAssetToShot } = await import("../src/server/project/shots");
 const { getMediaRecord, getMediaInputs, MAX_INPUT_IDS } = await import("../src/server/media/record");
 const { GET: getInputs } = await import("../app/api/projects/[id]/media/inputs/route");
 const { GET } = await import("../app/api/projects/[id]/media/[mediaId]/route");
@@ -35,16 +35,36 @@ function editSidecar(relative: string, fields: Record<string, unknown>) {
 
 function shot() {
   return createShot(
-    { project_id: projectId, scene_id: sceneId, mode: "Ref2VA", duration_s: 6, description: "Mother waits", intent: { action: "She waits." } as any, status: "ready" },
-    db
+    {
+      project_id: projectId,
+      scene_id: sceneId,
+      mode: "Ref2VA",
+      duration_s: 6,
+      description: "Mother waits",
+      intent: { action: "She waits." } as any,
+      status: "ready",
+    },
+    db,
   );
 }
 
-function insertJob(params: Record<string, unknown>, extra: { cost_usd?: number | null; cost_basis?: string | null; request?: string | null } = {}): string {
+function insertJob(
+  params: Record<string, unknown>,
+  extra: { cost_usd?: number | null; cost_basis?: string | null; request?: string | null } = {},
+): string {
   const id = crypto.randomUUID();
-  db.prepare(`INSERT INTO jobs (id, project_id, type, status, params_json, remote_id, cost_usd, cost_basis, created_at)
-    VALUES (?, ?, 'video_generate', 'done', ?, ?, ?, ?, ?)`)
-    .run(id, projectId, JSON.stringify(params), extra.request ?? null, extra.cost_usd ?? null, extra.cost_basis ?? null, new Date().toISOString());
+  db.prepare(
+    `INSERT INTO jobs (id, project_id, type, status, params_json, remote_id, cost_usd, cost_basis, created_at)
+    VALUES (?, ?, 'video_generate', 'done', ?, ?, ?, ?, ?)`,
+  ).run(
+    id,
+    projectId,
+    JSON.stringify(params),
+    extra.request ?? null,
+    extra.cost_usd ?? null,
+    extra.cost_basis ?? null,
+    new Date().toISOString(),
+  );
   return id;
 }
 
@@ -92,7 +112,10 @@ describe("opening storyboard", () => {
     frame("closing-01.png", "closing");
     editSidecar(tenth.path, { favorite: true });
     const listed = listShots(projectId, undefined, db)[0].storyboards!;
-    expect(listed.map((item) => [item.id, item.is_favorite])).toEqual([[second.id, false], [tenth.id, true]]);
+    expect(listed.map((item) => [item.id, item.is_favorite])).toEqual([
+      [second.id, false],
+      [tenth.id, true],
+    ]);
     expect(listShots(projectId, undefined, db)[0].takes).toEqual([]);
   });
 });
@@ -101,27 +124,33 @@ describe("media record", () => {
   it("reads a take's prompt, frames and references from its job, not from the shot", async () => {
     const s = shot();
     const character = createAsset({ project_id: projectId, kind: "character", name: "Mother" } as any, db);
-    const refImage = createAssetImage({ asset_id: character.id, file_path: stageFile(projectId, "mother.png", "mother"), source: "upload" }, db);
+    const refImage = createAssetImage(
+      { asset_id: character.id, file_path: stageFile(projectId, "mother.png", "mother"), source: "upload" },
+      db,
+    );
     const refPath = refImage.file_path;
     const changedPath = writeMedia("room.png", "room-now");
     const startPath = writeMedia("start.png", "start");
     const gonePath = `/project-media/${projectId}/unassigned/images/gone.png`;
 
-    const jobId = insertJob({
-      routing: { provider: "fal", model_id: "seedance-2.5" },
-      seed: 42,
-      snapshot: {
-        text: { prompt: "the prompt that was rendered" },
-        media: {
-          frame_anchors: { start: startPath, start_fingerprint: sha("start"), end: null },
-          references: [
-            { file_path: refPath, fingerprint: sha("mother"), asset_name: "Mother", kind: "image" },
-            { file_path: changedPath, fingerprint: sha("room-then"), kind: "image" },
-            { file_path: gonePath, fingerprint: sha("gone"), kind: "image" },
-          ],
+    const jobId = insertJob(
+      {
+        routing: { provider: "fal", model_id: "seedance-2.5" },
+        seed: 42,
+        snapshot: {
+          text: { prompt: "the prompt that was rendered" },
+          media: {
+            frame_anchors: { start: startPath, start_fingerprint: sha("start"), end: null },
+            references: [
+              { file_path: refPath, fingerprint: sha("mother"), asset_name: "Mother", kind: "image" },
+              { file_path: changedPath, fingerprint: sha("room-then"), kind: "image" },
+              { file_path: gonePath, fingerprint: sha("gone"), kind: "image" },
+            ],
+          },
         },
       },
-    }, { cost_usd: 0.42, cost_basis: "estimated", request: "req-1" });
+      { cost_usd: 0.42, cost_basis: "estimated", request: "req-1" },
+    );
     const takeId = insertTake(s.id, "take-01.mp4", jobId);
 
     const record = await getMediaRecord(projectId, takeId, db);
@@ -179,17 +208,33 @@ describe("media record", () => {
   it("reads folder media from its sidecar", async () => {
     writeProjectMedia(projectId, "unassigned/images/mother.png", {}, { db, bytes: "mother" });
     const s = shot();
-    const image = writeProjectMedia(projectId, `${shotFolder(s.id)}/storyboards/opening-01.png`, {
-      role: "opening", created_at: "2026-09-26T00:00:00.000Z", job_id: insertJob({ snapshot: { text: { prompt: "stale" } } }),
-      provider: "fal", model: "nano", prompt: "sidecar prompt", seed: 7, request_id: "req-folder",
-      cost: { usd: 0.03, basis: "estimated" },
-      references: [{ path: "unassigned/images/mother.png", sha256: sha("mother") }],
-    }, { db, bytes: "frame" });
+    const image = writeProjectMedia(
+      projectId,
+      `${shotFolder(s.id)}/storyboards/opening-01.png`,
+      {
+        role: "opening",
+        created_at: "2026-09-26T00:00:00.000Z",
+        job_id: insertJob({ snapshot: { text: { prompt: "stale" } } }),
+        provider: "fal",
+        model: "nano",
+        prompt: "sidecar prompt",
+        seed: 7,
+        request_id: "req-folder",
+        cost: { usd: 0.03, basis: "estimated" },
+        references: [{ path: "unassigned/images/mother.png", sha256: sha("mother") }],
+      },
+      { db, bytes: "frame" },
+    );
 
     const record = await getMediaRecord(projectId, image.id, db);
     expect(record).toMatchObject({
-      origin: "generated", prompt: "sidecar prompt", provider: "fal", model: "nano", seed: 7,
-      request_id: "req-folder", cost: { usd: 0.03, basis: "estimated" },
+      origin: "generated",
+      prompt: "sidecar prompt",
+      provider: "fal",
+      model: "nano",
+      seed: 7,
+      request_id: "req-folder",
+      cost: { usd: 0.03, basis: "estimated" },
     });
     expect(record!.references).toEqual([
       expect.objectContaining({ file_path: `/project-media/${projectId}/unassigned/images/mother.png`, status: "ok" }),
@@ -206,13 +251,23 @@ describe("media inputs for board cards", () => {
 
     const startPath = writeMedia("start.png", "start");
     const gonePath = `/project-media/${projectId}/unassigned/images/gone.png`;
-    const framed = insertTake(s.id, "framed.mp4", insertJob({
-      snapshot: { text: { prompt: "p" }, media: { frame_anchors: { start: startPath }, references: [{ file_path: gonePath, kind: "image" }] } },
-    }));
+    const framed = insertTake(
+      s.id,
+      "framed.mp4",
+      insertJob({
+        snapshot: {
+          text: { prompt: "p" },
+          media: { frame_anchors: { start: startPath }, references: [{ file_path: gonePath, kind: "image" }] },
+        },
+      }),
+    );
     const uploaded = insertTake(s.id, "up.mp4", null);
 
     const inputs = await getMediaInputs(projectId, [framed, uploaded, "not-a-media-id"], db);
-    expect(inputs[framed].map((ref) => [ref.file_path, ref.status])).toEqual([[startPath, "ok"], [gonePath, "missing"]]);
+    expect(inputs[framed].map((ref) => [ref.file_path, ref.status])).toEqual([
+      [startPath, "ok"],
+      [gonePath, "missing"],
+    ]);
     expect(inputs[uploaded]).toEqual([]);
     expect(inputs).not.toHaveProperty("not-a-media-id");
   });

@@ -1,10 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import nextConfig from "../next.config";
-import {
-  detectMediaType,
-  normalizeFileMime,
-  uploadMediaFiles,
-} from "../components/ui/media-upload";
+import { detectMediaType, normalizeFileMime, uploadMediaFiles } from "../components/ui/media-upload";
 
 describe("detectMediaType", () => {
   it("detects media type by standard MIME type", () => {
@@ -207,4 +203,3 @@ describe("Next.js body size limit for large media uploads", () => {
     }
   });
 });
-

@@ -1,12 +1,12 @@
 import Database from "better-sqlite3";
 import { getDb } from "../db/connection";
 import { projectModel } from "../project-fs/model";
-import { ShotWithMeta } from "../db/accessors/shots";
+import { ShotWithMeta } from "../project/shots";
 import { Project } from "../db/accessors/projects";
 import { PromptDraft } from "./emitter";
 import { buildH3BaseGraph } from "../comfy/graphs/h3_base";
 import { buildH3Ref2VAGraph } from "../comfy/graphs/h3_ref2va";
-import { H3_FPS } from "../comfy/dims";
+import { H3_FPS } from "../../media/dims";
 import { VideoProbe } from "../media/probe";
 
 import {
@@ -19,7 +19,7 @@ import {
   resolveFrameAnchors,
 } from "./snapshot";
 import { resolveOperationRouting, getRememberedProvider, RoutingSnapshot } from "../providers/routing";
-import { FAL_ENDPOINTS } from "../providers/fixtures";
+import { FAL_ENDPOINTS } from "../../providers/fixtures";
 
 export {
   type GenerationSnapshot,
@@ -74,11 +74,7 @@ function refVideoFrameCount(probe: VideoProbe): number | null {
   return frames >= 5 ? frames : null;
 }
 
-function storedVideoProbe(
-  db: Database.Database,
-  projectId: string,
-  filePath: string
-): VideoProbe {
+function storedVideoProbe(db: Database.Database, projectId: string, filePath: string): VideoProbe {
   const row = projectModel(projectId, db)?.generations.find((item) => item.media_kind === "video" && item.file_path === filePath);
   return {
     duration_s: row?.duration_s ?? null,
@@ -96,7 +92,7 @@ function storedVideoProbe(
 export function buildComfyGraphFromInputs(
   inputs: ShotResolvedInputs,
   db: Database.Database,
-  options: { guideAudioFilePath?: string; turbo?: boolean } = {}
+  options: { guideAudioFilePath?: string; turbo?: boolean } = {},
 ): { graph: Record<string, any>; checkpoint: string } {
   let graph: Record<string, any>;
 
@@ -158,17 +154,13 @@ export function buildComfyGraphFromInputs(
 
 export function composeShot(
   shotId: string,
-  options: { seed?: number; prompt?: string; prompt_override?: string; db?: Database.Database; projectId?: string } = {}
+  options: { seed?: number; prompt?: string; prompt_override?: string; db?: Database.Database; projectId?: string } = {},
 ): ComposedShot {
   const db = options.db || getDb();
   const inputs = resolveShotInputs(shotId, options);
   let routing: RoutingSnapshot;
   try {
-    routing = resolveOperationRouting(
-      "video_generate",
-      { mode: inputs.shot.mode, shotId: inputs.shot.id },
-      db
-    );
+    routing = resolveOperationRouting("video_generate", { mode: inputs.shot.mode, shotId: inputs.shot.id }, db);
   } catch {
     // W3: Display-only routing snapshot. composeShot is used for prompt previewing
     // (/api/projects/[id]/shots/[shotId]/prompt), script import preview, and seeded prompt repair.

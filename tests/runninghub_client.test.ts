@@ -43,12 +43,16 @@ describe("RunningHub client", () => {
       const uploaded = (sent[0].init.body as FormData).get("file") as File;
       expect(uploaded.name).toBe("ref.mp4");
       expect(await uploaded.text()).toBe("reference bytes");
-    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it("reports a full plan as RunningHubQueueFull, so the job waits instead of failing", async () => {
     answer({ code: 421, msg: "TASK_QUEUE_MAXED", data: null });
-    await expect(new RunningHubClient(KEY).create({}, { workflowId: "w", instanceType: "default" })).rejects.toBeInstanceOf(RunningHubQueueFull);
+    await expect(new RunningHubClient(KEY).create({}, { workflowId: "w", instanceType: "default" })).rejects.toBeInstanceOf(
+      RunningHubQueueFull,
+    );
   });
 
   it("keeps the key out of a rejection that echoes it", async () => {
@@ -63,18 +67,53 @@ describe("RunningHub client", () => {
       { code: 813, msg: "", data: null },
       { code: 804, msg: "", data: null },
       { code: 805, msg: "", data: { failedReason: { node_name: "UNETLoader", node_id: "10", exception_message: "No such file" } } },
-      { code: 0, msg: "success", data: [{ fileUrl: "https://cdn.example/out/a.mp4", fileType: "mp4", nodeId: "70", consumeCoins: null, settleMode: "POINT", chargedPoint: "38.76", taskCostTime: "430" }] },
+      {
+        code: 0,
+        msg: "success",
+        data: [
+          {
+            fileUrl: "https://cdn.example/out/a.mp4",
+            fileType: "mp4",
+            nodeId: "70",
+            consumeCoins: null,
+            settleMode: "POINT",
+            chargedPoint: "38.76",
+            taskCostTime: "430",
+          },
+        ],
+      },
       // RunningHub now sends 0 seconds; that is no measurement.
-      { code: 0, msg: "success", data: [{ fileUrl: "https://cdn.example/out/b.mp4", fileType: "mp4", nodeId: "70", chargedPoint: "19.38", taskCostTime: "0" }] },
+      {
+        code: 0,
+        msg: "success",
+        data: [{ fileUrl: "https://cdn.example/out/b.mp4", fileType: "mp4", nodeId: "70", chargedPoint: "19.38", taskCostTime: "0" }],
+      },
       // Settled from an older coin balance: coins, and no credits.
-      { code: 0, msg: "success", data: [{ fileUrl: "https://cdn.example/out/c.mp4", fileType: "mp4", nodeId: "70", consumeCoins: "86", settleMode: "COIN", chargedPoint: null, taskCostTime: "430" }] },
+      {
+        code: 0,
+        msg: "success",
+        data: [
+          {
+            fileUrl: "https://cdn.example/out/c.mp4",
+            fileType: "mp4",
+            nodeId: "70",
+            consumeCoins: "86",
+            settleMode: "COIN",
+            chargedPoint: null,
+            taskCostTime: "430",
+          },
+        ],
+      },
     );
     const client = new RunningHubClient(KEY);
     expect(await client.state("t")).toEqual({ status: "queued" });
     expect(await client.state("t")).toEqual({ status: "running" });
     expect(await client.state("t")).toEqual({ status: "failed", error: "UNETLoader #10: No such file" });
     expect(await client.state("t")).toEqual({
-      status: "completed", credits: 38.76, coins: null, seconds: 430,
+      status: "completed",
+      credits: 38.76,
+      coins: null,
+      seconds: 430,
       files: [{ url: "https://cdn.example/out/a.mp4", fileType: "mp4", nodeId: "70" }],
     });
     expect(await client.state("t")).toMatchObject({ status: "completed", credits: 19.38, seconds: null });

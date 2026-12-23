@@ -1,5 +1,5 @@
-import { folderRelativePath } from '../media/paths';
-import type { ProjectModel, ShotRecord } from './model';
+import { folderRelativePath } from "../media/paths";
+import type { ProjectModel, ShotRecord } from "./model";
 
 /*
   How a shot's references are kept in shot.json.
@@ -12,7 +12,7 @@ import type { ProjectModel, ShotRecord } from './model';
 */
 
 export interface ShotConditioningState {
-  mode: ShotRecord['mode'];
+  mode: ShotRecord["mode"];
   attachments: Array<{ asset_id: string; asset_image_id: string | null }>;
   /** Stored media paths (`/project-media/...`). */
   references: string[];
@@ -21,11 +21,12 @@ export interface ShotConditioningState {
 
 export function shotState(model: ProjectModel, shotId: string): ShotConditioningState {
   const shot = model.shots.find((item) => item.id === shotId);
-  if (!shot) throw Object.assign(new Error('Shot not found.'), { status: 404 });
+  if (!shot) throw Object.assign(new Error("Shot not found."), { status: 404 });
   const intent = JSON.parse(shot.intent_json);
   return {
     mode: shot.mode,
-    attachments: model.attachments.filter((item) => item.shot_id === shotId)
+    attachments: model.attachments
+      .filter((item) => item.shot_id === shotId)
       .sort((a, b) => a.slot_index - b.slot_index)
       .map((item) => ({ asset_id: item.asset_id, asset_image_id: item.asset_image_id })),
     references: model.references.filter((item) => item.shot_id === shotId).map((item) => item.file_path),
@@ -37,18 +38,18 @@ export function shotState(model: ProjectModel, shotId: string): ShotConditioning
 function relativeTo(model: ProjectModel, folder: string, stored: string | null | undefined): string | null {
   if (!stored) return null;
   const relative = folderRelativePath(stored, model.projectId);
-  if (!relative) throw Object.assign(new Error('That media is not in this project folder.'), { status: 400 });
+  if (!relative) throw Object.assign(new Error("That media is not in this project folder."), { status: 400 });
   return relative.startsWith(`${folder}/`) ? relative.slice(folder.length + 1) : relative;
 }
 
 /** shot.json fields for a state: `cast`, `conditioning`, and `generator` when nothing else says it. */
 export function shotFileFields(model: ProjectModel, shotId: string, state: ShotConditioningState): Record<string, unknown> {
   const shot = model.shots.find((item) => item.id === shotId)!;
-  const cast: Record<'characters' | 'locations' | 'objects', string[]> = { characters: [], locations: [], objects: [] };
+  const cast: Record<"characters" | "locations" | "objects", string[]> = { characters: [], locations: [], objects: [] };
   const refs: string[] = [];
   for (const item of state.attachments) {
     const asset = model.assets.find((candidate) => candidate.id === item.asset_id);
-    if (!asset || asset.kind === 'storyboard') continue;
+    if (!asset || asset.kind === "storyboard") continue;
     const list = cast[`${asset.kind}s` as keyof typeof cast];
     if (!list.includes(asset.name)) list.push(asset.name);
     const still = item.asset_image_id ? model.images.find((image) => image.id === item.asset_image_id) : undefined;
@@ -58,7 +59,7 @@ export function shotFileFields(model: ProjectModel, shotId: string, state: ShotC
     refs.push(relativeTo(model, shot.folder, stored)!);
     // A still of an asset puts that asset in the shot, even when it is named by its file.
     const owner = model.images.find((image) => image.file_path === stored)?.asset_id;
-    const asset = owner ? model.assets.find((candidate) => candidate.id === owner && candidate.kind !== 'storyboard') : undefined;
+    const asset = owner ? model.assets.find((candidate) => candidate.id === owner && candidate.kind !== "storyboard") : undefined;
     const list = asset ? cast[`${asset.kind}s` as keyof typeof cast] : undefined;
     if (asset && list && !list.includes(asset.name)) list.push(asset.name);
   }
@@ -67,14 +68,20 @@ export function shotFileFields(model: ProjectModel, shotId: string, state: ShotC
   // A References shot has no frame slots: a frame given to one is sent as a reference image, ahead of the rest.
   const frames = [start, end].filter((frame): frame is string => !!frame && !refs.includes(frame));
   // A Frames shot renders from whichever frames it has, as `resolveBaseMode` reads them; the format has no end-only frame.
-  const conditioning = state.mode === 'Ref2VA'
-    ? (refs.length || frames.length ? { mode: 'references', references: [...frames, ...refs] } : null)
-    : !start ? null
-      : end ? { mode: 'start_end', start, end } : { mode: 'start', start };
+  const conditioning =
+    state.mode === "Ref2VA"
+      ? refs.length || frames.length
+        ? { mode: "references", references: [...frames, ...refs] }
+        : null
+      : !start
+        ? null
+        : end
+          ? { mode: "start_end", start, end }
+          : { mode: "start", start };
   return {
     cast,
     conditioning,
     // With nothing to render from, the chosen generator is all that says Frames or References.
-    generator: conditioning ? undefined : state.mode === 'Ref2VA' ? 'references' : 'frames',
+    generator: conditioning ? undefined : state.mode === "Ref2VA" ? "references" : "frames",
   };
 }

@@ -34,7 +34,7 @@ CREATE TABLE IF NOT EXISTS jobs (
     id TEXT PRIMARY KEY,
     project_id TEXT NOT NULL REFERENCES project_roots(project_id) ON DELETE CASCADE,
     backend_id TEXT REFERENCES backends(id) ON DELETE SET NULL,
-    type TEXT NOT NULL CHECK(type IN ('video_generate', 'image_generate', 'audio_tts', 'audio_generate', 'assemble', 'audio_enhance', 'audio_transcribe', 'video_matte', 'video_upscale', 'motion_render', 'modal_warmup', 'modal_idle')),
+    type TEXT NOT NULL CHECK(type IN ('video_generate', 'image_generate', 'audio_tts', 'audio_generate', 'assemble', 'audio_enhance', 'audio_transcribe', 'video_matte', 'video_upscale', 'motion_render', 'face_check', 'face_fix', 'modal_warmup', 'modal_idle')),
     status TEXT NOT NULL DEFAULT 'queued' CHECK(status IN ('queued', 'running', 'done', 'failed', 'canceled')),
     params_json TEXT NOT NULL,
     remote_id TEXT,
@@ -109,8 +109,15 @@ CREATE TABLE IF NOT EXISTS settings (
 -- Indexes for high-frequency queries
 CREATE INDEX IF NOT EXISTS idx_jobs_project ON jobs(project_id);
 CREATE INDEX IF NOT EXISTS idx_jobs_status ON jobs(status);
+-- The Jobs table and the queue list the newest first, of one project or of all.
+CREATE INDEX IF NOT EXISTS idx_jobs_created ON jobs(created_at);
+CREATE INDEX IF NOT EXISTS idx_jobs_project_created ON jobs(project_id, created_at);
+-- Canceled jobs still owing their provider a cancel, looked for on every tick.
+CREATE INDEX IF NOT EXISTS idx_jobs_canceled_remote ON jobs(status) WHERE status = 'canceled' AND remote_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_activity_events_at ON activity_events(id DESC);
 CREATE INDEX IF NOT EXISTS idx_activity_events_project ON activity_events(project_id, id DESC);
+-- A budget reads each job's newest cost event.
+CREATE INDEX IF NOT EXISTS idx_activity_events_job_cost ON activity_events(job_id, id DESC) WHERE cost_json IS NOT NULL;
 -- Today's spend reads cost events by time.
 CREATE INDEX IF NOT EXISTS idx_activity_events_cost_at ON activity_events(at) WHERE cost_json IS NOT NULL;
 -- One connection is active at a time.

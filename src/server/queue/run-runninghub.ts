@@ -1,30 +1,40 @@
 import type Database from "better-sqlite3";
-import type { ComfyClient } from "../comfy/client";
 import { getBackendByKind } from "../db/accessors/backends";
 import { logWarn } from "../logs";
 import { validateSnapshotInputs, type GenerationSnapshot } from "../prompt/snapshot";
-import { RUNNINGHUB_INSTANCE } from "../providers/fixtures";
+import { RUNNINGHUB_INSTANCE } from "../../providers/fixtures";
 import { isUnanswered, RunningHubClient, RunningHubQueueFull, RUNNINGHUB_ORIGIN, type RunningHubTaskState } from "../runninghub/client";
 import { prepareRunningHubGraph } from "../runninghub/graph";
 import {
-  markRunningHubFull, RUNNINGHUB_DEADLINE_MS, RUNNINGHUB_UNREACHABLE_MS, runningHubApiKey, runningHubCreditUsd,
-  runningHubCost, runningHubOutputs, runningHubWorkflowId, uploadOnce,
+  markRunningHubFull,
+  RUNNINGHUB_DEADLINE_MS,
+  RUNNINGHUB_UNREACHABLE_MS,
+  runningHubApiKey,
+  runningHubCreditUsd,
+  runningHubCost,
+  runningHubOutputs,
+  runningHubWorkflowId,
+  uploadOnce,
 } from "../runninghub/jobs";
 import { validateImageFingerprints, validateWorkerDispatch } from "./dispatch-rules";
 import { JobCanceledError, type Recovery, type WorkerContext } from "./job-context";
 import { collectGraphInputs } from "./job-inputs";
 import type { QueueJob } from "./job-types";
+import { outputIsGone } from "./output-gone";
 
 /** A finished RunningHub task whose file could not be fetched yet; its CDN link stays, so recovery fetches it again. */
 class RunningHubOutputPending extends Error {
-  constructor(cause: unknown) { super(`The RunningHub output could not be fetched yet: ${(cause as Error)?.message ?? cause}`); }
+  constructor(cause: unknown) {
+    super(`The RunningHub output could not be fetched yet: ${(cause as Error)?.message ?? cause}`, { cause });
+  }
 }
 
 /*
-  The job stays queued until RunningHub accepts its task: inputs are uploaded
-  and the graph submitted first, so a plan with every slot busy refuses the
-  submit and the job simply waits for a later tick. Only an accepted task
-  makes the job running, with the task id recorded at once.
+  Inputs are uploaded while the job is queued. It is marked running just
+  before its graph is submitted, so an app that stops mid-submit leaves a
+  running job with no task id, which recovery fails rather than submits (and
+  pays for) again. A plan with every slot busy refuses the submit and the job
+  goes back to waiting. Its start and task id are recorded once accepted.
 */
 export async function runRunningHubJob(worker: WorkerContext, job: QueueJob, db: Database.Database, client: RunningHubClient) {
   const params = JSON.parse(job.params_json);
@@ -39,19 +49,32 @@ export async function runRunningHubJob(worker: WorkerContext, job: QueueJob, db:
       throw new Error("Job has no ComfyUI graph. This is a bug in the dispatcher, not a backend problem.");
     }
     // A take's references go up side by side, not one after another.
-    const uploaded = new Map<string, string>(await Promise.all(
-      [...collectGraphInputs(params.promptGraph, job)].map(async ([value, localPath]) => [value, await uploadOnce(client, localPath)] as [string, string])));
+    const uploaded = new Map<string, string>(
+      await Promise.all(
+        [...collectGraphInputs(params.promptGraph, job)].map(
+          async ([value, localPath]) => [value, await uploadOnce(client, localPath)] as [string, string],
+        ),
+      ),
+    );
     const graph = prepareRunningHubGraph(params.promptGraph, uploaded);
-    if (!worker.isLive(db, job)) return;
+    if (
+      !db
+        .prepare("UPDATE jobs SET status = 'running', backend_id = ? WHERE id = ? AND status = 'queued'")
+        .run(getBackendByKind("runninghub", db)?.id ?? null, job.id).changes
+    )
+      return;
     try {
       taskId = await client.create(graph, { workflowId: runningHubWorkflowId(db), instanceType: RUNNINGHUB_INSTANCE });
     } catch (error) {
       if (error instanceof RunningHubQueueFull) {
         markRunningHubFull();
+        db.prepare("UPDATE jobs SET status = 'queued' WHERE id = ? AND status = 'running' AND remote_id IS NULL").run(job.id);
         return;
       }
       if (isUnanswered(error)) {
-        throw new Error(`RunningHub did not answer the submit, so a task may have started and be billing. Check runninghub.ai before queueing this again. (${(error as Error).message})`);
+        throw new Error(
+          `RunningHub did not answer the submit, so a task may have started and be billing. Check runninghub.ai before queueing this again. (${(error as Error).message})`,
+        );
       }
       throw error;
     }
@@ -60,10 +83,9 @@ export async function runRunningHubJob(worker: WorkerContext, job: QueueJob, db:
     return;
   }
 
-  const runninghub = getBackendByKind("runninghub", db);
-  const started = db.prepare(
-    "UPDATE jobs SET status = 'running', backend_id = ?, started_at = ?, remote_id = ?, error = NULL WHERE id = ? AND status = 'queued'"
-  ).run(runninghub?.id ?? null, new Date().toISOString(), taskId, job.id);
+  const started = db
+    .prepare("UPDATE jobs SET started_at = ?, remote_id = ?, error = NULL WHERE id = ? AND status = 'running'")
+    .run(new Date().toISOString(), taskId, job.id);
   if (!started.changes) {
     // Canceled while the task was being submitted: it is stopped there too.
     // The task id is kept on the canceled row first, so a failed cancel is sent again by recovery.
@@ -114,10 +136,18 @@ export async function runRunningHubJob(worker: WorkerContext, job: QueueJob, db:
  * that cannot be fetched keep the job running; recovery fetches them again
  * from RunningHub's CDN rather than buying the render a second time.
  */
-async function settleRunningHubTask(worker: WorkerContext, job: QueueJob, db: Database.Database, client: RunningHubClient, state: RunningHubTaskState): Promise<boolean> {
+async function settleRunningHubTask(
+  worker: WorkerContext,
+  job: QueueJob,
+  db: Database.Database,
+  client: RunningHubClient,
+  state: RunningHubTaskState,
+): Promise<boolean> {
   if (state.status === "failed") {
-    db.prepare("UPDATE jobs SET cost_usd = 0, cost_basis = 'measured', cost_reason = ? WHERE id = ?")
-      .run("RunningHub does not bill a task that fails.", job.id);
+    db.prepare("UPDATE jobs SET cost_usd = 0, cost_basis = 'measured', cost_reason = ? WHERE id = ?").run(
+      "RunningHub does not bill a task that fails.",
+      job.id,
+    );
     worker.failJob(db, job, `RunningHub: ${state.error}`);
     return true;
   }
@@ -133,13 +163,14 @@ async function settleRunningHubTask(worker: WorkerContext, job: QueueJob, db: Da
     downloadViewMedia: async (filename: string, destination: string, _subfolder?: string, _type?: string, signal?: AbortSignal) => {
       const url = urls.get(filename);
       if (!url) throw new Error(`RunningHub listed no link for ${filename}.`);
-      try { return await client.download(url, destination, signal); }
-      catch (error) {
+      try {
+        return await client.download(url, destination, signal);
+      } catch (error) {
         if (signal?.aborted) throw error;
         throw new RunningHubOutputPending(error);
       }
     },
-  } as unknown as ComfyClient;
+  };
   try {
     const stored = db.prepare("SELECT 1 FROM jobs WHERE id = ? AND output_path IS NOT NULL").get(job.id);
     if (!stored) await worker.handleJobOutputs(job, outputs, outputClient, db);
@@ -148,6 +179,14 @@ async function settleRunningHubTask(worker: WorkerContext, job: QueueJob, db: Da
   } catch (err: any) {
     if (err instanceof JobCanceledError) return true;
     if (err instanceof RunningHubOutputPending && worker.isLive(db, job)) {
+      if (outputIsGone(job.id, err)) {
+        worker.failJob(
+          db,
+          job,
+          `RunningHub finished this task but its file is gone: ${(err.cause as Error).message} Check task ${job.remote_id ?? ""} on runninghub.ai.`,
+        );
+        return true;
+      }
       logWarn("runninghub", `Output of job ${job.id} could not be fetched; it will be fetched again`, err.message);
       worker.setBackendAvailability(false, "RunningHub", RUNNINGHUB_ORIGIN, `Recovery paused: ${err.message}`, "runninghub");
       return true;
@@ -158,7 +197,13 @@ async function settleRunningHubTask(worker: WorkerContext, job: QueueJob, db: Da
 }
 
 /** Stop a canceled job's task. A failed cancel keeps the task id, and recovery sends it again. */
-export async function cancelRunningHubTask(worker: WorkerContext, client: RunningHubClient, job: QueueJob, taskId: string, db: Database.Database): Promise<void> {
+export async function cancelRunningHubTask(
+  worker: WorkerContext,
+  client: RunningHubClient,
+  job: QueueJob,
+  taskId: string,
+  db: Database.Database,
+): Promise<void> {
   try {
     await client.cancel(taskId);
     db.prepare("UPDATE jobs SET remote_id = NULL WHERE id = ? AND status = 'canceled'").run(job.id);
@@ -171,8 +216,12 @@ export async function cancelRunningHubTask(worker: WorkerContext, client: Runnin
 /** Ask RunningHub after an interrupted job: send its owed cancel, or land what finished. */
 export async function recoverRunningHubRun(worker: WorkerContext, job: QueueJob, db: Database.Database): Promise<Recovery> {
   if (!job.remote_id) {
-    if (job.status === 'canceled') return "next";
-    worker.failJob(db, job, "The app restarted before RunningHub confirmed this task. Check runninghub.ai before queueing it again, so it is not paid for twice.");
+    if (job.status === "canceled") return "next";
+    worker.failJob(
+      db,
+      job,
+      "The app restarted before RunningHub confirmed this task. Check runninghub.ai before queueing it again, so it is not paid for twice.",
+    );
     return "next";
   }
   const key = runningHubApiKey(db);
@@ -183,7 +232,7 @@ export async function recoverRunningHubRun(worker: WorkerContext, job: QueueJob,
     return "hold";
   }
   const client = new RunningHubClient(key);
-  if (job.status === 'canceled') {
+  if (job.status === "canceled") {
     await cancelRunningHubTask(worker, client, job, job.remote_id, db);
     return "next";
   }

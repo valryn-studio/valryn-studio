@@ -111,7 +111,7 @@ describe("Generating asset placeholders and active job tracking", () => {
           type: "image_generate",
           params: { prompt: "A glowing sunset over hills" },
         },
-        db
+        db,
       );
 
       unsubscribe();

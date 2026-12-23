@@ -1,4 +1,4 @@
-import { DEFAULT_DURATION_S, type AspectRatio, type ImageQuality } from "@/src/server/comfy/dims";
+import { DEFAULT_DURATION_S, type AspectRatio, type ImageQuality } from "@/src/media/dims";
 import { REFERENCE_SLOTS, type GeneratorKind } from "@/src/prompt/shot-mode";
 import { getProviderAudioModelLabel, getProviderModelLabel } from "@/src/providers/labels";
 import type { MessageKey } from "@/src/i18n";
@@ -88,7 +88,10 @@ export function barLayout(opts: {
 }
 
 /** What opening a tab sets the bar to: its generator, and the frame or length that generator starts from. */
-export function tabDefaults(activeTab: string, projectAspectRatio: AspectRatio | undefined): {
+export function tabDefaults(
+  activeTab: string,
+  projectAspectRatio: AspectRatio | undefined,
+): {
   mode: GeneratorMode;
   imageQuality?: ImageQuality;
   imageAspect?: AspectRatio;
@@ -132,12 +135,17 @@ export function modelChipLabel(opts: {
 /** What the prompt box asks for. */
 export function promptPlaceholderKey(opts: { isAudioMode: boolean; audioKind: AudioCreateKind; activeTab: string }): MessageKey {
   if (opts.isAudioMode) {
-    return opts.audioKind === "speech" ? "createBar.placeholder.speech"
-      : opts.audioKind === "voice" ? "createBar.placeholder.voice"
-      : opts.audioKind === "music" ? "createBar.placeholder.music"
-      : "createBar.placeholder.sfx";
+    return opts.audioKind === "speech"
+      ? "createBar.placeholder.speech"
+      : opts.audioKind === "voice"
+        ? "createBar.placeholder.voice"
+        : opts.audioKind === "music"
+          ? "createBar.placeholder.music"
+          : "createBar.placeholder.sfx";
   }
-  return opts.activeTab === "images" ? "createBar.placeholder.image"
-    : opts.activeTab === "videos" ? "createBar.placeholder.video"
-    : "createBar.placeholder.default";
+  return opts.activeTab === "images"
+    ? "createBar.placeholder.image"
+    : opts.activeTab === "videos"
+      ? "createBar.placeholder.video"
+      : "createBar.placeholder.default";
 }

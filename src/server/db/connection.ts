@@ -15,9 +15,10 @@ export function getDb(customPath?: string): Database.Database {
   }
 
   if (!dbInstance) {
-    const dataDir = process.env.VITEST_WORKER_ID && process.env.VALRYN_TEST_DB_DIR
-      ? path.resolve(process.env.VALRYN_TEST_DB_DIR, process.env.VITEST_WORKER_ID)
-      : path.resolve(process.cwd(), "data");
+    const dataDir =
+      process.env.VITEST_WORKER_ID && process.env.VALRYN_TEST_DB_DIR
+        ? path.resolve(process.env.VALRYN_TEST_DB_DIR, process.env.VITEST_WORKER_ID)
+        : path.resolve(process.cwd(), "data");
     if (!fs.existsSync(dataDir)) {
       fs.mkdirSync(dataDir, { recursive: true });
     }

@@ -6,7 +6,14 @@ import { readDraft } from "../prompt-drafts";
 import { useT } from "@/src/i18n";
 import { shotDraftDescription, type AttachedReference, type GeneratorMode } from "./model";
 import type { ShotReferenceGap, ShotReferenceTile } from "./ReferenceStrip";
-import { attachToShot, attachUploadToShot, detachFromShot, fetchShotPrompt, shotReferenceGaps, uploadReferenceFile } from "./shot-references";
+import {
+  attachToShot,
+  attachUploadToShot,
+  detachFromShot,
+  fetchShotPrompt,
+  shotReferenceGaps,
+  uploadReferenceFile,
+} from "./shot-references";
 import {
   detachesWholeAsset,
   detachTarget,
@@ -83,8 +90,11 @@ export function useShotReferences({
     try {
       const { promptText, tiles } = await fetchShotPrompt(projectId, selectedShot.id);
       if (activePromptKey.current !== requestKey) return;
-      if (readDraft(requestKey) === undefined && externalPrompt === undefined &&
-          (selectedShot.prompt_override != null || shotDraftDescription(selectedShot))) {
+      if (
+        readDraft(requestKey) === undefined &&
+        externalPrompt === undefined &&
+        (selectedShot.prompt_override != null || shotDraftDescription(selectedShot))
+      ) {
         setPrompt(selectedShot.prompt_override ?? promptText);
       }
       setShotRefs(tiles);
@@ -94,11 +104,7 @@ export function useShotReferences({
     }
   }, [projectId, selectedShot, promptKey, externalPrompt, isAudioMode, t, activePromptKey, setPrompt, setError]);
 
-  const detachShotAsset = async (
-    assetId: string | null,
-    assetImageIdOrRefId?: string | null,
-    filePath?: string | null
-  ) => {
+  const detachShotAsset = async (assetId: string | null, assetImageIdOrRefId?: string | null, filePath?: string | null) => {
     const previousAttached = attachedRefs;
     const previousShotRefs = shotRefs;
     const previousGaps = shotGaps;
@@ -143,7 +149,9 @@ export function useShotReferences({
       } else {
         setAttachedRefs((prev) => [...prev, ref]);
       }
-    } catch (err: any) { setError(err.message || t("createBar.saveFailed")); }
+    } catch (err: any) {
+      setError(err.message || t("createBar.saveFailed"));
+    }
   };
 
   /** A reference picked in the picker: onto the open shot, or staged for a generation once. */

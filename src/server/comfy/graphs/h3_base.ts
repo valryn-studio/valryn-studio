@@ -1,4 +1,4 @@
-import { DEFAULT_DURATION_S, H3_DIM_MULTIPLE, H3_FPS, snapFrameLength } from "../dims";
+import { DEFAULT_DURATION_S, H3_DIM_MULTIPLE, H3_FPS, snapFrameLength } from "../../../media/dims";
 
 /**
  * Base graph — T2VA / I2VA / FL2VA / L2VA, all on the fl2va checkpoint.
@@ -82,7 +82,7 @@ export function buildH3BaseGraph(input: H3BaseGraphInput): Record<string, any> {
   if (width % H3_DIM_MULTIPLE !== 0 || height % H3_DIM_MULTIPLE !== 0) {
     throw new Error(
       `H3 needs dimensions that are multiples of ${H3_DIM_MULTIPLE}; got ${width}x${height}. ` +
-        "Resolve them through resolveVideoDimensions()."
+        "Resolve them through resolveVideoDimensions().",
     );
   }
   const fps = input.fps || H3_FPS;
@@ -92,8 +92,7 @@ export function buildH3BaseGraph(input: H3BaseGraphInput): Record<string, any> {
     alike; Turbo renders at its LoRA's. Steps cost close to linearly.
   */
   const steps = input.steps || (input.turbo ? H3_TURBO.fl2va.steps : H3_FULL_STEPS);
-  const seed =
-    input.seed !== undefined && input.seed !== null ? input.seed : Math.floor(Math.random() * 1000000000);
+  const seed = input.seed !== undefined && input.seed !== null ? input.seed : Math.floor(Math.random() * 1000000000);
 
   const modelFilename = input.modelFilename || "minimax_h3_fl2va_pruned_int8_convrot.safetensors";
   const clipFilename = input.clipFilename || "qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors";

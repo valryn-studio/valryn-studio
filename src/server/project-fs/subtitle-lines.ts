@@ -1,5 +1,5 @@
-import { lineUnits } from '../media/transcript';
-import type { Cue } from './media-helpers';
+import { lineUnits } from "../media/transcript";
+import type { Cue } from "./media-helpers";
 
 /*
   Subtitle lines as they fit the picture. Valryn burns subtitles with libass,
@@ -60,22 +60,27 @@ export function readableWidth(text: string, fits: number): number {
 }
 
 /** Words a Latin line or card never ends on: they belong with the words after them (an article, a preposition, a conjunction, a possessive). */
-const FUNCTION_WORDS = new Set(('a an the and or but nor so yet for of to in on at by with from into onto upon as than that if because while when where whose ' +
-  'his her its their our my your this these those which who whom').split(' '));
+const FUNCTION_WORDS = new Set(
+  (
+    "a an the and or but nor so yet for of to in on at by with from into onto upon as than that if because while when where whose " +
+    "his her its their our my your this these those which who whom"
+  ).split(" "),
+);
 
 /** The function word a run of text ends on with no mark after it ("For", "the"), or null. */
 export function danglingWord(text: string): string | null {
-  const last = text.trim().split(/\s+/).at(-1) ?? '';
+  const last = text.trim().split(/\s+/).at(-1) ?? "";
   if (/\p{P}$/u.test(last)) return null;
   return FUNCTION_WORDS.has(last.toLowerCase()) ? last : null;
 }
 
 /** Abbreviations and initials whose full stop does not end a sentence (Mr., e.g., U.S.). */
-const ABBREVIATION = /(?:^|[\s“‘(])(?:mr|mrs|ms|dr|prof|st|sr|jr|vs|etc|e\.g|i\.e|no|vol|fig|inc|ltd|co|mt|ft|approx|(?:\p{L}\.)*\p{L})\.$/iu;
+const ABBREVIATION =
+  /(?:^|[\s“‘(])(?:mr|mrs|ms|dr|prof|st|sr|jr|vs|etc|e\.g|i\.e|no|vol|fig|inc|ltd|co|mt|ft|approx|(?:\p{L}\.)*\p{L})\.$/iu;
 
 /** Whether a Latin word, with its marks, ends a sentence: a full stop that is not an abbreviation's, an ellipsis, ! or ?. */
 function latinSentenceEnd(word: string): boolean {
-  const bare = word.trim().replace(/["'”’)）\]]+$/u, '');
+  const bare = word.trim().replace(/["'”’)）\]]+$/u, "");
   if (/[!?…]$/.test(bare) || /\.\.\.$/.test(bare)) return true;
   return /[^.\s]\.$/u.test(bare) && !ABBREVIATION.test(bare);
 }
@@ -100,12 +105,12 @@ export function sentences(text: string): string[] {
     let end = at + 1;
     while (end < chars.length && (WIDE_SENTENCE.test(chars[end]) || /[.!?]/.test(chars[end]) || CLOSERS.test(chars[end]))) end++;
     if (!wide && end < chars.length && !/\s/.test(chars[end])) continue;
-    if (!wide && !latinSentenceEnd(chars.slice(from, end).join('').split(/\s+/).at(-1) ?? '')) continue;
-    found.push(chars.slice(from, end).join('').trim());
+    if (!wide && !latinSentenceEnd(chars.slice(from, end).join("").split(/\s+/).at(-1) ?? "")) continue;
+    found.push(chars.slice(from, end).join("").trim());
     from = end;
     at = end - 1;
   }
-  found.push(chars.slice(from).join('').trim());
+  found.push(chars.slice(from).join("").trim());
   return found.filter(Boolean);
 }
 
@@ -120,13 +125,14 @@ export function splitAtUnit(text: string, count: number): [string, string] | nul
   let found: number | null = null;
   for (let at = 1; at < chars.length; at++) {
     if (!(/\s/.test(chars[at - 1]) || WIDE.test(chars[at]) || WIDE.test(chars[at - 1]))) continue;
-    const rest = chars.slice(at).join('');
-    const units = lineUnits(chars.slice(0, at).join('')).length;
+    const rest = chars.slice(at).join("");
+    const units = lineUnits(chars.slice(0, at).join("")).length;
     if (units > count) break;
     if (units === count && lineUnits(rest).length === total - count && !/^\p{P}/u.test(rest.trim())) found = at;
   }
   if (found === null) return null;
-  const before = chars.slice(0, found).join('').trim(), after = chars.slice(found).join('').trim();
+  const before = chars.slice(0, found).join("").trim(),
+    after = chars.slice(found).join("").trim();
   return before && after ? [before, after] : null;
 }
 
@@ -141,9 +147,13 @@ const SENTENCE_END = /[。！？!?…][”」』’"')）]*\s*$/u;
 /** A word ending in 的 modifies what follows it: a line that ends there splits 极旧的 from 煤油灯. */
 const MODIFIER_END = /的[\s，、]*$/u;
 
-interface Atom { text: string; clause: boolean; sentence: boolean }
+interface Atom {
+  text: string;
+  clause: boolean;
+  sentence: boolean;
+}
 
-const segmenter = new Intl.Segmenter('zh', { granularity: 'word' });
+const segmenter = new Intl.Segmenter("zh", { granularity: "word" });
 
 /**
  * A text as the pieces a line may break between: words (Chinese ones from the
@@ -153,8 +163,8 @@ const segmenter = new Intl.Segmenter('zh', { granularity: 'word' });
  */
 function atoms(text: string, max: number): Atom[] {
   const words: string[] = [];
-  let opening = '';
-  let previous = '';
+  let opening = "";
+  let previous = "";
   for (const { segment } of segmenter.segment(text)) {
     const straight = segment === '"' || segment === "'";
     const opens = OPENING.test(segment) || (straight && (!previous || /\s$/.test(previous)));
@@ -164,12 +174,20 @@ function atoms(text: string, max: number): Atom[] {
     } else if (opens) opening += segment;
     // A hyphenated compound (graphics-chip) is one word: no line breaks after its hyphen.
     else if (!opening && words.length && /\p{L}[-‐]$/u.test(words[words.length - 1])) words[words.length - 1] += segment;
-    else { words.push(opening + segment); opening = ''; }
+    else {
+      words.push(opening + segment);
+      opening = "";
+    }
     previous = segment;
   }
   if (opening) words.length ? (words[words.length - 1] += opening) : words.push(opening);
-  return words.flatMap((word) => lineWidth(word.trim()) > max ? splitWord(word) : [word])
-    .map((word) => ({ text: word, clause: CLAUSE_END.test(word), sentence: SENTENCE_END.test(word) || (!WIDE.test(word) && latinSentenceEnd(word)) }));
+  return words
+    .flatMap((word) => (lineWidth(word.trim()) > max ? splitWord(word) : [word]))
+    .map((word) => ({
+      text: word,
+      clause: CLAUSE_END.test(word),
+      sentence: SENTENCE_END.test(word) || (!WIDE.test(word) && latinSentenceEnd(word)),
+    }));
 }
 
 /** A word too long for a line, as its characters, closing marks kept on the one before. */
@@ -182,7 +200,11 @@ function splitWord(word: string): string[] {
   return parts;
 }
 
-const join = (pieces: Atom[]) => pieces.map((piece) => piece.text).join('').trim();
+const join = (pieces: Atom[]) =>
+  pieces
+    .map((piece) => piece.text)
+    .join("")
+    .trim();
 /** A run's width on a line, in Chinese characters (lineWidth), so a Latin subtitle fits as many letters as the picture holds. */
 const size = (pieces: Atom[]) => lineWidth(join(pieces));
 
@@ -220,8 +242,7 @@ const LONE_CHARACTER = /^\p{Script=Han}[的了着过地得吗呢吧啊呀么嘛]
  * one-character words it most likely splits a word the dictionary does not
  * know (晕开, 才用).
  */
-const breakCost = (before: Atom, after: Atom | undefined) =>
-  (MODIFIER_END.test(before.text) ? 3 : 0) + (splitsWord(before, after) ? 4 : 0);
+const breakCost = (before: Atom, after: Atom | undefined) => (MODIFIER_END.test(before.text) ? 3 : 0) + (splitsWord(before, after) ? 4 : 0);
 /** How much worse a break after a function word reads (a line or card ending on "For" or "the"): `weight` characters. */
 const danglingCost = (before: Atom, weight: number) => (!before.clause && !before.sentence && danglingWord(before.text) ? weight : 0);
 const splitsWord = (before: Atom, after: Atom | undefined) =>
@@ -235,11 +256,18 @@ const splitsWord = (before: Atom, after: Atom | undefined) =>
 function lineBreak(pieces: Atom[], max: number, whole = false): number | null {
   const total = size(pieces);
   if (total <= max) return 0;
-  const fits = [...pieces.keys()].slice(1).filter((at) => size(pieces.slice(0, at)) <= max && size(pieces.slice(at)) <= max
-    && !(whole && splitsWord(pieces[at - 1], pieces[at])));
+  const fits = [...pieces.keys()]
+    .slice(1)
+    .filter(
+      (at) => size(pieces.slice(0, at)) <= max && size(pieces.slice(at)) <= max && !(whole && splitsWord(pieces[at - 1], pieces[at])),
+    );
   // Even lines, the top one a little longer when they cannot be equal; a clause mark wins where it leaves each line a quarter of the card.
-  return choose(pieces, unstranded(pieces, fits, least(max)), total / 4,
-    (at) => Math.abs(2 * size(pieces.slice(0, at)) - total - 0.5) + breakCost(pieces[at - 1], pieces[at]) + danglingCost(pieces[at - 1], 2));
+  return choose(
+    pieces,
+    unstranded(pieces, fits, least(max)),
+    total / 4,
+    (at) => Math.abs(2 * size(pieces.slice(0, at)) - total - 0.5) + breakCost(pieces[at - 1], pieces[at]) + danglingCost(pieces[at - 1], 2),
+  );
 }
 
 /** A card's text as one line, or two lines of at most `max` broken between words; null when it does not fit in two. */
@@ -290,8 +318,17 @@ export function breakCue(line: Cue, max: number, units?: Array<{ from: number; t
     // A subtitle that fits one card only by splitting a word is still one card when no two cards do better.
     if (!whole.length && lineBreak(rest, max) !== null) break;
     // Cards end at a sentence's or clause's end once they hold half a line, come out even, and read well inside and across the break.
-    const at = choose(rest, unstranded(rest, fits, least(max)), max / 2,
-      (at) => Math.abs(size(rest.slice(0, at)) - target) + cardCost(rest.slice(0, at), max) + breakCost(rest[at - 1], rest[at]) + danglingCost(rest[at - 1], 6)) ?? 1;
+    const at =
+      choose(
+        rest,
+        unstranded(rest, fits, least(max)),
+        max / 2,
+        (at) =>
+          Math.abs(size(rest.slice(0, at)) - target) +
+          cardCost(rest.slice(0, at), max) +
+          breakCost(rest[at - 1], rest[at]) +
+          danglingCost(rest[at - 1], 6),
+      ) ?? 1;
     cards.push(twoLines(rest.slice(0, at), max) ?? join(rest.slice(0, at)));
     rest = rest.slice(at);
   }
@@ -300,14 +337,14 @@ export function breakCue(line: Cue, max: number, units?: Array<{ from: number; t
   if (units?.length && counts.every((count) => count > 0) && counts.reduce((sum, count) => sum + count, 0) === units.length) {
     let next = 0;
     return cards.map((text, index) => {
-      const said = units.slice(next, next += counts[index]);
+      const said = units.slice(next, (next += counts[index]));
       return { start: said[0].from, end: Math.max(said[0].from, ...said.map((unit) => unit.to)), text };
     });
   }
-  const total = cards.reduce((sum, card) => sum + length(card.replace(/\n/g, '')), 0);
+  const total = cards.reduce((sum, card) => sum + length(card.replace(/\n/g, "")), 0);
   let at = line.start;
   return cards.map((text) => {
-    const span = ((line.end - line.start) * length(text.replace(/\n/g, ''))) / total;
+    const span = ((line.end - line.start) * length(text.replace(/\n/g, ""))) / total;
     const cue = { start: at, end: at + span, text };
     at += span;
     return cue;

@@ -4,10 +4,10 @@ import crypto from "crypto";
 import { migrate } from "../src/server/db/migrate";
 import { vi } from "vitest";
 import { createProject, generationOf, writeProjectMedia, trashFile } from "./helpers/project";
-import { getShot, setPinnedTake } from "../src/server/db/accessors/shots";
+import { getShot, setPinnedTake } from "../src/server/project/shots";
 import { projectModel } from "../src/server/project-fs/model";
-import { createScene } from "../src/server/db/accessors/scenes";
-import { createShot } from "../src/server/db/accessors/shots";
+import { createScene } from "../src/server/project/scenes";
+import { createShot } from "../src/server/project/shots";
 
 /**
  * Trashing a take must not leave a shot pointing at it: the pin in shot.json

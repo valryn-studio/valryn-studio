@@ -4,14 +4,18 @@ import { JobQueueWorker } from "../src/server/queue/worker";
 import { readLog } from "../src/server/logs";
 import fs from "fs";
 import path from "path";
-import Database from 'better-sqlite3';
+import Database from "better-sqlite3";
 
 let activityDb: Database.Database;
 vi.mock("../src/server/db/connection", () => ({ getDb: () => activityDb }));
 beforeEach(() => {
   activityDb = new Database(":memory:");
   activityDb.exec(fs.readFileSync(path.resolve("src/server/db/schema.sql"), "utf8"));
-  activityDb.prepare("INSERT INTO project_roots (project_id, absolute_path, name, last_opened_at) VALUES ('p1', 'registration-only-p1', 'Test', 'now')").run();
+  activityDb
+    .prepare(
+      "INSERT INTO project_roots (project_id, absolute_path, name, last_opened_at) VALUES ('p1', 'registration-only-p1', 'Test', 'now')",
+    )
+    .run();
 });
 afterEach(() => activityDb.close());
 
@@ -22,21 +26,23 @@ import {
   BILLED_CPU_CORES,
   BILLED_MEMORY_GIB,
   BILLED_RATE_PER_SECOND,
-  costBreakdown,
+  costBreakdownOnGpu,
   costOf,
   CPU_RATE_PER_CORE_SECOND,
   CPU_RATE_PER_SECOND,
-  formatUsd,
   GPU_RATE_PER_SECOND,
   MEMORY_RATE_PER_GIB_SECOND,
   MEMORY_RATE_PER_SECOND,
   SCALEDOWN_WINDOW_S,
+} from "../src/server/cost";
+import { formatUsd } from "../src/providers/money";
+import {
   estimateFalImageCost,
   estimateFalVideoCost,
   resolveFalVideoResolution,
   falH3ResolutionParam,
   resolveFalImageResolution,
-} from "../src/server/cost";
+} from "../src/providers/fal-cost";
 
 /**
  * Cost is three log lines, not a screen.
@@ -60,10 +66,7 @@ describe("cost lines", () => {
   it("prices CPU and memory from the published rates and the measured usage", () => {
     expect(CPU_RATE_PER_SECOND).toBeCloseTo(BILLED_CPU_CORES * CPU_RATE_PER_CORE_SECOND, 10);
     expect(MEMORY_RATE_PER_SECOND).toBeCloseTo(BILLED_MEMORY_GIB * MEMORY_RATE_PER_GIB_SECOND, 10);
-    expect(BILLED_RATE_PER_SECOND).toBeCloseTo(
-      GPU_RATE_PER_SECOND + CPU_RATE_PER_SECOND + MEMORY_RATE_PER_SECOND,
-      10
-    );
+    expect(BILLED_RATE_PER_SECOND).toBeCloseTo(GPU_RATE_PER_SECOND + CPU_RATE_PER_SECOND + MEMORY_RATE_PER_SECOND, 10);
 
     // Modal bills max(reserved, used), and the GPU class reserves the default
     // floor - 0.125 cores, 128 MiB - so every one of these seconds bills usage.
@@ -72,8 +75,8 @@ describe("cost lines", () => {
   });
 
   it("shows all three components in the breakdown, so each can be checked", () => {
-    const line = costBreakdown(212.7);
-    expect(line).toBe("212.7s x $0.000992/s (GPU $0.000842 + CPU $0.000031 + RAM $0.000119)");
+    const line = costBreakdownOnGpu(212.7);
+    expect(line).toBe("212.7s x $0.000992/s (RTX PRO 6000 $0.000842 + CPU $0.000031 + RAM $0.000119)");
   });
 
   it("keeps every rate at Modal's published figure", () => {
@@ -125,7 +128,12 @@ describe("cost lines", () => {
   describe("what the worker actually writes when a job ends", () => {
     // Cost assertions never start a poller that could open the user's database.
     const costWorker = new JobQueueWorker(false) as any;
-    const videoJob = { id: "job-abc", type: "video_generate", project_id: "p1", params_json: JSON.stringify({ duration_s: 5, routing: { provider: "local" } }) } as any;
+    const videoJob = {
+      id: "job-abc",
+      type: "video_generate",
+      project_id: "p1",
+      params_json: JSON.stringify({ duration_s: 5, routing: { provider: "local" } }),
+    } as any;
 
     /*
       `billed` is the JOB, not the backend.
@@ -138,11 +146,7 @@ describe("cost lines", () => {
       container. The two are set separately here so the test can put them in
       exactly that disagreement.
     */
-    function runFinish(
-      billed: boolean,
-      status: "done" | "canceled" = "done",
-      job: any = videoJob
-    ) {
+    function runFinish(billed: boolean, status: "done" | "canceled" = "done", job: any = videoJob) {
       const worker = costWorker;
       resetActivityEvents();
       worker.billing = true;
@@ -151,11 +155,13 @@ describe("cost lines", () => {
       // The idle clock is worker state that outlives one call, so it is cleared
       // here rather than inherited from whichever test ran before this one.
       worker.idleStartedAt = null;
-      const db = new Database(':memory:');
-      db.exec('CREATE TABLE jobs (id TEXT PRIMARY KEY, status TEXT, progress REAL, finished_at TEXT, exec_ms INTEGER, cost_usd REAL, cost_basis TEXT, remote_id TEXT)');
+      const db = new Database(":memory:");
+      db.exec(
+        "CREATE TABLE jobs (id TEXT PRIMARY KEY, status TEXT, progress REAL, finished_at TEXT, exec_ms INTEGER, cost_usd REAL, cost_basis TEXT, remote_id TEXT)",
+      );
       db.prepare("INSERT INTO jobs(id,status) VALUES(?,'running')").run(job.id);
       worker.finishJob(db, job, status);
-      expect(db.prepare('SELECT status FROM jobs WHERE id=?').get(job.id)).toEqual({status});
+      expect(db.prepare("SELECT status FROM jobs WHERE id=?").get(job.id)).toEqual({ status });
       db.close();
       if (worker.idleTimer) {
         clearTimeout(worker.idleTimer);
@@ -172,7 +178,15 @@ describe("cost lines", () => {
       expect(written).toHaveLength(1);
       const [entry] = written;
       expect(entry.source).toBe("cost");
-      expect(entry.cost).toMatchObject({ system: "fal", kind: "video", status: "done", usd: 0.3, basis: "estimated", job_id: "job-abc", clip_s: 5 });
+      expect(entry.cost).toMatchObject({
+        system: "fal",
+        kind: "video",
+        status: "done",
+        usd: 0.3,
+        basis: "estimated",
+        job_id: "job-abc",
+        clip_s: 5,
+      });
       // Total, clip length, and cost per second of video in the headline.
       expect(entry.message).toBe("Video · $0.300 · 5s clip · $0.060/s");
     });
@@ -184,12 +198,15 @@ describe("cost lines", () => {
       worker.currentJobBilled = true;
       worker.currentJobStartedMs = Date.now() - 5_000;
       worker.idleStartedAt = null;
-      const db = new Database(':memory:');
-      db.exec('CREATE TABLE jobs (id TEXT PRIMARY KEY, status TEXT, progress REAL, finished_at TEXT, exec_ms INTEGER, remote_id TEXT)');
+      const db = new Database(":memory:");
+      db.exec("CREATE TABLE jobs (id TEXT PRIMARY KEY, status TEXT, progress REAL, finished_at TEXT, exec_ms INTEGER, remote_id TEXT)");
       db.prepare("INSERT INTO jobs(id,status,remote_id) VALUES(?,'running','fc-01M37X6C9D')").run(videoJob.id);
       worker.finishJob(db, { ...videoJob, remote_id: null }, "done");
       db.close();
-      if (worker.idleTimer) { clearTimeout(worker.idleTimer); worker.idleTimer = null; }
+      if (worker.idleTimer) {
+        clearTimeout(worker.idleTimer);
+        worker.idleTimer = null;
+      }
       expect(readLog({ limit: 5 })[0].cost?.request_id).toBe("fc-01M37X6C9D");
     });
 
@@ -198,7 +215,14 @@ describe("cost lines", () => {
       expect(written).toHaveLength(1);
       expect(written[0].source).toBe("cost");
       // Free is a measured $0, not an unknown price.
-      expect(written[0].cost).toMatchObject({ system: "local", kind: "video", status: "done", usd: 0, basis: "measured", job_id: videoJob.id });
+      expect(written[0].cost).toMatchObject({
+        system: "local",
+        kind: "video",
+        status: "done",
+        usd: 0,
+        basis: "measured",
+        job_id: videoJob.id,
+      });
     });
 
     it("records the ComfyUI prompt ID for a local generation after submission", () => {
@@ -209,12 +233,15 @@ describe("cost lines", () => {
       worker.currentJobFalCost = null;
       worker.currentJobStartedMs = Date.now() - 5_000;
       worker.idleStartedAt = null;
-      const db = new Database(':memory:');
-      db.exec('CREATE TABLE jobs (id TEXT PRIMARY KEY, status TEXT, progress REAL, finished_at TEXT, exec_ms INTEGER, remote_id TEXT)');
+      const db = new Database(":memory:");
+      db.exec("CREATE TABLE jobs (id TEXT PRIMARY KEY, status TEXT, progress REAL, finished_at TEXT, exec_ms INTEGER, remote_id TEXT)");
       db.prepare("INSERT INTO jobs(id,status,remote_id) VALUES(?,'running','comfy-prompt-123')").run(videoJob.id);
       worker.finishJob(db, { ...videoJob, remote_id: null }, "done");
       db.close();
-      if (worker.idleTimer) { clearTimeout(worker.idleTimer); worker.idleTimer = null; }
+      if (worker.idleTimer) {
+        clearTimeout(worker.idleTimer);
+        worker.idleTimer = null;
+      }
       expect(readLog({ limit: 5 })[0].cost?.request_id).toBe("comfy-prompt-123");
     });
 
@@ -261,12 +288,14 @@ describe("cost lines", () => {
       worker.billing = false;
       worker.currentJobBilled = false;
       worker.currentJobFalCost = {
-        usd: 0.30,
+        usd: 0.3,
         details: "minimax/h3/reference-to-video (5.0s @ $0.060/s (768P))",
       };
       const falJob = { id: "fal-job-1", type: "video_generate", project_id: "p1", params_json: JSON.stringify({ duration_s: 4.8 }) } as any;
-      const db = new Database(':memory:');
-      db.exec('CREATE TABLE jobs (id TEXT PRIMARY KEY, status TEXT, progress REAL, finished_at TEXT, exec_ms INTEGER, cost_usd REAL, cost_basis TEXT)');
+      const db = new Database(":memory:");
+      db.exec(
+        "CREATE TABLE jobs (id TEXT PRIMARY KEY, status TEXT, progress REAL, finished_at TEXT, exec_ms INTEGER, cost_usd REAL, cost_basis TEXT)",
+      );
       db.prepare("INSERT INTO jobs(id,status) VALUES(?,'running')").run(falJob.id);
       worker.finishJob(db, falJob, "done");
       db.close();
@@ -283,26 +312,26 @@ describe("cost lines", () => {
   });
 
   describe("FAL pricing and estimation", () => {
-    it("prices GPT Image 2.5 Sunburst from the canonical table and treats one reference image as a floor", () => {
+    it("prices GPT Image 2.6 Sunburst from the canonical table and treats one reference image as a floor", () => {
       const low1080 = estimateFalImageCost({ resolution: "1080p", quality: "low" });
-      expect(low1080.totalUsd).toBe(0.0045);
-      expect(low1080.breakdown).toContain("$0.00441 published canonical cost");
+      expect(low1080.totalUsd).toBe(0.0186);
+      expect(low1080.breakdown).toContain("1920x1072 low: $0.01851 published canonical cost");
       expect(low1080.provenance.verified).toBe(true);
 
       const med1080 = estimateFalImageCost({ resolution: "1080p", quality: "medium" });
-      expect(med1080.totalUsd).toBe(0.0103);
+      expect(med1080.totalUsd).toBe(0.0314);
       expect(med1080.provenance.verified).toBe(true);
 
       const high1080 = estimateFalImageCost({ resolution: "1080p", quality: "high" });
-      expect(high1080.totalUsd).toBe(0.0396);
+      expect(high1080.totalUsd).toBe(0.0395);
       expect(high1080.provenance.verified).toBe(true);
 
       const low2k = estimateFalImageCost({ resolution: "2K", quality: "low" });
-      expect(low2k.totalUsd).toBe(0.0062);
+      expect(low2k.totalUsd).toBe(0.0259);
       expect(low2k.provenance.verified).toBe(true);
 
       const withRef = estimateFalImageCost({ resolution: "1080p", quality: "low", referenceCount: 1 });
-      expect(withRef.totalUsd).toBe(0.0045);
+      expect(withRef.totalUsd).toBe(0.0186);
       // FAL's edit table prices output only; the input image's tokens are extra.
       expect(withRef.breakdown).toContain("plus the input image's tokens");
       expect(withRef.excludedCharges).toEqual(["input image tokens"]);
@@ -321,10 +350,8 @@ describe("cost lines", () => {
         resolution: "768P",
         referenceCount: 4,
       });
-      expect(ref768.totalUsd).toBe(0.30);
-      expect(ref768.breakdown).toBe(
-        "5s x $0.060000/s @ 768p (rates as of 2026-10-11) + 0 image refs beyond 5 free x $0.080"
-      );
+      expect(ref768.totalUsd).toBe(0.3);
+      expect(ref768.breakdown).toBe("5s x $0.060000/s @ 768p (rates as of 2026-10-11) + 0 image refs beyond 5 free x $0.080");
       expect(ref768.provenance.retrievalDate).toBe("2026-10-11");
       expect(ref768.provenance.verified).toBe(true);
 
@@ -335,9 +362,7 @@ describe("cost lines", () => {
         referenceCount: 5,
       });
       expect(ref2k.totalUsd).toBe(0.65);
-      expect(ref2k.breakdown).toBe(
-        "5s x $0.130000/s @ 2K (rates as of 2026-10-11) + 0 image refs beyond 5 free x $0.080"
-      );
+      expect(ref2k.breakdown).toBe("5s x $0.130000/s @ 2K (rates as of 2026-10-11) + 0 image refs beyond 5 free x $0.080");
       expect(ref2k.provenance.verified).toBe(true);
 
       // 7 references: 5 free + 2 extra @ $0.08 = $0.16 + $0.30 = $0.46
@@ -348,9 +373,7 @@ describe("cost lines", () => {
         referenceCount: 7,
       });
       expect(refExtra.totalUsd).toBe(0.46);
-      expect(refExtra.breakdown).toBe(
-        "5s x $0.060000/s @ 768p (rates as of 2026-10-11) + 2 image refs beyond 5 free x $0.080"
-      );
+      expect(refExtra.breakdown).toBe("5s x $0.060000/s @ 768p (rates as of 2026-10-11) + 2 image refs beyond 5 free x $0.080");
     });
 
     it("prices MiniMax H3 image-to-video and text-to-video at their published 768p and 2K rates", () => {
@@ -397,8 +420,8 @@ describe("cost lines", () => {
         resolution: resolveFalImageResolution("720p"),
         quality: "low",
       });
-      expect(at720p.totalUsd).toBe(0.0045);
-      expect(at720p.breakdown).toContain("1920x1080");
+      expect(at720p.totalUsd).toBe(0.0186);
+      expect(at720p.breakdown).toContain("1920x1072");
     });
   });
 });

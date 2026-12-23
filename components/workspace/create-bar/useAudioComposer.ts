@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { AUDIO_GENERATION } from "@/src/server/providers/fixtures";
+import { AUDIO_GENERATION } from "@/src/providers/fixtures";
 import { replaceVoiceTraitLead, voiceTraitLead, type VoiceAge, type VoiceSex } from "@/src/prompt/voice-traits";
 import type { AudioCreateKind } from "./AudioSettingsPopover";
 import { kindDuration, reusedDuration, reusedVoice, sfxDuration, type AudioTrigger, type SourceTake, type VoiceLanguage } from "./audio";
@@ -17,7 +17,7 @@ import { kindDuration, reusedDuration, reusedVoice, sfxDuration, type AudioTrigg
  */
 export function useAudioComposer(
   trigger: AudioTrigger | null | undefined,
-  selectedAsset: { id: string; kind?: string | null } | null | undefined
+  selectedAsset: { id: string; kind?: string | null } | null | undefined,
 ) {
   const [audioKind, setAudioKind] = useState<AudioCreateKind>("speech");
   const [audioDuration, setAudioDuration] = useState<number>(AUDIO_GENERATION.music.defaultDuration);
@@ -82,9 +82,29 @@ export function useAudioComposer(
   };
 
   return {
-    audioKind, audioDuration, setAudioDuration, audioSeed, setAudioSeed, audioLyrics, setAudioLyrics,
-    audioInstrumental, setAudioInstrumental, audioSource, showTakePicker, setShowTakePicker,
-    speakerId, setSpeakerId, voiceName, setVoiceName, voiceLanguage, voiceSex, setVoiceSex, voiceAge, setVoiceAge,
-    changeKind, changeSource, changeVoiceTraits,
+    audioKind,
+    audioDuration,
+    setAudioDuration,
+    audioSeed,
+    setAudioSeed,
+    audioLyrics,
+    setAudioLyrics,
+    audioInstrumental,
+    setAudioInstrumental,
+    audioSource,
+    showTakePicker,
+    setShowTakePicker,
+    speakerId,
+    setSpeakerId,
+    voiceName,
+    setVoiceName,
+    voiceLanguage,
+    voiceSex,
+    setVoiceSex,
+    voiceAge,
+    setVoiceAge,
+    changeKind,
+    changeSource,
+    changeVoiceTraits,
   };
 }

@@ -9,5 +9,10 @@ export type SharePreset = keyof typeof SHARE_PRESETS;
 
 /** Each platform's own name, as it writes it. */
 export const SHARE_PRESET_NAMES: Record<SharePreset, string> = {
-  wechat: 'WeChat', signal: 'Signal', email: 'Email', messenger: 'Messenger', whatsapp: 'WhatsApp', discord: 'Discord',
+  wechat: "WeChat",
+  signal: "Signal",
+  email: "Email",
+  messenger: "Messenger",
+  whatsapp: "WhatsApp",
+  discord: "Discord",
 };

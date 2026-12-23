@@ -7,12 +7,40 @@ import {
 } from "../components/ui/picker-selection";
 
 describe("UnifiedMediaPicker selection behavior across search/category changes", () => {
-  type TestItem = { id: string; kind: "image" | "video"; name: string; url: string; filePath: string; created_at: string; };
+  type TestItem = { id: string; kind: "image" | "video"; name: string; url: string; filePath: string; created_at: string };
 
-  const itemA: TestItem = { id: "item-a", kind: "image" as const, name: "Hero Character", url: "/a.png", filePath: "/data/a.png", created_at: "2026-09-01" };
-  const itemB: TestItem = { id: "item-b", kind: "image" as const, name: "Villain Character", url: "/b.png", filePath: "/data/b.png", created_at: "2026-09-02" };
-  const itemC: TestItem = { id: "item-c", kind: "video" as const, name: "City Background", url: "/c.mp4", filePath: "/data/c.mp4", created_at: "2026-09-03" };
-  const itemD: TestItem = { id: "item-d", kind: "video" as const, name: "Forest Background", url: "/d.mp4", filePath: "/data/d.mp4", created_at: "2026-09-04" };
+  const itemA: TestItem = {
+    id: "item-a",
+    kind: "image" as const,
+    name: "Hero Character",
+    url: "/a.png",
+    filePath: "/data/a.png",
+    created_at: "2026-09-01",
+  };
+  const itemB: TestItem = {
+    id: "item-b",
+    kind: "image" as const,
+    name: "Villain Character",
+    url: "/b.png",
+    filePath: "/data/b.png",
+    created_at: "2026-09-02",
+  };
+  const itemC: TestItem = {
+    id: "item-c",
+    kind: "video" as const,
+    name: "City Background",
+    url: "/c.mp4",
+    filePath: "/data/c.mp4",
+    created_at: "2026-09-03",
+  };
+  const itemD: TestItem = {
+    id: "item-d",
+    kind: "video" as const,
+    name: "Forest Background",
+    url: "/d.mp4",
+    filePath: "/data/d.mp4",
+    created_at: "2026-09-04",
+  };
 
   it("retains exact selection when search query changes and selected item is not in search results", () => {
     // 1. Initial state: items A and B are visible in "characters" category.

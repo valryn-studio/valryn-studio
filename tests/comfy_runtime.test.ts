@@ -6,9 +6,7 @@ import path from "node:path";
 import { migrate } from "../src/server/db/migrate";
 import { listModelPacks } from "../src/server/ops/models";
 import { ComfyClient } from "../src/server/comfy/client";
-import {
-  bundledPins, clearRuntimeCache, customNodeModule, localRuntime, modalPins, modalRuntime,
-} from "../src/server/comfy/runtime";
+import { bundledPins, clearRuntimeCache, customNodeModule, localRuntime, modalPins, modalRuntime } from "../src/server/comfy/runtime";
 import { installRoot } from "../src/server/install-root";
 
 /*
@@ -61,7 +59,12 @@ describe("local runtime", () => {
       expect(row.installed).toBe(pin.name === "ComfyUI-MMAudio");
     }
     // A node Valryn does not pin is still listed as loaded, unpinned.
-    expect(runtime.nodes.find((node) => node.name === "ComfyUI-Extra")).toEqual({ name: "ComfyUI-Extra", repo: null, pinned_revision: null, installed: true });
+    expect(runtime.nodes.find((node) => node.name === "ComfyUI-Extra")).toEqual({
+      name: "ComfyUI-Extra",
+      repo: null,
+      pinned_revision: null,
+      installed: true,
+    });
   });
 
   it("claims no pin for a ComfyUI the user installed", async () => {
@@ -114,11 +117,14 @@ describe("Modal runtime", () => {
     const dir = await fsp.mkdtemp(path.join(os.tmpdir(), "valryn-runtime-"));
     try {
       const file = path.join(dir, "config.py");
-      await fsp.writeFile(file, [
-        'COMFY_COMMIT = "abc1234def5678"',
-        'FOO_NODE_REPO = "https://github.com/someone/ComfyUI-Foo"',
-        'FOO_NODE_COMMIT = "1111111111111111111111111111111111111111"',
-      ].join("\n"));
+      await fsp.writeFile(
+        file,
+        [
+          'COMFY_COMMIT = "abc1234def5678"',
+          'FOO_NODE_REPO = "https://github.com/someone/ComfyUI-Foo"',
+          'FOO_NODE_COMMIT = "1111111111111111111111111111111111111111"',
+        ].join("\n"),
+      );
       expect(modalPins(file)).toEqual({
         commit: "abc1234def5678",
         nodes: [{ name: "ComfyUI-Foo", repo: "someone/ComfyUI-Foo", pinned_revision: "1111111111111111111111111111111111111111" }],
@@ -167,14 +173,24 @@ describe("list_model_packs runtime", () => {
     db.prepare(
       "INSERT INTO backends (id, name, kind, url, is_active) VALUES ('m', 'Modal', 'modal', 'https://example-ws--valryn-studio-proxy.modal.run', 1)",
     ).run();
-    const fetch = vi.spyOn(globalThis, "fetch").mockImplementation((async () => new Response(JSON.stringify({
-      ok: true,
-      models: [],
-      boot_record: { recorded_at: "2026-11-01T10:00:00Z", comfyui_version: "0.39.1", nodes: ["KSampler"] },
-    }), { status: 200 })) as never);
+    const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(
+      (async () =>
+        new Response(
+          JSON.stringify({
+            ok: true,
+            models: [],
+            boot_record: { recorded_at: "2026-11-01T10:00:00Z", comfyui_version: "0.39.1", nodes: ["KSampler"] },
+          }),
+          { status: 200 },
+        )) as never,
+    );
     const objectInfo = vi.spyOn(ComfyClient.prototype, "getObjectInfo");
     const report = await listModelPacks.run({}, ctx());
-    expect(report.runtime).toMatchObject({ source: "boot_record", measured_at: "2026-11-01T10:00:00Z", version: { measured: "0.39.1", pinned_by: "deployment" } });
+    expect(report.runtime).toMatchObject({
+      source: "boot_record",
+      measured_at: "2026-11-01T10:00:00Z",
+      version: { measured: "0.39.1", pinned_by: "deployment" },
+    });
     // Only the CPU status endpoint was asked; the GPU endpoint never was.
     expect(fetch).toHaveBeenCalledTimes(1);
     expect(String(fetch.mock.calls[0][0])).toMatch(/\/status$/);

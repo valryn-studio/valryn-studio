@@ -9,74 +9,205 @@ export type CueKind = "music" | "narration" | "dialogue" | "effects";
 export type Voice = "original" | "clean" | "effects";
 
 export interface EditItem {
-  id?: string; shot?: string; take?: string; in_s?: number; out_s?: number; speed?: number; freeze_s?: number; dissolve_s?: number; gain_db?: number; mute?: boolean; voice?: Voice; grade?: Grade;
+  id?: string;
+  shot?: string;
+  take?: string;
+  in_s?: number;
+  out_s?: number;
+  speed?: number;
+  freeze_s?: number;
+  dissolve_s?: number;
+  gain_db?: number;
+  mute?: boolean;
+  voice?: Voice;
+  grade?: Grade;
+  camera?: Camera;
   backdrop?: { color: string } | { image: string };
-  image?: string; title?: string; subtitle?: string; duration_s?: number;
+  image?: string;
+  title?: string;
+  subtitle?: string;
+  duration_s?: number;
 }
 
 export type Bus = "dialogue" | "narration" | "effects" | "music";
 
 /** How a clip's sound is mixed: its bus, the file played, its measured loudness, its level to the bus target, and the gain in all. */
-export interface ClipSound { bus: Bus; path: string; clean_path: string | null; effects_path: string | null; measured_lufs: number | null; level_db: number; gain_db: number }
+export interface ClipSound {
+  bus: Bus;
+  path: string;
+  clean_path: string | null;
+  effects_path: string | null;
+  measured_lufs: number | null;
+  level_db: number;
+  gain_db: number;
+}
 
 export interface TimelineItem {
-  index: number; item_id: string | null; kind: "shot" | "image" | "title"; label: string;
-  shot_id: string | null; scene_id: string | null; path: string | null;
-  start_s: number; duration_s: number; dissolve_s: number; source_s: number | null; edit: EditItem;
+  index: number;
+  item_id: string | null;
+  kind: "shot" | "image" | "title";
+  label: string;
+  shot_id: string | null;
+  scene_id: string | null;
+  path: string | null;
+  start_s: number;
+  duration_s: number;
+  dissolve_s: number;
+  source_s: number | null;
+  edit: EditItem;
   sound: ClipSound | null;
   /** Its compiled grade's hash (the film's and its own), or null when ungraded. */
   lut: string | null;
+  /** The camera finish it gets (the film's, or its own in its place), or null. */
+  camera: { preset: string; strength: number } | null;
   /** Its take's newest cutout, or null. */
   cutout: string | null;
 }
 
 /** A colour grade as cut.json holds it (src/server/project-fs/format.ts gradeSchema). */
 export interface Grade {
-  look?: string | null; look_strength?: number; match?: true; lut?: string | null;
-  exposure?: number; contrast?: number; saturation?: number; temperature?: number; tint?: number; highlights?: number; shadows?: number;
-  lift?: [number, number, number]; gamma?: [number, number, number]; gain?: [number, number, number];
+  look?: string | null;
+  look_strength?: number;
+  match?: true;
+  lut?: string | null;
+  exposure?: number;
+  contrast?: number;
+  saturation?: number;
+  temperature?: number;
+  tint?: number;
+  highlights?: number;
+  shadows?: number;
+  lift?: [number, number, number];
+  gamma?: [number, number, number];
+  gain?: [number, number, number];
 }
 
-export interface TimelineScene { scene_id: string; number: number; name: string; start_s: number; duration_s: number; skipped: boolean; shots: number }
+/** A camera finish as cut.json holds it (src/server/project-fs/format.ts cameraSchema); an item's null preset turns the film's off for it. */
+export interface Camera {
+  preset: string | null;
+  strength?: number;
+}
+
+export interface TimelineScene {
+  scene_id: string;
+  number: number;
+  name: string;
+  start_s: number;
+  duration_s: number;
+  skipped: boolean;
+  shots: number;
+}
 
 export interface TimelineCue {
-  id: string; kind: CueKind; path: string; start_s: number; in_s?: number; duration_s?: number; gain_db?: number; fade_in_s?: number; fade_out_s?: number; note?: string;
+  id: string;
+  kind: CueKind;
+  path: string;
+  start_s: number;
+  in_s?: number;
+  duration_s?: number;
+  gain_db?: number;
+  fade_in_s?: number;
+  fade_out_s?: number;
+  note?: string;
   voice?: Voice;
   /** The one language whose version plays it; without one, every version does. */
   language?: string;
-  play_s: number; file_duration_s: number | null; sound: ClipSound;
+  play_s: number;
+  file_duration_s: number | null;
+  sound: ClipSound;
   /** The level and fades the render mixes it at. */
   mix: { gain_db: number; fade_in_s: number; fade_out_s: number };
 }
 
 export interface LayerClip {
-  id: string; track: LayerTrack; path: string; kind: "video" | "image"; has_alpha: boolean;
-  start_s: number; in_s?: number; duration_s?: number; x?: number; y?: number; scale?: number; fit?: "contain" | "cover"; opacity?: number;
-  fade_in_s?: number; fade_out_s?: number; note?: string; play_s: number; file_duration_s: number | null;
+  id: string;
+  track: LayerTrack;
+  path: string;
+  kind: "video" | "image";
+  has_alpha: boolean;
+  start_s: number;
+  in_s?: number;
+  duration_s?: number;
+  x?: number;
+  y?: number;
+  scale?: number;
+  fit?: "contain" | "cover";
+  opacity?: number;
+  fade_in_s?: number;
+  fade_out_s?: number;
+  note?: string;
+  play_s: number;
+  file_duration_s: number | null;
 }
 
 /** The two tracks over the picture, in drawing order (src/server/project-fs/format.ts LAYER_TRACKS). */
 export type LayerTrack = "overlay" | "graphics";
-export interface TimelineLayer { id: LayerTrack; name: string; clips: LayerClip[] }
-export interface SubtitleLine { start: number; end: number; text: string; index: number }
-export interface SubtitleStyle { font?: string; size: number; color: string; outline: number; position: "bottom" | "top"; margin_v: number; max_chars?: number }
+export interface TimelineLayer {
+  id: LayerTrack;
+  name: string;
+  clips: LayerClip[];
+}
+export interface SubtitleLine {
+  start: number;
+  end: number;
+  text: string;
+  index: number;
+}
+export interface SubtitleStyle {
+  font?: string;
+  size: number;
+  color: string;
+  outline: number;
+  position: "bottom" | "top";
+  margin_v: number;
+  max_chars?: number;
+}
 
 export interface Timeline {
   /** The version shown, and every language the film comes out in, the main one first; null and empty in a film without languages. */
-  language: string | null; languages: string[];
-  has_cut_file: boolean; fps: number; total_s: number; items: TimelineItem[]; scenes: TimelineScene[]; cues: TimelineCue[]; layers: TimelineLayer[];
-  missing_shots: Array<{ shot_id: string; label: string }>; issues: Array<{ cue_id?: string; clip_id?: string; item_id?: string; message: string }>;
-  mix: { lufs: number; profile: string | null; lufs_range: { min: number; max: number }; true_peak_dbtp: number; buses: Record<Bus, number>;
-    profiles: Array<{ name: string; label: string; lufs: number }>; bus_targets: Record<Bus, number> };
+  language: string | null;
+  languages: string[];
+  has_cut_file: boolean;
+  fps: number;
+  total_s: number;
+  items: TimelineItem[];
+  scenes: TimelineScene[];
+  cues: TimelineCue[];
+  layers: TimelineLayer[];
+  missing_shots: Array<{ shot_id: string; label: string }>;
+  issues: Array<{ cue_id?: string; clip_id?: string; item_id?: string; message: string }>;
+  mix: {
+    lufs: number;
+    profile: string | null;
+    lufs_range: { min: number; max: number };
+    true_peak_dbtp: number;
+    buses: Record<Bus, number>;
+    profiles: Array<{ name: string; label: string; lufs: number }>;
+    bus_targets: Record<Bus, number>;
+  };
   grade: Grade | null;
   looks: Array<{ id: string; label: string }>;
-  subtitles: { path: string; lines: SubtitleLine[]; past_end: number; style: SubtitleStyle; burn: boolean; soft: boolean; issues: Array<{ index: number; message: string }> } | null;
+  camera: Camera | null;
+  cameras: Array<{ id: string; label: string }>;
+  subtitles: {
+    path: string;
+    lines: SubtitleLine[];
+    past_end: number;
+    style: SubtitleStyle;
+    burn: boolean;
+    soft: boolean;
+    issues: Array<{ index: number; message: string }>;
+  } | null;
   subtitle_issue: string | null;
 }
 
 /** A language by its own name: English, 中文. */
 export function languageLabel(tag: string): string {
-  try { return new Intl.DisplayNames([tag], { type: "language" }).of(tag) ?? tag; } catch { return tag; }
+  try {
+    return new Intl.DisplayNames([tag], { type: "language" }).of(tag) ?? tag;
+  } catch {
+    return tag;
+  }
 }
 
 /** Whether the film comes out in more than one language. */
@@ -103,7 +234,11 @@ export type Selection =
   | { kind: "subtitle"; index: number }
   | null;
 
-export interface SelectedParts { items: string[]; cues: string[]; clips: string[] }
+export interface SelectedParts {
+  items: string[];
+  cues: string[];
+  clips: string[];
+}
 
 /** The items, cues and layer clips a selection holds (none for a scene or subtitle line). */
 export function selectedParts(selection: Selection): SelectedParts {
@@ -125,27 +260,33 @@ export function fromParts(parts: SelectedParts): Selection {
 
 /** `next` added to `current`, or taken out of it when all of it is in already: what Ctrl- or Shift-click does. */
 export function toggleSelection(current: Selection, next: Selection): Selection {
-  const have = selectedParts(current), add = selectedParts(next);
+  const have = selectedParts(current),
+    add = selectedParts(next);
   const keys = ["items", "cues", "clips"] as const;
   if (keys.every((key) => !add[key].length)) return current;
   const removing = keys.every((key) => add[key].every((id) => have[key].includes(id)));
-  const merged = (key: typeof keys[number]) => removing ? have[key].filter((id) => !add[key].includes(id)) : [...have[key], ...add[key].filter((id) => !have[key].includes(id))];
+  const merged = (key: (typeof keys)[number]) =>
+    removing ? have[key].filter((id) => !add[key].includes(id)) : [...have[key], ...add[key].filter((id) => !have[key].includes(id))];
   return fromParts({ items: merged("items"), cues: merged("cues"), clips: merged("clips") });
 }
 
 /** Clips of one track that overlap, each in the first lane free at its start, as CapCut stacks them: each id's lane, and how many lanes. */
-export function lanesOf<T extends { id: string; start_s: number; play_s: number }>(clips: T[]): { lane: Map<string, number>; count: number } {
+export function lanesOf<T extends { id: string; start_s: number; play_s: number }>(
+  clips: T[],
+): { lane: Map<string, number>; count: number } {
   const ends: number[] = [];
   const lane = new Map<string, number>();
   for (const clip of [...clips].sort((x, y) => x.start_s - y.start_s)) {
     let index = ends.findIndex((end) => end <= clip.start_s + 1e-6);
-    if (index < 0) { index = ends.length; ends.push(0); }
+    if (index < 0) {
+      index = ends.length;
+      ends.push(0);
+    }
     ends[index] = clip.start_s + clip.play_s;
     lane.set(clip.id, index);
   }
   return { lane, count: Math.max(1, ends.length) };
 }
-
 
 /** A time snapped to the film's frames (`timeline.fps`). */
 export const snapFrame = (seconds: number, fps: number) => Math.round(seconds * fps) / fps;
@@ -172,7 +313,9 @@ export function parseClock(text: string): number | null {
 export function fileLabel(relative: string) {
   const parts = relative.split("/");
   const file = parts[parts.length - 1].replace(/\.[^.]+$/, "");
-  const owner = ["audio", "takes", "images", "videos", "storyboards"].includes(parts[parts.length - 2]) ? parts[parts.length - 3] : parts[parts.length - 2];
+  const owner = ["audio", "takes", "images", "videos", "storyboards"].includes(parts[parts.length - 2])
+    ? parts[parts.length - 3]
+    : parts[parts.length - 2];
   return owner ? `${owner} · ${file}` : file;
 }
 

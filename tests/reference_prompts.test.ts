@@ -2,11 +2,20 @@ import { describe, it, expect } from "vitest";
 import fs from "fs";
 import path from "path";
 import { draftReferencePrompt, resolveReferencePrompt } from "../src/prompt/reference-draft";
-import { defaultImageSettings } from "../src/server/comfy/dims";
+import { defaultImageSettings } from "../src/media/dims";
 
 /** How bulk stills draft a new asset's sheet: the asset's notes are its description. */
-const referenceImagePrompt = (options: { kind: "character" | "location" | "object"; name: string; framing?: string | null; notes?: string | null }) =>
-  draftReferencePrompt({ asset: { kind: options.kind, name: options.name, description: options.notes }, framing: options.framing, photographicDetail: true });
+const referenceImagePrompt = (options: {
+  kind: "character" | "location" | "object";
+  name: string;
+  framing?: string | null;
+  notes?: string | null;
+}) =>
+  draftReferencePrompt({
+    asset: { kind: options.kind, name: options.name, description: options.notes },
+    framing: options.framing,
+    photographicDetail: true,
+  });
 
 /**
  * What a reference draft must say, per kind of subject and per framing.
@@ -89,7 +98,9 @@ describe("reference image prompts", () => {
     expect(two).toContain("<image1> and <image2>");
     expect(two).not.toContain("<image3>");
 
-    expect(draftReferencePrompt({ asset: { kind: "character", name, is_infant: true }, referenceCount: 1 })).toContain("the baby in <image1>");
+    expect(draftReferencePrompt({ asset: { kind: "character", name, is_infant: true }, referenceCount: 1 })).toContain(
+      "the baby in <image1>",
+    );
     expect(draftReferencePrompt({ asset: { kind: "object", name }, referenceCount: 1 })).toContain("the one in <image1>");
     expect(draftReferencePrompt({ asset: { kind: "location", name }, referenceCount: 1 })).toContain("the one in <image1>");
   });
@@ -234,24 +245,51 @@ describe("a draft names the style's medium, and each note once", () => {
     for (const style of ["anime", "3d-animation"]) {
       const drafts = [
         draftReferencePrompt({ asset, style, photographicDetail: true }),
-        draftReferencePrompt({ asset: { kind: "location", name: "Bay", description: "A harbour at dusk" }, style, photographicDetail: true }),
+        draftReferencePrompt({
+          asset: { kind: "location", name: "Bay", description: "A harbour at dusk" },
+          style,
+          photographicDetail: true,
+        }),
         draftReferencePrompt({ asset: { kind: "object", name: "Lantern", description: "A paper lantern" }, style }),
-        draftPanelPrompt({ slot: "start", description: "Mio lifts a lantern.", references: [], referenceStyle: "ordinal", aspectRatio: "16:9", styleId: style }),
+        draftPanelPrompt({
+          slot: "start",
+          description: "Mio lifts a lantern.",
+          references: [],
+          referenceStyle: "ordinal",
+          aspectRatio: "16:9",
+          styleId: style,
+        }),
       ];
-      for (const draft of drafts) expect(draft, `${style}: ${draft}`).not.toMatch(/photograph|film still, .*Cinematic|natural skin texture/i);
+      for (const draft of drafts)
+        expect(draft, `${style}: ${draft}`).not.toMatch(/photograph|film still, .*Cinematic|natural skin texture/i);
     }
     expect(draftReferencePrompt({ asset, style: "anime" })).toContain("Hand-drawn anime, clean line art");
-    expect(draftPanelPrompt({ slot: "start", description: "Mio.", references: [], referenceStyle: "ordinal", aspectRatio: "16:9", styleId: "anime" })).toMatch(/^Anime film still, 16:9 frame\./);
-    expect(draftReferencePrompt({ asset, style: "cinematic", photographicDetail: true })).toContain("Photographic, natural skin texture, sharp focus.");
+    expect(
+      draftPanelPrompt({
+        slot: "start",
+        description: "Mio.",
+        references: [],
+        referenceStyle: "ordinal",
+        aspectRatio: "16:9",
+        styleId: "anime",
+      }),
+    ).toMatch(/^Anime film still, 16:9 frame\./);
+    expect(draftReferencePrompt({ asset, style: "cinematic", photographicDetail: true })).toContain(
+      "Photographic, natural skin texture, sharp focus.",
+    );
   });
 
   it("notes that end in a period are not given another, and a character's description stays out when it has appearance notes", () => {
-    const draft = draftReferencePrompt({ asset: { kind: "character", name: "Mio", description: "Raised in a seaside town.", appearance_notes: "Girl of 17." } });
+    const draft = draftReferencePrompt({
+      asset: { kind: "character", name: "Mio", description: "Raised in a seaside town.", appearance_notes: "Girl of 17." },
+    });
     expect(draft).not.toContain("..");
     expect(draft).toContain("Girl of 17.");
     expect(draft).not.toContain("seaside");
     // Without appearance notes the description is all there is to draw from.
     expect(draftReferencePrompt({ asset: { kind: "character", name: "Mio", description: "Girl of 17." } })).toContain("Girl of 17.");
-    expect(draftReferencePrompt({ asset: { kind: "location", name: "Bay", description: "A harbour.", appearance: "Fog." } })).toContain("A harbour. Fog.");
+    expect(draftReferencePrompt({ asset: { kind: "location", name: "Bay", description: "A harbour.", appearance: "Fog." } })).toContain(
+      "A harbour. Fog.",
+    );
   });
 });

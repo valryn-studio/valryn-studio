@@ -8,14 +8,14 @@
  */
 export function requestBoundaryError(request: Request): { status: number; error: string } | null {
   const url = new URL(request.url);
-  const host = request.headers.get('host');
+  const host = request.headers.get("host");
   const target = host ? new URL(`${url.protocol}//${host}`) : url;
-  if (!['localhost', '127.0.0.1', '[::1]'].includes(target.hostname)) {
-    return { status: 403, error: 'Only loopback hosts may access this API.' };
+  if (!["localhost", "127.0.0.1", "[::1]"].includes(target.hostname)) {
+    return { status: 403, error: "Only loopback hosts may access this API." };
   }
-  const origin = request.headers.get('origin');
-  if (request.headers.get('sec-fetch-site') === 'cross-site' || (origin && origin !== target.origin)) {
-    return { status: 403, error: 'Cross-origin API requests are not allowed.' };
+  const origin = request.headers.get("origin");
+  if (request.headers.get("sec-fetch-site") === "cross-site" || (origin && origin !== target.origin)) {
+    return { status: 403, error: "Cross-origin API requests are not allowed." };
   }
   return null;
 }
@@ -23,10 +23,10 @@ export function requestBoundaryError(request: Request): { status: number; error:
 export function requestPolicyError(request: Request): { status: number; error: string } | null {
   const boundary = requestBoundaryError(request);
   if (boundary) return boundary;
-  if (!['GET', 'HEAD', 'OPTIONS'].includes(request.method) && hasRequestBody(request)) {
-    const type = (request.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
-    if (type !== 'application/json' && type !== 'multipart/form-data') {
-      return { status: 415, error: 'Use application/json or multipart/form-data.' };
+  if (!["GET", "HEAD", "OPTIONS"].includes(request.method) && hasRequestBody(request)) {
+    const type = (request.headers.get("content-type") || "").split(";")[0].trim().toLowerCase();
+    if (type !== "application/json" && type !== "multipart/form-data") {
+      return { status: 415, error: "Use application/json or multipart/form-data." };
     }
   }
   return null;
@@ -40,11 +40,11 @@ export function requestPolicyError(request: Request): { status: number; error: s
   refused ordinary calls. The headers say what a body would be.
 */
 function hasRequestBody(request: Request): boolean {
-  const contentType = request.headers.get('content-type');
+  const contentType = request.headers.get("content-type");
   if (contentType) return true;
-  const contentLength = request.headers.get('content-length');
-  if (contentLength && contentLength !== '0') return true;
-  if (request.headers.get('transfer-encoding')) return true;
+  const contentLength = request.headers.get("content-length");
+  if (contentLength && contentLength !== "0") return true;
+  if (request.headers.get("transfer-encoding")) return true;
   return false;
 }
 
@@ -54,7 +54,9 @@ export function withRequestPolicy<C>(handler: (request: Request, context: C) => 
     try {
       const rejected = requestPolicyError(request);
       if (rejected) return Response.json({ error: rejected.error }, { status: rejected.status });
-    } catch { return Response.json({ error: "Invalid request origin." }, { status: 400 }); }
+    } catch {
+      return Response.json({ error: "Invalid request origin." }, { status: 400 });
+    }
     return handler(request, context);
   };
 }
@@ -75,7 +77,9 @@ export function withUploadRequestPolicy<C>(handler: (request: Request, context: 
     try {
       const rejected = requestBoundaryError(request);
       if (rejected) return Response.json({ error: rejected.error }, { status: rejected.status });
-    } catch { return Response.json({ error: "Invalid request origin." }, { status: 400 }); }
+    } catch {
+      return Response.json({ error: "Invalid request origin." }, { status: 400 });
+    }
     return handler(request, context);
   };
 }

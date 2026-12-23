@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect, useMemo, useCallback } from "react";
 import { Icon, ICON_STROKE } from "../ui/icons";
+import { PlaceThumb } from "../ui/PlaceThumb";
 import { useDialogFocus } from "../ui/useDialogFocus";
 import { Dialog } from "../ui/Dialog";
 import type { CostEvent } from "@/src/server/logs";
@@ -55,12 +56,14 @@ interface LogsDrawerProps {
   onClose: () => void;
   /** Inside a project: a job's shot, scene or reference by name, and opening it (the drawer then closes). */
   placeName?: (place: Place) => string | null;
+  /** A place's picture, and a project's cover where every project is listed. */
+  placeThumb?: (place: Place) => string | null;
+  projectThumb?: (projectId: string) => string | null;
   onOpenPlace?: (place: Place) => void;
 }
 
-// Tailwind needs whole class names, so both column layouts are spelled out.
-const GRID_PROJECT = "grid-cols-[72px_72px_64px_180px_92px_56px_64px_96px_100px_80px_52px]";
-const GRID_STUDIO = "grid-cols-[140px_72px_72px_64px_180px_92px_56px_64px_96px_100px_80px_52px]";
+// Picture, what it is, status, time, cost, cancel.
+const GRID = "grid grid-cols-[64px_minmax(0,1fr)_64px_72px_84px_48px] gap-3 items-center px-2";
 
 function getEntryTimestamp(entry: LogEntry): number {
   const raw = entry.last_at || entry.at || entry.created_at;
@@ -73,7 +76,12 @@ const SYSTEM_LABEL: Record<CostEvent["system"], string> = { local: "Local", moda
 const PAGE_SIZE = 25;
 /** How long job events are gathered before the table is read again. */
 const JOB_EVENT_REFRESH_MS = 250;
-const STATUS_KEYS: Record<string, MessageKey> = { queued: "jobs.status.queued", done: "jobs.status.done", failed: "jobs.status.failed", canceled: "jobs.status.canceled" };
+const STATUS_KEYS: Record<string, MessageKey> = {
+  queued: "jobs.status.queued",
+  done: "jobs.status.done",
+  failed: "jobs.status.failed",
+  canceled: "jobs.status.canceled",
+};
 
 function clock(ms: number): string {
   const d = new Date(ms);
@@ -83,26 +91,44 @@ function clock(ms: number): string {
 }
 
 function jobLabel(cost: CostEvent): string {
-  return cost.kind === "video" ? t("jobs.kind.video")
-    : cost.kind === "image" ? t("jobs.kind.image")
-    : cost.kind === "audio" ? t("jobs.kind.speech")
-    : cost.kind === "boot" ? t("jobs.kind.warmup")
-    : cost.kind === "idle" ? t("jobs.kind.idle")
-    : t("jobs.kind.other");
+  return cost.kind === "video"
+    ? t("jobs.kind.video")
+    : cost.kind === "image"
+      ? t("jobs.kind.image")
+      : cost.kind === "audio"
+        ? t("jobs.kind.speech")
+        : cost.kind === "boot"
+          ? t("jobs.kind.warmup")
+          : cost.kind === "idle"
+            ? t("jobs.kind.idle")
+            : t("jobs.kind.other");
 }
 
 function jobSystem(job: JobEntry): CostEvent["system"] | null {
   try {
     const provider = JSON.parse(job.params_json || "{}").routing?.provider;
     return provider === "local" || provider === "modal" || provider === "fal" || provider === "runninghub" ? provider : null;
-  } catch { return null; }
+  } catch {
+    return null;
+  }
 }
 
 export function queueJobLabel(type: string): string {
   const labels: Record<string, MessageKey> = {
-    video_generate: "jobs.kind.video", image_generate: "jobs.kind.image", audio_tts: "jobs.kind.speech", audio_generate: "jobs.kind.musicSfx",
-    video_matte: "job.removeBackground", audio_enhance: "job.cleanVoice", audio_transcribe: "job.transcript", video_upscale: "job.upscale", motion_render: "job.motionGraphic",
-    assemble: "jobs.kind.assemble", modal_warmup: "jobs.kind.warmup", modal_idle: "jobs.kind.idle",
+    video_generate: "jobs.kind.video",
+    image_generate: "jobs.kind.image",
+    audio_tts: "jobs.kind.speech",
+    audio_generate: "jobs.kind.musicSfx",
+    video_matte: "job.removeBackground",
+    audio_enhance: "job.cleanVoice",
+    audio_transcribe: "job.transcript",
+    video_upscale: "job.upscale",
+    motion_render: "job.motionGraphic",
+    face_check: "job.faceCheck",
+    face_fix: "job.faceFix",
+    assemble: "jobs.kind.assemble",
+    modal_warmup: "jobs.kind.warmup",
+    modal_idle: "jobs.kind.idle",
   };
   return labels[type] ? t(labels[type]) : type.replace(/_/g, " ");
 }
@@ -129,7 +155,7 @@ function mergeJobRows(jobs: JobEntry[], entries: LogEntry[]): JobRow[] {
     rows.set(job.id, { ...previous, id: job.id, job, timestamp: Date.parse(job.created_at) || previous?.timestamp || 0 });
   }
   return [...rows.values()].sort((a, b) => {
-    const priority = (row: JobRow) => row.job?.status === "running" ? 0 : row.job?.status === "queued" ? 1 : 2;
+    const priority = (row: JobRow) => (row.job?.status === "running" ? 0 : row.job?.status === "queued" ? 1 : 2);
     return priority(a) - priority(b) || b.timestamp - a.timestamp;
   });
 }
@@ -157,9 +183,17 @@ export function foldUpkeep(rows: JobRow[]): JobRow[] {
     const last = out[out.length - 1];
     if (last && isUpkeep(row) && isUpkeep(last) && last.cost!.kind === row.cost!.kind && last.cost!.system === row.cost!.system) {
       const members = [...(last.folded ?? [last]), row];
-      const usd = members.some((member) => member.cost!.usd == null) ? null : members.reduce((sum, member) => sum + (member.cost!.usd ?? 0), 0);
-      const seconds = members.every((member) => member.cost!.render_s != null) ? members.reduce((sum, member) => sum + member.cost!.render_s!, 0) : undefined;
-      out[out.length - 1] = { ...members[0], folded: members, cost: { ...members[0].cost!, usd, render_s: seconds, request_id: undefined, formula: undefined } };
+      const usd = members.some((member) => member.cost!.usd == null)
+        ? null
+        : members.reduce((sum, member) => sum + (member.cost!.usd ?? 0), 0);
+      const seconds = members.every((member) => member.cost!.render_s != null)
+        ? members.reduce((sum, member) => sum + member.cost!.render_s!, 0)
+        : undefined;
+      out[out.length - 1] = {
+        ...members[0],
+        folded: members,
+        cost: { ...members[0].cost!, usd, render_s: seconds, request_id: undefined, formula: undefined },
+      };
     } else {
       out.push(row);
     }
@@ -170,7 +204,11 @@ export function foldUpkeep(rows: JobRow[]): JobRow[] {
 function jobMedia(job: JobEntry | undefined, cost: CostEvent | undefined): { resolution: string; length: string } {
   let params: Record<string, any> = {};
   if (job) {
-    try { params = JSON.parse(job.params_json || "{}"); } catch { /* Older malformed job metadata has no dimensions. */ }
+    try {
+      params = JSON.parse(job.params_json || "{}");
+    } catch {
+      /* Older malformed job metadata has no dimensions. */
+    }
   }
   const isImage = job?.type === "image_generate" || (!job && cost?.kind === "image");
   const isVideo = job?.type === "video_generate" || (!job && cost?.kind === "video");
@@ -178,19 +216,25 @@ function jobMedia(job: JobEntry | undefined, cost: CostEvent | undefined): { res
   const height = Number(params.height ?? params.snapshot?.output?.height ?? cost?.height);
   const duration = Number(params.duration_s ?? params.snapshot?.output?.duration_s ?? cost?.clip_s);
   return {
-    resolution: (isImage || isVideo) && Number.isFinite(width) && width > 0 && Number.isFinite(height) && height > 0
-      ? `${width}×${height}` : "—",
-    length: isVideo && Number.isFinite(duration) && duration > 0 ? `${Number(duration.toFixed(1))}s` : "—",
+    resolution:
+      (isImage || isVideo) && Number.isFinite(width) && width > 0 && Number.isFinite(height) && height > 0 ? `${width}×${height}` : "—",
+    length: isVideo && Number.isFinite(duration) && duration > 0 ? t("jobs.durationSeconds", { s: Number(duration.toFixed(1)) }) : "—",
   };
 }
 
 function jobDuration(job: JobEntry | undefined, cost: CostEvent | undefined): string {
-  const ms = job?.exec_ms ?? (job?.started_at && job.finished_at
-    ? Date.parse(job.finished_at) - Date.parse(job.started_at)
-    : job?.status === "running" && job.started_at ? Date.now() - Date.parse(job.started_at) : null);
+  const ms =
+    job?.exec_ms ??
+    (job?.started_at && job.finished_at
+      ? Date.parse(job.finished_at) - Date.parse(job.started_at)
+      : job?.status === "running" && job.started_at
+        ? Date.now() - Date.parse(job.started_at)
+        : null);
   const seconds = ms != null && Number.isFinite(ms) ? ms / 1000 : cost?.render_s;
   if (seconds == null || !Number.isFinite(seconds) || seconds < 0) return "—";
-  return seconds >= 60 ? t("jobs.durationMinutes", { m: Math.floor(seconds / 60), s: Math.round(seconds % 60) }) : t("jobs.durationSeconds", { s: Math.round(seconds) });
+  return seconds >= 60
+    ? t("jobs.durationMinutes", { m: Math.floor(seconds / 60), s: Math.round(seconds % 60) })
+    : t("jobs.durationSeconds", { s: Math.round(seconds) });
 }
 
 /** Start is the end time minus measured compute; unknown compute has no start. */
@@ -205,20 +249,27 @@ function CopyId({ label, value }: { label: string; value?: string }) {
   const [copyState, setCopyState] = useState<"idle" | "copied" | "failed">("idle");
   if (!value) return <span className="text-ink-faint">—</span>;
   return (
-    <button type="button" onClick={async () => {
-      try {
-        await navigator.clipboard.writeText(value);
-        setCopyState("copied");
-      } catch { setCopyState("failed"); }
-      window.setTimeout(() => setCopyState("idle"), 2000);
-    }} title={t("jobs.copyTitle", { label, value })} aria-label={t("jobs.copyAria", { label })}
-      className="font-mono text-ink-dim hover:text-ink rounded px-1 -mx-1 hover:bg-surface-2 focus-visible:outline focus-visible:outline-1 focus-visible:outline-ink">
+    <button
+      type="button"
+      onClick={async () => {
+        try {
+          await navigator.clipboard.writeText(value);
+          setCopyState("copied");
+        } catch {
+          setCopyState("failed");
+        }
+        window.setTimeout(() => setCopyState("idle"), 2000);
+      }}
+      title={t("jobs.copyTitle", { label, value })}
+      aria-label={t("jobs.copyAria", { label })}
+      className="font-mono text-ink-dim hover:text-ink rounded px-1 -mx-1 hover:bg-surface-2 focus-visible:outline focus-visible:outline-1 focus-visible:outline-ink"
+    >
       {copyState === "copied" ? t("common.copied") : copyState === "failed" ? t("jobs.copyFailed") : value.slice(0, 8)}
     </button>
   );
 }
 
-export function LogsDrawer({ projectId, projectNames, onClose, placeName, onOpenPlace }: LogsDrawerProps) {
+export function LogsDrawer({ projectId, projectNames, onClose, placeName, placeThumb, projectThumb, onOpenPlace }: LogsDrawerProps) {
   const t = useT();
   const dialogRef = useDialogFocus<HTMLDivElement>(onClose);
   const [entries, setEntries] = useState<LogEntry[]>([]);
@@ -229,6 +280,8 @@ export function LogsDrawer({ projectId, projectNames, onClose, placeName, onOpen
   const [canceling, setCanceling] = useState<string | null>(null);
   const [confirmCancelAll, setConfirmCancelAll] = useState(false);
   const [confirmClear, setConfirmClear] = useState(false);
+  // The one row whose facts are open.
+  const [opened, setOpened] = useState<string | null>(null);
   const [drawerError, setDrawerError] = useState<string | null>(null);
 
   const fetchLogs = useCallback(async () => {
@@ -258,22 +311,36 @@ export function LogsDrawer({ projectId, projectNames, onClose, placeName, onOpen
     const stop = subscribeQueueEvents((data) => {
       if (!data.jobId) return;
       if (data.status === "running") {
-        setJobs((previous) => previous.map((job) => job.id === data.jobId
-          ? { ...job, status: "running", progress: data.progress ?? job.progress } : job));
+        setJobs((previous) =>
+          previous.map((job) => (job.id === data.jobId ? { ...job, status: "running", progress: data.progress ?? job.progress } : job)),
+        );
       } else if (["queued", "done", "failed", "canceled"].includes(data.status ?? "")) {
         if (pending) return;
-        pending = setTimeout(() => { pending = null; fetchLogs(); }, JOB_EVENT_REFRESH_MS);
+        pending = setTimeout(() => {
+          pending = null;
+          fetchLogs();
+        }, JOB_EVENT_REFRESH_MS);
       }
     });
-    return () => { if (pending) clearTimeout(pending); stop(); };
+    return () => {
+      if (pending) clearTimeout(pending);
+      stop();
+    };
   }, [fetchLogs]);
 
-  const projectEntries = useMemo(() => entries.filter((entry) =>
-    !projectId || !entry.cost?.project_id || entry.cost.project_id === projectId
-  ), [entries, projectId]);
-  const rows = useMemo(() => foldUpkeep(mergeJobRows(jobs, projectEntries).filter((row) =>
-    system === "all" || (row.cost?.system || (row.job && jobSystem(row.job))) === system
-  )), [jobs, projectEntries, system]);
+  const projectEntries = useMemo(
+    () => entries.filter((entry) => !projectId || !entry.cost?.project_id || entry.cost.project_id === projectId),
+    [entries, projectId],
+  );
+  const rows = useMemo(
+    () =>
+      foldUpkeep(
+        mergeJobRows(jobs, projectEntries).filter(
+          (row) => system === "all" || (row.cost?.system || (row.job && jobSystem(row.job))) === system,
+        ),
+      ),
+    [jobs, projectEntries, system],
+  );
   const pageCount = Math.max(1, Math.ceil(rows.length / PAGE_SIZE));
   const currentPage = Math.min(page, pageCount);
   const visibleRows = rows.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE);
@@ -282,16 +349,17 @@ export function LogsDrawer({ projectId, projectNames, onClose, placeName, onOpen
   const todayCosts = projectEntries.filter((entry) => entry.cost && entry.at && new Date(entry.at).toDateString() === today);
   const hasUnknown = todayCosts.some((entry) => entry.cost?.system !== "local" && entry.cost?.usd === null);
   const total = hasUnknown ? null : todayCosts.reduce((sum, entry) => sum + (entry.cost?.usd ?? 0), 0);
-  const totalsBySystem = Object.fromEntries((["modal", "fal", "runninghub", "local"] as const).map((name) => [name,
-    name !== "local" && todayCosts.some((entry) => entry.cost?.system === name && entry.cost.usd === null)
-      ? null
-      : todayCosts.reduce((sum, entry) => sum + (entry.cost?.system === name ? entry.cost.usd ?? 0 : 0), 0),
-  ])) as Record<CostEvent["system"], number | null>;
-  const formatTotal = (usd: number | null, name?: CostEvent["system"]) =>
-    usd === null ? t("jobs.unavailable") : `$${usd.toFixed(2)}`;
+  const totalsBySystem = Object.fromEntries(
+    (["modal", "fal", "runninghub", "local"] as const).map((name) => [
+      name,
+      name !== "local" && todayCosts.some((entry) => entry.cost?.system === name && entry.cost.usd === null)
+        ? null
+        : todayCosts.reduce((sum, entry) => sum + (entry.cost?.system === name ? (entry.cost.usd ?? 0) : 0), 0),
+    ]),
+  ) as Record<CostEvent["system"], number | null>;
+  const formatTotal = (usd: number | null, name?: CostEvent["system"]) => (usd === null ? t("jobs.unavailable") : `$${usd.toFixed(2)}`);
 
   const showProject = !projectId;
-  const grid = showProject ? GRID_STUDIO : GRID_PROJECT;
 
   const activeCount = jobs.filter((job) => job.status === "queued" || job.status === "running").length;
   const runningCount = jobs.filter((job) => job.status === "running").length;
@@ -312,13 +380,17 @@ export function LogsDrawer({ projectId, projectNames, onClose, placeName, onOpen
       await fetchLogs();
     } catch (error) {
       setDrawerError(error instanceof Error ? error.message : t("jobs.cancelAllFailed"));
-    } finally { setCanceling(null); }
+    } finally {
+      setCanceling(null);
+    }
   };
 
   const clearHistory = async () => {
     setConfirmClear(false);
     try {
-      const response = await fetch(`/api/queue?history=1${projectId ? `&projectId=${encodeURIComponent(projectId)}` : ""}`, { method: "DELETE" });
+      const response = await fetch(`/api/queue?history=1${projectId ? `&projectId=${encodeURIComponent(projectId)}` : ""}`, {
+        method: "DELETE",
+      });
       if (!response.ok) {
         const data = await response.json().catch(() => ({}));
         throw new Error(data.error || t("jobs.clearFailed"));
@@ -333,12 +405,16 @@ export function LogsDrawer({ projectId, projectNames, onClose, placeName, onOpen
   const cancelJob = async (job: JobEntry) => {
     setCanceling(job.id);
     try {
-      const { results } = await callOp<{ results: Array<{ canceled: boolean; reason?: string }> }>(job.project_id, "cancel_jobs", { job_ids: [job.id] });
+      const { results } = await callOp<{ results: Array<{ canceled: boolean; reason?: string }> }>(job.project_id, "cancel_jobs", {
+        job_ids: [job.id],
+      });
       if (!results[0]?.canceled) throw new Error(results[0]?.reason || t("jobs.alreadyFinished"));
       await fetchLogs();
     } catch (error) {
       setDrawerError(error instanceof Error ? error.message : t("jobs.cancelFailed"));
-    } finally { setCanceling(null); }
+    } finally {
+      setCanceling(null);
+    }
   };
 
   return (
@@ -349,8 +425,7 @@ export function LogsDrawer({ projectId, projectNames, onClose, placeName, onOpen
         role="dialog"
         aria-modal="true"
         aria-label={t("jobs.title")}
-        // Wide enough for the studio table's extra Project column, so no column hides behind a scroll.
-        className={`${showProject ? "w-[1240px]" : "w-[1120px]"} max-w-full h-full bg-surface-1 border-l border-hairline flex flex-col shadow-2xl overflow-hidden`}
+        className={`w-[720px] max-w-full h-full bg-surface-1 border-l border-hairline flex flex-col shadow-2xl overflow-hidden`}
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
@@ -364,9 +439,18 @@ export function LogsDrawer({ projectId, projectNames, onClose, placeName, onOpen
 
           <div className="flex flex-wrap gap-1.5 text-2xs text-ink-dim" aria-label={t("jobs.systemFilter")}>
             {(["all", "local", "modal", "fal", "runninghub"] as const).map((value) => (
-              <button key={value} onClick={() => { setSystem(value); setPage(1); }} aria-pressed={system === value} title={t("jobs.todaysCost")}
-                className={`px-2 py-1 rounded-full ${system === value ? "bg-accent text-bg" : "hover:text-ink"}`}>
-                {value === "all" ? t("jobs.all") : SYSTEM_LABEL[value]} · {value === "all" ? formatTotal(total) : formatTotal(totalsBySystem[value], value)}
+              <button
+                key={value}
+                onClick={() => {
+                  setSystem(value);
+                  setPage(1);
+                }}
+                aria-pressed={system === value}
+                title={t("jobs.todaysCost")}
+                className={`px-2 py-1 rounded-full ${system === value ? "bg-accent text-bg" : "hover:text-ink"}`}
+              >
+                {value === "all" ? t("jobs.all") : SYSTEM_LABEL[value]} ·{" "}
+                {value === "all" ? formatTotal(total) : formatTotal(totalsBySystem[value], value)}
               </button>
             ))}
           </div>
@@ -410,16 +494,24 @@ export function LogsDrawer({ projectId, projectNames, onClose, placeName, onOpen
           </div>
         </div>
 
-        {drawerError && <div role="alert" className="px-5 py-2 text-2xs text-fail">{drawerError}</div>}
+        {drawerError && (
+          <div role="alert" className="px-5 py-2 text-2xs text-fail">
+            {drawerError}
+          </div>
+        )}
 
         <div className="flex-1 overflow-auto p-4 bg-bg text-xs leading-relaxed select-text">
           {rows.length === 0 ? (
             <div className="h-full flex items-center justify-center text-ink-faint text-2xs">{t("jobs.noneMatch")}</div>
           ) : (
-            <div role="table" aria-label={t("jobs.title")} className={`${showProject ? "min-w-[1200px]" : "min-w-[1050px]"} text-2xs tabular-nums`}>
-              <div role="row" className={`grid ${grid} gap-2 px-2 pb-2 text-ink-faint border-b border-hairline`}>
-                {[...(showProject ? [t("jobs.col.project")] : []), t("jobs.col.start"), t("jobs.col.end"), t("jobs.col.system"), t("jobs.col.job"), t("jobs.col.resolution"), t("jobs.col.length"), t("jobs.col.status"), t("jobs.col.duration"), t("jobs.col.cost"), t("jobs.col.request"), ""].map((name, index) =>
-                  <span key={index} role="columnheader">{name}</span>)}
+            <div role="table" aria-label={t("jobs.title")} className="min-w-[480px] text-2xs tabular-nums">
+              {/* The columns read themselves on screen; a screen reader is told their names. */}
+              <div role="row" className="sr-only">
+                {["", t("jobs.col.job"), t("jobs.col.status"), t("jobs.col.duration"), t("jobs.col.cost"), ""].map((name, index) => (
+                  <span key={index} role="columnheader">
+                    {name}
+                  </span>
+                ))}
               </div>
               {visibleRows.map((row) => {
                 const { job, cost, costEntry } = row;
@@ -427,59 +519,207 @@ export function LogsDrawer({ projectId, projectNames, onClose, placeName, onOpen
                 const state = job?.status || cost?.status || "done";
                 // A folded run starts with its oldest member, which is last.
                 const oldest = row.folded ? row.folded[row.folded.length - 1] : row;
-                const start = job?.started_at ? clock(Date.parse(job.started_at))
-                  : oldest.costEntry && oldest.cost ? costTimes(oldest.costEntry, oldest.cost).start : "—";
-                const end = job?.finished_at ? clock(Date.parse(job.finished_at))
-                  : costEntry && cost ? costTimes(costEntry, cost).end
-                  : "—";
+                const start = job?.started_at
+                  ? clock(Date.parse(job.started_at))
+                  : oldest.costEntry && oldest.cost
+                    ? costTimes(oldest.costEntry, oldest.cost).start
+                    : "—";
+                const end = job?.finished_at
+                  ? clock(Date.parse(job.finished_at))
+                  : costEntry && cost
+                    ? costTimes(costEntry, cost).end
+                    : "—";
                 const provider = cost?.system || (job && jobSystem(job));
                 const canCancel = job?.status === "queued" || job?.status === "running";
                 const rowProjectId = job?.project_id || cost?.project_id;
-                const projectName = rowProjectId ? projectNames?.[rowProjectId] : undefined;
-                const place = job && onOpenPlace ? jobPlace(job) : null;
+                const projectName = showProject && rowProjectId ? projectNames?.[rowProjectId] : undefined;
+                const place = job && (onOpenPlace || placeThumb) ? jobPlace(job) : null;
                 const where = place && place.kind !== "tab" && placeName ? placeName(place) : null;
+                const kind = cost ? jobLabel(cost) : queueJobLabel(job?.type || "");
+                const open = opened === row.id;
+                const toggle = () => setOpened(open ? null : row.id);
+                const facts: Array<[string, React.ReactNode]> = [
+                  [t("jobs.col.start"), start],
+                  [t("jobs.col.end"), end],
+                  [t("jobs.col.system"), provider ? SYSTEM_LABEL[provider] : "—"],
+                  [t("jobs.col.resolution"), media.resolution],
+                  [t("jobs.col.length"), media.length],
+                  [
+                    t("jobs.col.request"),
+                    cost?.request_id || job?.remote_id ? (
+                      <CopyId label={t("jobs.requestId")} value={cost?.request_id || job?.remote_id || undefined} />
+                    ) : (
+                      "—"
+                    ),
+                  ],
+                ];
+                const note = row.folded
+                  ? t("jobs.foldedTitle", { count: row.folded.length })
+                  : row.costEntry && !row.cost?.job_id
+                    ? row.cost?.for_job_id
+                      ? t("jobs.forJob", { id: row.cost.for_job_id })
+                      : null
+                    : t("jobs.jobId", { id: row.id });
                 return (
-                  <div key={row.id} role="row" className={`grid ${grid} gap-2 items-center px-2 py-1.5 rounded hover:bg-surface-1/40 text-ink-dim`}>
-                    {showProject && <span role="cell" className="truncate">
-                      {projectName && rowProjectId
-                        ? <a href={`/workspace/${encodeURIComponent(rowProjectId)}`} title={projectName} className="text-ink hover:underline">{projectName}</a>
-                        : "—"}
-                    </span>}
-                    <span role="cell">{start}</span>
-                    <span role="cell">{end}</span>
-                    <span role="cell" className="text-ink truncate">{provider ? SYSTEM_LABEL[provider] : "—"}</span>
-                    <span role="cell" className="text-ink truncate" title={row.folded ? t("jobs.foldedTitle", { count: row.folded.length }) : row.costEntry && !row.cost?.job_id ? (row.cost?.for_job_id ? t("jobs.forJob", { id: row.cost.for_job_id }) : undefined) : `${t("jobs.jobId", { id: row.id })}${job?.error ? ` · ${job.error}` : ""}`}>
-                      {cost ? jobLabel(cost) : queueJobLabel(job?.type || "")}
-                      {row.folded && <span className="text-ink-dim"> ×{row.folded.length}</span>}
-                      {where && place && <> · <button type="button" onClick={() => { onOpenPlace!(place); onClose(); }} title={t("jobs.openPlace", { name: where })}
-                        className="text-ink-dim hover:text-ink underline decoration-hairline underline-offset-2">{where}</button></>}
-                    </span>
-                    <span role="cell">{media.resolution}</span>
-                    <span role="cell">{media.length}</span>
-                    <span role="cell" className={state === "failed" ? "text-fail" : state === "running" ? "text-warn" : "text-ink-dim"}>
-                      {state === "running" ? `${Math.round(Math.max(0, Math.min(1, job?.progress ?? 0)) * 100)}%` : t(STATUS_KEYS[state] ?? "jobs.status.done")}
-                    </span>
-                    <span role="cell">{jobDuration(job, cost)}</span>
-                    <span role="cell" className="text-ink" title={cost?.formula || (job && provider !== "local" && (state === "done" || state === "failed") ? t("jobs.noCostRecorded") : undefined)}>{cost ? costLabel(cost) : provider === "local" ? rowUsd(0) : "—"}</span>
-                    <span role="cell"><CopyId label={t("jobs.requestId")} value={cost?.request_id || job?.remote_id || undefined} /></span>
-                    <span role="cell">{canCancel && <button type="button" onClick={() => job && cancelJob(job)} disabled={canceling === row.id}
-                      className="text-ink-dim hover:text-fail disabled:opacity-40">{canceling === row.id ? "…" : t("jobs.cancel")}</button>}</span>
+                  <div key={row.id} className="border-b border-hairline/60">
+                    <div role="row" onClick={toggle} className={`${GRID} cursor-pointer rounded py-2 text-ink-dim hover:bg-surface-1/60`}>
+                      <span role="cell">
+                        <PlaceThumb
+                          src={
+                            showProject
+                              ? rowProjectId
+                                ? (projectThumb?.(rowProjectId) ?? null)
+                                : null
+                              : place
+                                ? (placeThumb?.(place) ?? null)
+                                : null
+                          }
+                          icon={
+                            /image/.test(job?.type ?? cost?.kind ?? "")
+                              ? "image"
+                              : /audio/.test(job?.type ?? cost?.kind ?? "")
+                                ? "audio"
+                                : /boot|idle|modal/.test(job?.type ?? cost?.kind ?? "")
+                                  ? "queue"
+                                  : "video"
+                          }
+                        />
+                      </span>
+                      <span role="cell" className="min-w-0">
+                        <span className="block truncate text-xs text-ink">
+                          {projectName && rowProjectId ? (
+                            <a
+                              href={`/workspace/${encodeURIComponent(rowProjectId)}`}
+                              title={projectName}
+                              onClick={(event) => event.stopPropagation()}
+                              className="hover:underline"
+                            >
+                              {projectName}
+                            </a>
+                          ) : where && place && onOpenPlace ? (
+                            <button
+                              type="button"
+                              onClick={(event) => {
+                                event.stopPropagation();
+                                onOpenPlace(place);
+                                onClose();
+                              }}
+                              title={t("jobs.openPlace", { name: where })}
+                              className="hover:underline underline-offset-2"
+                            >
+                              {where}
+                            </button>
+                          ) : (
+                            kind
+                          )}
+                        </span>
+                        {/* The row's own control, so its facts open from the keyboard too. */}
+                        <button
+                          type="button"
+                          aria-expanded={open}
+                          aria-label={t("jobs.details", { name: [projectName ?? where, kind].filter(Boolean).join(" · ") })}
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            toggle();
+                          }}
+                          className="flex max-w-full items-center gap-1 text-ink-dim hover:text-ink"
+                        >
+                          <span className="truncate">
+                            {projectName || where ? kind : provider ? SYSTEM_LABEL[provider] : ""}
+                            {row.folded && ` ×${row.folded.length}`}
+                          </span>
+                          <Icon.chevronDown
+                            size={11}
+                            strokeWidth={ICON_STROKE}
+                            className={`flex-none transition-transform ${open ? "rotate-180" : ""}`}
+                          />
+                        </button>
+                      </span>
+                      <span role="cell" className={state === "failed" ? "text-fail" : state === "running" ? "text-warn" : "text-ink-dim"}>
+                        {state === "running"
+                          ? `${Math.round(Math.max(0, Math.min(1, job?.progress ?? 0)) * 100)}%`
+                          : t(STATUS_KEYS[state] ?? "jobs.status.done")}
+                      </span>
+                      <span role="cell">{jobDuration(job, cost).replace("—", "")}</span>
+                      {/* This computer's work costs nothing, so it says nothing. */}
+                      <span
+                        role="cell"
+                        className="text-ink"
+                        title={
+                          cost?.formula ||
+                          (job && !cost && provider !== "local" && (state === "done" || state === "failed")
+                            ? t("jobs.noCostRecorded")
+                            : undefined)
+                        }
+                      >
+                        {provider === "local" ? "" : cost ? costLabel(cost) : state === "done" || state === "failed" ? "—" : ""}
+                      </span>
+                      <span role="cell">
+                        {canCancel && (
+                          <button
+                            type="button"
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              if (job) void cancelJob(job);
+                            }}
+                            disabled={canceling === row.id}
+                            className="text-ink-dim hover:text-fail disabled:opacity-40"
+                          >
+                            {canceling === row.id ? "…" : t("jobs.cancel")}
+                          </button>
+                        )}
+                      </span>
+                    </div>
+                    {open && (
+                      <div className="space-y-2 pb-3 pl-[84px] pr-2">
+                        {job?.error && <p className="whitespace-pre-wrap break-words text-fail">{job.error}</p>}
+                        <dl className="grid grid-cols-3 gap-x-4 gap-y-2">
+                          {facts.map(([label, value]) => (
+                            <div key={label}>
+                              <dt className="text-ink-faint">{label}</dt>
+                              <dd className="text-ink-dim">{value}</dd>
+                            </div>
+                          ))}
+                        </dl>
+                        {note && <p className="select-text break-all font-mono text-ink-faint">{note}</p>}
+                      </div>
+                    )}
                   </div>
                 );
               })}
             </div>
           )}
         </div>
-        {rows.length > PAGE_SIZE && <div className="px-5 py-2 border-t border-hairline flex items-center justify-between text-2xs text-ink-dim flex-none">
-          <span>{t("jobs.range", { from: (currentPage - 1) * PAGE_SIZE + 1, to: Math.min(currentPage * PAGE_SIZE, rows.length), total: rows.length })}</span>
-          <div className="flex items-center gap-2">
-            <button type="button" onClick={() => setPage(currentPage - 1)} disabled={currentPage === 1}
-              className="px-2 py-1 rounded border border-hairline hover:text-ink disabled:opacity-40">{t("jobs.previous")}</button>
-            <span>{t("jobs.pageOf", { page: currentPage, pages: pageCount })}</span>
-            <button type="button" onClick={() => setPage(currentPage + 1)} disabled={currentPage === pageCount}
-              className="px-2 py-1 rounded border border-hairline hover:text-ink disabled:opacity-40">{t("jobs.next")}</button>
+        {rows.length > PAGE_SIZE && (
+          <div className="px-5 py-2 border-t border-hairline flex items-center justify-between text-2xs text-ink-dim flex-none">
+            <span>
+              {t("jobs.range", {
+                from: (currentPage - 1) * PAGE_SIZE + 1,
+                to: Math.min(currentPage * PAGE_SIZE, rows.length),
+                total: rows.length,
+              })}
+            </span>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setPage(currentPage - 1)}
+                disabled={currentPage === 1}
+                className="px-2 py-1 rounded border border-hairline hover:text-ink disabled:opacity-40"
+              >
+                {t("jobs.previous")}
+              </button>
+              <span>{t("jobs.pageOf", { page: currentPage, pages: pageCount })}</span>
+              <button
+                type="button"
+                onClick={() => setPage(currentPage + 1)}
+                disabled={currentPage === pageCount}
+                className="px-2 py-1 rounded border border-hairline hover:text-ink disabled:opacity-40"
+              >
+                {t("jobs.next")}
+              </button>
+            </div>
           </div>
-        </div>}
+        )}
       </div>
       {confirmClear && (
         <Dialog
@@ -494,10 +734,21 @@ export function LogsDrawer({ projectId, projectNames, onClose, placeName, onOpen
             {projectId ? t("jobs.clearConfirmBodyProject") : t("jobs.clearConfirmBody")}
           </p>
           <div className="flex items-center justify-end gap-3 pt-3 border-t border-hairline text-xs">
-            <button type="button" onClick={clearHistory}
-              className="px-3.5 py-1.5 rounded-full bg-fail text-bg font-medium hover:bg-fail/90">{t("jobs.clearHistory")}</button>
-            <button type="button" autoFocus onClick={() => setConfirmClear(false)}
-              className="px-3.5 py-1.5 rounded-full border border-hairline text-ink-dim hover:text-ink">{t("jobs.keepHistory")}</button>
+            <button
+              type="button"
+              onClick={clearHistory}
+              className="px-3.5 py-1.5 rounded-full bg-fail text-bg font-medium hover:bg-fail/90"
+            >
+              {t("jobs.clearHistory")}
+            </button>
+            <button
+              type="button"
+              autoFocus
+              onClick={() => setConfirmClear(false)}
+              className="px-3.5 py-1.5 rounded-full border border-hairline text-ink-dim hover:text-ink"
+            >
+              {t("jobs.keepHistory")}
+            </button>
           </div>
         </Dialog>
       )}
@@ -509,7 +760,9 @@ export function LogsDrawer({ projectId, projectNames, onClose, placeName, onOpen
           overlayClassName="fixed inset-0 bg-scrim backdrop-blur-md z-[60] flex items-center justify-center p-6 font-sans"
           className="bg-surface-1 border border-hairline rounded-block max-w-sm w-full p-6 shadow-2xl space-y-4"
         >
-          <h3 className="text-base font-light text-ink">{t(activeCount === 1 ? "jobs.cancelConfirmTitle_one" : "jobs.cancelConfirmTitle_other", { count: activeCount })}</h3>
+          <h3 className="text-base font-light text-ink">
+            {t(activeCount === 1 ? "jobs.cancelConfirmTitle_one" : "jobs.cancelConfirmTitle_other", { count: activeCount })}
+          </h3>
           <p className="text-xs text-ink-dim font-sans leading-relaxed">
             {t("jobs.cancelConfirmBody")}
             {runningCount > 0 && (
@@ -519,12 +772,15 @@ export function LogsDrawer({ projectId, projectNames, onClose, placeName, onOpen
             )}
           </p>
           <div className="flex items-center justify-end gap-3 pt-3 border-t border-hairline text-xs">
-            <button type="button" onClick={cancelAll}
-              className="px-3.5 py-1.5 rounded-full bg-fail text-bg font-medium hover:bg-fail/90">
+            <button type="button" onClick={cancelAll} className="px-3.5 py-1.5 rounded-full bg-fail text-bg font-medium hover:bg-fail/90">
               {t("jobs.cancelAll")}
             </button>
-            <button type="button" autoFocus onClick={() => setConfirmCancelAll(false)}
-              className="px-3.5 py-1.5 rounded-full border border-hairline text-ink-dim hover:text-ink">
+            <button
+              type="button"
+              autoFocus
+              onClick={() => setConfirmCancelAll(false)}
+              className="px-3.5 py-1.5 rounded-full border border-hairline text-ink-dim hover:text-ink"
+            >
               {t("jobs.keepJobs")}
             </button>
           </div>

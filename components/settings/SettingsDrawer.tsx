@@ -4,8 +4,10 @@ import React, { useState, useEffect } from "react";
 import { Icon, ICON_STROKE } from "../ui/icons";
 import { useDialogFocus } from "../ui/useDialogFocus";
 import { ProjectBudget } from "./ProjectBudget";
+import { ProjectModels } from "./ProjectModels";
 import { ProvidersPanel } from "./providers/ProvidersPanel";
 import type { ProviderKind } from "./providers/ProviderDetail";
+import { LanguageChoice } from "./LanguageChoice";
 import { LocalTools } from "./LocalTools";
 import { useT, uiLocale } from "@/src/i18n";
 
@@ -39,7 +41,9 @@ export function SettingsDrawer({ projectId, onClose, onRefresh, initialTab = "pr
   useEffect(() => {
     fetch("/api/settings")
       .then((res) => res.json())
-      .then((data) => { if (data.agent_api) setAgentApi(data.agent_api); })
+      .then((data) => {
+        if (data.agent_api) setAgentApi(data.agent_api);
+      })
       .catch((err) => console.error("Failed to load settings data:", err));
   }, []);
 
@@ -56,10 +60,19 @@ export function SettingsDrawer({ projectId, onClose, onRefresh, initialTab = "pr
       >
         {/* Header */}
         <div className="flex items-center justify-between pb-3 border-b border-hairline flex-none">
-          <h3 id="settings-title" className="text-base font-light text-ink">{t("common.settings")}</h3>
-          <button onClick={onClose} aria-label={t("settings.closeAria")} className="p-1 rounded-full text-ink-faint hover:text-ink transition-colors">
-            <Icon.close size={14} strokeWidth={ICON_STROKE} />
-          </button>
+          <h3 id="settings-title" className="text-base font-light text-ink">
+            {t("common.settings")}
+          </h3>
+          <div className="flex items-center gap-3">
+            <LanguageChoice />
+            <button
+              onClick={onClose}
+              aria-label={t("settings.closeAria")}
+              className="p-1 rounded-full text-ink-faint hover:text-ink transition-colors"
+            >
+              <Icon.close size={14} strokeWidth={ICON_STROKE} />
+            </button>
+          </div>
         </div>
 
         <div className="flex rounded-block bg-surface-2 p-1 border border-hairline text-xs flex-none">
@@ -82,13 +95,12 @@ export function SettingsDrawer({ projectId, onClose, onRefresh, initialTab = "pr
         </div>
 
         {settingsError && (
-          <p className="text-xs text-fail bg-fail-soft p-2.5 rounded-block border border-fail/20 flex-none">
-            {settingsError}
-          </p>
+          <p className="text-xs text-fail bg-fail-soft p-2.5 rounded-block border border-fail/20 flex-none">{settingsError}</p>
         )}
 
         {activeTab === "budget" && projectId && (
           <div className="space-y-6 flex-1 font-sans">
+            <ProjectModels projectId={projectId} onError={setSettingsError} onChange={onRefresh} />
             <ProjectBudget projectId={projectId} onError={setSettingsError} />
           </div>
         )}
@@ -105,25 +117,35 @@ export function SettingsDrawer({ projectId, onClose, onRefresh, initialTab = "pr
             <p className="text-xs text-ink-dim leading-relaxed">{t("settings.agentsIntro")}</p>
             <div className="rounded-block bg-surface-2 p-4 border border-hairline space-y-4">
               <p className="text-xs text-ink leading-relaxed whitespace-pre-wrap select-text">{agentPrompt}</p>
-              <button type="button" onClick={async () => {
-                // A refused write (no permission, no focus) leaves the button as it was; the prompt stays selectable above.
-                try { await navigator.clipboard.writeText(agentPrompt); } catch { return; }
-                setCopiedEndpoint(true);
-                setTimeout(() => setCopiedEndpoint(false), 2000);
-              }} className="px-4 py-2 rounded-full bg-accent text-bg text-xs font-medium">
+              <button
+                type="button"
+                onClick={async () => {
+                  // A refused write (no permission, no focus) leaves the button as it was; the prompt stays selectable above.
+                  try {
+                    await navigator.clipboard.writeText(agentPrompt);
+                  } catch {
+                    return;
+                  }
+                  setCopiedEndpoint(true);
+                  setTimeout(() => setCopiedEndpoint(false), 2000);
+                }}
+                className="px-4 py-2 rounded-full bg-accent text-bg text-xs font-medium"
+              >
                 {copiedEndpoint ? t("common.copied") : t("settings.copyPrompt")}
               </button>
             </div>
             {/* The last caller outside this browser, so the user can see an agent reached Valryn. */}
             <p className="text-xs text-ink-dim leading-relaxed">
               {agentApi?.last_client && agentApi.last_seen_at
-                ? t("settings.lastAgentCall", { client: agentApi.last_client, when: new Date(agentApi.last_seen_at).toLocaleString(uiLocale()) })
+                ? t("settings.lastAgentCall", {
+                    client: agentApi.last_client,
+                    when: new Date(agentApi.last_seen_at).toLocaleString(uiLocale()),
+                  })
                 : t("settings.noAgentYet")}
             </p>
           </div>
         )}
       </div>
-
     </div>
   );
 }

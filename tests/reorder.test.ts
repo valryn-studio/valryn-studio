@@ -1,8 +1,8 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import Database from "better-sqlite3";
 import { getSchemaSql } from "../src/server/db/migrate";
-import { createScene, listScenes, reorderScenes } from "../src/server/db/accessors/scenes";
-import { createShot, listShots, reorderShots } from "../src/server/db/accessors/shots";
+import { createScene, listScenes, reorderScenes } from "../src/server/project/scenes";
+import { createShot, listShots, reorderShots } from "../src/server/project/shots";
 import { migrate } from "../src/server/db/migrate";
 import { createProject } from "./helpers/project";
 

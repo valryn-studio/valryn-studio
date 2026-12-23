@@ -6,9 +6,10 @@ import os from "os";
 import { execFileSync } from "child_process";
 import { migrate } from "../src/server/db/migrate";
 import { createProject, writeProjectMedia } from "./helpers/project";
-import { createScene } from "../src/server/db/accessors/scenes";
-import { createShot, listProjectAudio } from "../src/server/db/accessors/shots";
-import { createAsset, updateAsset } from "../src/server/db/accessors/assets";
+import { createScene } from "../src/server/project/scenes";
+import { createShot } from "../src/server/project/shots";
+import { listProjectAudio } from "../src/server/project/media-library";
+import { createAsset, updateAsset } from "../src/server/project/assets";
 // MEDIA_ROOT honours VALRYN_MEDIA_DIR; a hand-built data/assets path does not,
 // so an assertion against one was checking a directory nothing ever writes to.
 import { projectMediaDir } from "../src/server/media/paths";
@@ -19,7 +20,7 @@ vi.mock("../src/server/db/connection", () => ({
   getDb: () => db,
 }));
 
-const { GET: handleAudioGet, POST: handleAudioPost, PATCH: handleAudioPatch } = await import("../app/api/projects/[id]/audio/route");
+const { GET: handleAudioGet, POST: handleAudioPost } = await import("../app/api/projects/[id]/audio/route");
 const { projectOp } = await import("./helpers/api");
 
 describe("audio management and upload", () => {
@@ -33,9 +34,19 @@ describe("audio management and upload", () => {
   beforeAll(() => {
     // Generate audio file
     execFileSync("ffmpeg", [
-      "-loglevel", "error", "-y",
-      "-f", "lavfi", "-i", "sine=frequency=1000:r=44100",
-      "-t", "0.5", "-c:a", "libmp3lame", "-b:a", "128k",
+      "-loglevel",
+      "error",
+      "-y",
+      "-f",
+      "lavfi",
+      "-i",
+      "sine=frequency=1000:r=44100",
+      "-t",
+      "0.5",
+      "-c:a",
+      "libmp3lame",
+      "-b:a",
+      "128k",
       audioFixturePath,
     ]);
     audioContent = Uint8Array.from(fs.readFileSync(audioFixturePath));
@@ -67,10 +78,16 @@ describe("audio management and upload", () => {
     updateAsset(mother.id, { qwen_voice: { stock: "zh-f-rural-mother" } }, db);
     updateAsset(father.id, { qwen_voice: { stock: "zh-m-farmer" } }, db);
     const speech = (name: string, voice_id: string) =>
-      writeProjectMedia(testProject.id, `unassigned/audio/${name}.flac`, { role: "speech", prompt: "Line", settings: { voice_id } }, { db }).id;
+      writeProjectMedia(testProject.id, `unassigned/audio/${name}.flac`, { role: "speech", prompt: "Line", settings: { voice_id } }, { db })
+        .id;
     const byVoice = speech("by-voice", "stock:zh-f-rural-mother");
     const nobody = speech("nobody", "stock:en-m-hero");
-    const music = writeProjectMedia(testProject.id, "unassigned/audio/cue.flac", { role: "music", prompt: "Erhu", settings: { voice_id: "stock:zh-m-farmer" } }, { db }).id;
+    const music = writeProjectMedia(
+      testProject.id,
+      "unassigned/audio/cue.flac",
+      { role: "music", prompt: "Erhu", settings: { voice_id: "stock:zh-m-farmer" } },
+      { db },
+    ).id;
 
     const speakers = new Map(listProjectAudio(testProject.id, "all", db).map((audio) => [audio.id, audio.speaker_id]));
     expect(speakers.get(byVoice)).toBe(mother.id);
@@ -114,20 +131,18 @@ describe("audio management and upload", () => {
     const formData1 = new FormData();
     formData1.append("file", file1);
     formData1.append("shotId", testShot.id);
-    await handleAudioPost(
-      new Request(`http://localhost:3000/api/projects/${testProject.id}/audio`, { method: "POST", body: formData1 }),
-      { params: Promise.resolve({ id: testProject.id }) }
-    );
+    await handleAudioPost(new Request(`http://localhost:3000/api/projects/${testProject.id}/audio`, { method: "POST", body: formData1 }), {
+      params: Promise.resolve({ id: testProject.id }),
+    });
 
     // 2. Upload unassigned
     const blob2 = new Blob([audioContent], { type: "audio/mp3" });
     const file2 = new File([blob2], "bgm.mp3", { type: "audio/mp3" });
     const formData2 = new FormData();
     formData2.append("file", file2);
-    await handleAudioPost(
-      new Request(`http://localhost:3000/api/projects/${testProject.id}/audio`, { method: "POST", body: formData2 }),
-      { params: Promise.resolve({ id: testProject.id }) }
-    );
+    await handleAudioPost(new Request(`http://localhost:3000/api/projects/${testProject.id}/audio`, { method: "POST", body: formData2 }), {
+      params: Promise.resolve({ id: testProject.id }),
+    });
 
     // GET all
     const reqAll = new Request(`http://localhost:3000/api/projects/${testProject.id}/audio?filter=all`);
@@ -151,13 +166,23 @@ describe("audio management and upload", () => {
   });
 
   it("lists a designed voice under Voices and never as a line of speech", async () => {
-    writeProjectMedia(testProject.id, "voices/voice-01.mp3", {
-      role: "voice", prompt: "The fixed passage.", prompt_mode: "tts", settings: { voice_design: "A hoarse ferryman", language_code: "English" },
-    }, { db });
+    writeProjectMedia(
+      testProject.id,
+      "voices/voice-01.mp3",
+      {
+        role: "voice",
+        prompt: "The fixed passage.",
+        prompt_mode: "tts",
+        settings: { voice_design: "A hoarse ferryman", language_code: "English" },
+      },
+      { db },
+    );
     writeProjectMedia(testProject.id, "unassigned/audio/speech-01.mp3", { role: "speech", prompt: "A line.", prompt_mode: "tts" }, { db });
     const list = async (kind: string) => {
-      const response = await handleAudioGet(new Request(`http://localhost:3000/api/projects/${testProject.id}/audio?filter=all&audioKind=${kind}`),
-        { params: Promise.resolve({ id: testProject.id }) });
+      const response = await handleAudioGet(
+        new Request(`http://localhost:3000/api/projects/${testProject.id}/audio?filter=all&audioKind=${kind}`),
+        { params: Promise.resolve({ id: testProject.id }) },
+      );
       return ((await response.json()).audio as Array<{ name: string }>).map((item) => item.name);
     };
     expect(await list("voice")).toEqual(["A hoarse ferryman"]);
@@ -172,27 +197,20 @@ describe("audio management and upload", () => {
 
     const postRes = await handleAudioPost(
       new Request(`http://localhost:3000/api/projects/${testProject.id}/audio`, { method: "POST", body: formData }),
-      { params: Promise.resolve({ id: testProject.id }) }
+      { params: Promise.resolve({ id: testProject.id }) },
     );
     const postData = await postRes.json();
     const genId = postData.media_id;
 
     // Rename
-    const renameRes = await handleAudioPatch(
-      new Request(`http://localhost:3000/api/projects/${testProject.id}/audio`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ mediaId: genId, name: "Intro Theme" }),
-      }),
-      { params: Promise.resolve({ id: testProject.id }) }
-    );
+    const renameRes = await projectOp(testProject.id, "rename_media", { media_id: genId, name: "Intro Theme" });
     expect(renameRes.status).toBe(200);
 
     const audios = listProjectAudio(testProject.id, "all", db);
     expect(audios[0].name).toBe("Intro Theme");
   });
 
-  it("keeps its name through the route and its favorite through set_favorite", async () => {
+  it("keeps its name through rename_media and its favorite through set_favorite", async () => {
     const blob = new Blob([audioContent], { type: "audio/mp3" });
     const file = new File([blob], "both.mp3", { type: "audio/mp3" });
     const formData = new FormData();
@@ -200,19 +218,12 @@ describe("audio management and upload", () => {
 
     const postRes = await handleAudioPost(
       new Request(`http://localhost:3000/api/projects/${testProject.id}/audio`, { method: "POST", body: formData }),
-      { params: Promise.resolve({ id: testProject.id }) }
+      { params: Promise.resolve({ id: testProject.id }) },
     );
     const postData = await postRes.json();
     const genId = postData.media_id;
 
-    const patchRes = await handleAudioPatch(
-      new Request(`http://localhost:3000/api/projects/${testProject.id}/audio`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ mediaId: genId, name: "Favorite Theme" }),
-      }),
-      { params: Promise.resolve({ id: testProject.id }) }
-    );
+    const patchRes = await projectOp(testProject.id, "rename_media", { media_id: genId, name: "Favorite Theme" });
     expect(patchRes.status).toBe(200);
     expect((await projectOp(testProject.id, "set_favorite", { media_id: genId, favorite: true })).status).toBe(200);
 
@@ -230,7 +241,7 @@ describe("audio management and upload", () => {
 
     const postRes = await handleAudioPost(
       new Request(`http://localhost:3000/api/projects/${testProject.id}/audio`, { method: "POST", body: formData }),
-      { params: Promise.resolve({ id: testProject.id }) }
+      { params: Promise.resolve({ id: testProject.id }) },
     );
     const postData = await postRes.json();
     const genId = postData.media_id;

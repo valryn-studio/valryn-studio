@@ -1,12 +1,14 @@
 import { NextResponse } from "next/server";
 import { composeShot } from "@/src/server/prompt/compose";
-import { getShot } from "@/src/server/db/accessors/shots";
+import { getShot } from "@/src/server/project/shots";
+import { routeError } from "@/src/server/route-error";
 
 /** Reference allocation for the create bar; no prompt diagnostics. */
 export async function GET(_request: Request, { params }: { params: Promise<{ id: string; shotId: string }> }) {
   try {
     const { id, shotId } = await params;
-    if (getShot(shotId, undefined, id)?.project_id !== id) return NextResponse.json({ error: "Shot not found in this project." }, { status: 404 });
+    if (getShot(shotId, undefined, id)?.project_id !== id)
+      return NextResponse.json({ error: "Shot not found in this project." }, { status: 404 });
     const composed = composeShot(shotId, { projectId: id });
 
     return NextResponse.json({
@@ -16,7 +18,7 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
       dimensions: { width: composed.width, height: composed.height },
       checkpoint: composed.checkpoint,
     });
-  } catch (error: any) {
-    return NextResponse.json({ error: error.message }, { status: error.status || 500 });
+  } catch (error) {
+    return routeError(error);
   }
 }

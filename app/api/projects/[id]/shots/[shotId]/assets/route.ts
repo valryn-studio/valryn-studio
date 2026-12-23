@@ -1,8 +1,9 @@
 import { NextResponse } from "next/server";
 import { getDb } from "@/src/server/db/connection";
-import { attachAssetToShot, detachAssetFromShot, getShot } from "@/src/server/db/accessors/shots";
+import { attachAssetToShot, detachAssetFromShot, getShot } from "@/src/server/project/shots";
 import Database from "better-sqlite3";
 import { projectModel } from "@/src/server/project-fs/model";
+import { routeError } from "@/src/server/route-error";
 
 /**
  * Both ids have to belong to the project in the URL.
@@ -12,12 +13,7 @@ import { projectModel } from "@/src/server/project-fs/model";
  * another, and the copy-on-import rule that keeps projects independent would
  * quietly stop holding.
  */
-function scopeCheck(
-  db: Database.Database,
-  projectId: string,
-  shotId: string,
-  assetId: string
-): string | null {
+function scopeCheck(db: Database.Database, projectId: string, shotId: string, assetId: string): string | null {
   const model = projectModel(projectId, db);
   if (!model?.shots.some((shot) => shot.id === shotId)) return "No such shot in this project.";
 
@@ -63,12 +59,12 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
         slotIndex: typeof body.slot_index === "number" ? body.slot_index : undefined,
       },
       db,
-      projectId
+      projectId,
     );
 
     return NextResponse.json({ shot: getShot(shotId, db, projectId) });
-  } catch (error: any) {
-    return NextResponse.json({ error: error.message }, { status: error.status || 500 });
+  } catch (error) {
+    return routeError(error);
   }
 }
 
@@ -88,13 +84,12 @@ export async function DELETE(request: Request, { params }: { params: Promise<{ i
     if (problem) return NextResponse.json({ error: problem }, { status: 404 });
 
     // A query string carries the literal words when a caller interpolates undefined.
-    const assetImageId =
-      !rawImageId || rawImageId === "undefined" || rawImageId === "null" ? null : rawImageId;
+    const assetImageId = !rawImageId || rawImageId === "undefined" || rawImageId === "null" ? null : rawImageId;
 
     detachAssetFromShot(shotId, assetId, assetImageId, db, projectId);
 
     return NextResponse.json({ shot: getShot(shotId, db, projectId) });
-  } catch (error: any) {
-    return NextResponse.json({ error: error.message }, { status: error.status || 500 });
+  } catch (error) {
+    return routeError(error);
   }
 }

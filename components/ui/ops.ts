@@ -35,7 +35,9 @@ function opFailure(body: any, status: number): Error {
  */
 export async function callOp<T = any>(projectId: string, name: string, input: Record<string, unknown> = {}): Promise<T> {
   const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/ops/${name}`, {
-    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input),
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(input),
   });
   const body = await res.json().catch(() => ({}));
   if (!res.ok || body.ok !== true) throw opFailure(body, res.status);
@@ -45,7 +47,9 @@ export async function callOp<T = any>(projectId: string, name: string, input: Re
 /** Call a studio op (one that names no project in its path), as `callOp` does. */
 export async function callStudioOp<T = any>(name: string, input: Record<string, unknown> = {}): Promise<T> {
   const res = await fetch(`/api/ops/${name}`, {
-    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input),
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(input),
   });
   const body = await res.json().catch(() => ({}));
   if (!res.ok || body.ok !== true) throw opFailure(body, res.status);
@@ -58,11 +62,20 @@ export async function callStudioOp<T = any>(name: string, input: Record<string, 
  * one was kept, for the view to show.
  */
 export async function trashMedia(projectId: string, ids: string[]): Promise<{ deleted: number; refused: number; reason: string | null }> {
-  const result = await callOp<{ deleted: number; refused: number; results: Array<{ deleted: boolean; reason?: string }> }>(projectId, "delete_media", { media_ids: ids });
+  const result = await callOp<{ deleted: number; refused: number; results: Array<{ deleted: boolean; reason?: string }> }>(
+    projectId,
+    "delete_media",
+    { media_ids: ids },
+  );
   return { deleted: result.deleted, refused: result.refused, reason: result.results.find((item) => !item.deleted)?.reason ?? null };
 }
 
-interface GenerationItem { target: string; status: "queued" | "skipped" | "waiting" | "failed"; reason?: string; job_ids?: string[] }
+interface GenerationItem {
+  target: string;
+  status: "queued" | "skipped" | "waiting" | "failed";
+  reason?: string;
+  job_ids?: string[];
+}
 
 /**
  * Queue work from a click: a generation op with the click as consent to make
@@ -70,7 +83,12 @@ interface GenerationItem { target: string; status: "queued" | "skipped" | "waiti
  * price. Throws the first item that was not queued.
  */
 export async function queueGeneration(projectId: string, name: string, input: Record<string, unknown>): Promise<string[]> {
-  const result = await callOp<{ items: GenerationItem[] }>(projectId, name, { ...input, rerender: true, queue_behind: true, allow_unknown_cost: true });
+  const result = await callOp<{ items: GenerationItem[] }>(projectId, name, {
+    ...input,
+    rerender: true,
+    queue_behind: true,
+    allow_unknown_cost: true,
+  });
   const missed = result.items.find((item) => item.status !== "queued");
   if (missed) throw new Error(missed.reason || t("queue.couldNotQueue"));
   return result.items.flatMap((item) => item.job_ids ?? []);
@@ -81,17 +99,36 @@ export async function queueGeneration(projectId: string, name: string, input: Re
  * its row from `list_jobs` when done; rejects with its error when it fails or
  * is canceled.
  */
-export function waitForJob(projectId: string, jobId: string): Promise<{ id: string; status: string; output_path: string | null; error: string | null }> {
+export function waitForJob(
+  projectId: string,
+  jobId: string,
+): Promise<{ id: string; status: string; output_path: string | null; error: string | null }> {
   return new Promise((resolve, reject) => {
     let settled = false;
     const check = async () => {
       try {
-        const { jobs } = await callOp<{ jobs: Array<{ id: string; status: string; output_path: string | null; error: string | null }> }>(projectId, "list_jobs");
+        const { jobs } = await callOp<{ jobs: Array<{ id: string; status: string; output_path: string | null; error: string | null }> }>(
+          projectId,
+          "list_jobs",
+        );
         const job = jobs.find((entry) => entry.id === jobId);
         if (!job || settled) return;
-        if (job.status === "done") { settled = true; stop(); resolve(job); }
-        else if (job.status === "failed" || job.status === "canceled") { settled = true; stop(); reject(new Error(job.error || t(job.status === "failed" ? "job.wasFailed" : "job.wasCanceled"))); }
-      } catch (error) { if (!settled) { settled = true; stop(); reject(error); } }
+        if (job.status === "done") {
+          settled = true;
+          stop();
+          resolve(job);
+        } else if (job.status === "failed" || job.status === "canceled") {
+          settled = true;
+          stop();
+          reject(new Error(job.error || t(job.status === "failed" ? "job.wasFailed" : "job.wasCanceled")));
+        }
+      } catch (error) {
+        if (!settled) {
+          settled = true;
+          stop();
+          reject(error);
+        }
+      }
     };
     // A finished job is announced once; a reconnect may have missed it, so read the row again then.
     const stop = subscribeQueueEvents((event) => {

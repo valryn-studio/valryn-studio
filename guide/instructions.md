@@ -27,6 +27,7 @@ Valryn listens at `http://127.0.0.1:3000`, on this computer only, with no token.
 - Review your own work (storyboards, takes, the cut) against the checklists and keep going. Stop for the user only where they asked to look, and write that request in `notes/<date>.md` in their words. Never ask them to approve `look.md` or treatments.
 - Selections are explicit (`set_favorite`, `pin_take`, `select` on `review_media`, or `favorite`/`pinned_take` in the owner file); a score never selects anything by itself. Pin the take your review chose and say why; keep a choice the user made unless they ask.
 - Remove media only with `delete_media`, `delete_asset`, `delete_shot` or `delete_scene` (to the system Trash), and only what the user confirms. Never delete, move or overwrite project files yourself.
+- Faces are fixed only in the finishing pass, once the user says the cut is final (`workflow` guide, step 13): never `face_check` or `face_fix` while takes are still being replaced.
 - At the end of a session, append what was made, chosen and left open to `notes/<date>.md`.
 
 ## Feedback

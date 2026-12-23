@@ -1,7 +1,14 @@
-import type Database from 'better-sqlite3';
-import { getSetting, setSetting } from '../db/accessors/settings';
-import type { QueueLane } from './lanes';
-import { CONCURRENCY_DEFAULTS, CONCURRENCY_MAX, CONCURRENT_LANES, MACHINE_LANE_SLOTS, type ConcurrentLane, type MachineLane } from './concurrency-limits';
+import type Database from "better-sqlite3";
+import { getSetting, setSetting } from "../db/accessors/settings";
+import type { QueueLane } from "./lanes";
+import {
+  CONCURRENCY_DEFAULTS,
+  CONCURRENCY_MAX,
+  CONCURRENT_LANES,
+  MACHINE_LANE_SLOTS,
+  type ConcurrentLane,
+  type MachineLane,
+} from "../../providers/concurrency-limits";
 
 /*
   How many jobs a remote lane runs at once. FAL runs requests side by side up
@@ -10,12 +17,12 @@ import { CONCURRENCY_DEFAULTS, CONCURRENCY_MAX, CONCURRENT_LANES, MACHINE_LANE_S
   deploy time). RunningHub runs as many tasks as the plan has slots; a submit
   past that is refused there and waits here. Transcripts and motion renders
   run a fixed few at once (MACHINE_LANE_SLOTS); Local and exports stay serial:
-  one GPU runs one ComfyUI. Defaults and bounds live in concurrency-limits.ts.
+  one GPU runs one ComfyUI. Defaults and bounds live in src/providers/concurrency-limits.ts.
 */
 
 export { CONCURRENCY_DEFAULTS, CONCURRENCY_MAX, CONCURRENT_LANES, type ConcurrentLane };
 
-const KEY = 'queue_concurrency';
+const KEY = "queue_concurrency";
 
 export type ConcurrencySetting = Record<ConcurrentLane, number>;
 
@@ -24,9 +31,12 @@ const valid = (lane: ConcurrentLane, value: unknown): value is number =>
 
 export function getConcurrency(db: Database.Database): ConcurrencySetting {
   let stored: Partial<ConcurrencySetting> = {};
-  try { stored = JSON.parse(getSetting(KEY, db) ?? '{}'); } catch {}
-  return Object.fromEntries(CONCURRENT_LANES.map((lane) =>
-    [lane, valid(lane, stored[lane]) ? stored[lane] : CONCURRENCY_DEFAULTS[lane]])) as ConcurrencySetting;
+  try {
+    stored = JSON.parse(getSetting(KEY, db) ?? "{}");
+  } catch {}
+  return Object.fromEntries(
+    CONCURRENT_LANES.map((lane) => [lane, valid(lane, stored[lane]) ? stored[lane] : CONCURRENCY_DEFAULTS[lane]]),
+  ) as ConcurrencySetting;
 }
 
 export function setConcurrency(db: Database.Database, input: Partial<ConcurrencySetting>): ConcurrencySetting {

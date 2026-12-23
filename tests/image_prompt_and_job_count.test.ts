@@ -3,7 +3,7 @@ import Database from "better-sqlite3";
 import crypto from "crypto";
 import { migrate } from "../src/server/db/migrate";
 import { createProject, writeProjectMedia } from "./helpers/project";
-import { listProjectImages } from "../src/server/db/accessors/assets";
+import { listProjectImages } from "../src/server/project/media-library";
 import { countPendingJobs } from "../src/server/db/accessors/jobs";
 
 /**
@@ -28,10 +28,18 @@ describe("an image carries the prompt that made it", () => {
     const sha = "a".repeat(64);
     writeProjectMedia(projectId, "unassigned/images/ref-a.png", {}, { db });
     writeProjectMedia(projectId, "unassigned/images/ref-b.png", {}, { db });
-    const image = writeProjectMedia(projectId, "unassigned/images/alley.png", {
-      prompt: "A rain-slicked alley at night, sodium light.",
-      references: [{ path: "unassigned/images/ref-a.png", sha256: sha }, { path: "unassigned/images/ref-b.png", sha256: sha }],
-    }, { db });
+    const image = writeProjectMedia(
+      projectId,
+      "unassigned/images/alley.png",
+      {
+        prompt: "A rain-slicked alley at night, sodium light.",
+        references: [
+          { path: "unassigned/images/ref-a.png", sha256: sha },
+          { path: "unassigned/images/ref-b.png", sha256: sha },
+        ],
+      },
+      { db },
+    );
 
     const img = listProjectImages(projectId, "all", db).find((i) => i.id === image.id)!;
     expect(img.prompt).toBe("A rain-slicked alley at night, sodium light.");
@@ -72,7 +80,7 @@ describe("the pending job count", () => {
     const id = crypto.randomUUID();
     db.prepare(
       `INSERT INTO jobs (id, project_id, type, status, params_json, created_at)
-       VALUES (?, ?, ?, ?, '{}', ?)`
+       VALUES (?, ?, ?, ?, '{}', ?)`,
     ).run(id, project, type, status, new Date().toISOString());
     return id;
   };

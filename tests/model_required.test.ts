@@ -61,7 +61,10 @@ describe("the weights a job needs", () => {
 
   it("finds the folder a speech node loads, with the tokenizer it loads beside it", () => {
     // Voice design never loads the cloning model.
-    expect(weightsNamed({ graph: speechGraph() }).map((model) => model.id)).toEqual(["qwen3-tts-tokenizer-12hz", "qwen3-tts-12hz-1.7b-voicedesign"]);
+    expect(weightsNamed({ graph: speechGraph() }).map((model) => model.id)).toEqual([
+      "qwen3-tts-tokenizer-12hz",
+      "qwen3-tts-12hz-1.7b-voicedesign",
+    ]);
   });
 });
 
@@ -88,7 +91,10 @@ describe("refusing work whose weights are missing", () => {
     const refusal = await assertWeightsPresent([need], db).catch((error) => error);
     expect(refusal.status).toBe(409);
     expect(refusal.message).toMatch(/Qwen3-TTS/);
-    expect(refusal.data.missing_models[0].models.map((model: { id: string }) => model.id)).toEqual(["qwen3-tts-tokenizer-12hz", speechModel().id]);
+    expect(refusal.data.missing_models[0].models.map((model: { id: string }) => model.id)).toEqual([
+      "qwen3-tts-tokenizer-12hz",
+      speechModel().id,
+    ]);
 
     await install(speechModel().id);
     await install("qwen3-tts-tokenizer-12hz");

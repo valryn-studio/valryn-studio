@@ -7,7 +7,7 @@ import { Icon, ICON_STROKE } from "../../ui/icons";
 import { callStudioOp } from "../../ui/ops";
 import type { ProviderItem, RememberedProvider } from "../../workspace/ProviderDropdown";
 import { COMFY_PROVIDERS, ProviderDetail, type Concurrency, type ProviderKind } from "./ProviderDetail";
-import { formatAge, PRIMARY_CLASS, redactError } from "../shared";
+import { checkedAt, formatAge, isStaleCheck, PRIMARY_CLASS, redactError } from "../shared";
 
 /*
   Every provider Valryn can render on, as one list: the ones set up, each
@@ -29,7 +29,11 @@ const DOT: Record<ProviderItem["status"], string> = {
 
 function hostOf(url?: string): string {
   if (!url) return "";
-  try { return new URL(url).host; } catch { return url.replace(/^https?:\/\//, "").replace(/\/.*$/, ""); }
+  try {
+    return new URL(url).host;
+  } catch {
+    return url.replace(/^https?:\/\//, "").replace(/\/.*$/, "");
+  }
 }
 
 const isLoopback = (host: string) => /^(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/i.test(host);
@@ -82,7 +86,9 @@ export function ProvidersPanel({
     }
   }, [t]);
 
-  useEffect(() => { void load(); }, [load]);
+  useEffect(() => {
+    void load();
+  }, [load]);
 
   // The dropdown's Configure on a provider that is not set up opens it ready to add.
   useEffect(() => {
@@ -92,12 +98,18 @@ export function ProvidersPanel({
 
   useDismiss(menuOpen, menuRef, () => setMenuOpen(false));
 
-  const changed = async () => { await load(); onRefresh(); };
+  const changed = async () => {
+    await load();
+    onRefresh();
+  };
 
   const saveConcurrency = async (next: Concurrency) => {
     setError(null);
-    try { setConcurrency(await callStudioOp("set_queue_concurrency", next)); }
-    catch (err: any) { setError(err.message); }
+    try {
+      setConcurrency(await callStudioOp("set_queue_concurrency", next));
+    } catch (err: any) {
+      setError(err.message);
+    }
   };
 
   if (!providers) {
@@ -111,17 +123,33 @@ export function ProvidersPanel({
       const host = hostOf(item.url);
       return isLoopback(host) ? t("providers.where.local", { host }) : t("providers.where.localRemote", { host });
     }
-    if (item.provider === "modal" && settings.modal_workspace) return t("providers.where.modalWorkspace", { workspace: settings.modal_workspace });
+    if (item.provider === "modal" && settings.modal_workspace)
+      return t("providers.where.modalWorkspace", { workspace: settings.modal_workspace });
     return t(`providers.where.${item.provider}`);
   };
 
   const statusLine = (item: ProviderItem) => {
-    const age = item.last_seen_at ? formatAge(new Date(item.last_seen_at)) : "";
+    const age = item.last_seen_at ? formatAge(checkedAt(item.last_seen_at)) : "";
     switch (item.status) {
-      case "available": return <span className="text-health">{t("settings.connected")}{age ? ` · ${t("settings.checked", { age })}` : ""}</span>;
-      case "unavailable": return <span className="text-fail" title={item.last_error ?? undefined}>{t("settings.failed")} · {redactError(item.last_error || item.statusDetail || t("provider.error"))}</span>;
-      case "not_tested": return <span className="text-warn">{t("settings.notTested")}</span>;
-      default: return <span className="text-ink-dim">{t("settings.notConfigured")}</span>;
+      case "available":
+        return isStaleCheck(item.last_seen_at) ? (
+          <span className="text-ink-dim">{age ? t("provider.lastChecked", { age }) : t("provider.available")}</span>
+        ) : (
+          <span className="text-health">
+            {t("settings.connected")}
+            {age ? ` · ${t("settings.checked", { age })}` : ""}
+          </span>
+        );
+      case "unavailable":
+        return (
+          <span className="text-fail" title={item.last_error ?? undefined}>
+            {t("settings.failed")} · {redactError(item.last_error || item.statusDetail || t("provider.error"))}
+          </span>
+        );
+      case "not_tested":
+        return <span className="text-warn">{t("settings.notTested")}</span>;
+      default:
+        return <span className="text-ink-dim">{t("settings.notConfigured")}</span>;
     }
   };
 
@@ -148,7 +176,11 @@ export function ProvidersPanel({
                     key={item.provider}
                     type="button"
                     role="menuitem"
-                    onClick={() => { setAdding(item.provider); setOpen(item.provider); setMenuOpen(false); }}
+                    onClick={() => {
+                      setAdding(item.provider);
+                      setOpen(item.provider);
+                      setMenuOpen(false);
+                    }}
                     className="w-full text-left px-2.5 py-2 rounded-lg hover:bg-surface-2/60 transition-colors"
                   >
                     <span className="block text-xs font-medium text-ink">{item.name}</span>
@@ -161,65 +193,88 @@ export function ProvidersPanel({
         )}
       </div>
 
-      {error && <p role="alert" className="text-2xs text-fail">{error}</p>}
-
-      {listed.length === 0 && (
-        <p className="text-2xs text-ink-dim leading-relaxed">{t("providers.empty")}</p>
+      {error && (
+        <p role="alert" className="text-2xs text-fail">
+          {error}
+        </p>
       )}
 
-      {([
-        ["comfy", t("providers.groupComfy"), listed.filter((item) => COMFY_PROVIDERS.includes(item.provider))],
-        ["api", t("providers.groupApi"), listed.filter((item) => !COMFY_PROVIDERS.includes(item.provider))],
-      ] as const).map(([group, heading, members]) => members.length > 0 && (
-        <section key={group} className="space-y-1.5" aria-label={heading}>
-          <h5 className="text-2xs text-ink-dim">{heading}</h5>
-          <ul className="rounded-block border border-hairline divide-y divide-hairline">
-            {members.map((item) => {
-              const isOpen = open === item.provider;
-              const isDefault = selection?.provider === item.provider && item.status !== "not_setup";
-              return (
-                <li key={item.provider} className={isOpen ? "bg-surface-2/40" : ""}>
-                  <button
-                    type="button"
-                    onClick={() => setOpen(isOpen ? null : item.provider)}
-                    aria-expanded={isOpen}
-                    className="w-full px-4 py-3 flex items-center gap-3 text-left hover:bg-surface-2/40 transition-colors"
-                  >
-                    <span className={`w-1.5 h-1.5 rounded-full flex-none ${DOT[item.status]}`} aria-hidden="true" />
-                    <span className="flex-1 min-w-0">
-                      <span className="flex items-center gap-2">
-                        <span className="text-xs font-medium text-ink">{item.name}</span>
-                        {isDefault && <span className="text-2xs px-1.5 py-0.5 rounded bg-accent/20 text-accent">{t("providers.default")}</span>}
-                      </span>
-                      <span className="block text-2xs text-ink-dim truncate">{where(item)}</span>
-                      <span className="block text-2xs truncate">{statusLine(item)}</span>
-                    </span>
-                    <Icon.chevronDown size={12} strokeWidth={ICON_STROKE} className={`text-ink-dim flex-none transition-transform ${isOpen ? "rotate-180" : ""}`} />
-                  </button>
-                  {isOpen && (
-                    <div className="px-4 pb-4">
-                      <ProviderDetail
-                        item={item}
-                        isDefault={isDefault}
-                        settings={settings}
-                        localBackend={localBackend}
-                        concurrency={concurrency}
-                        onConcurrency={saveConcurrency}
-                        onChanged={changed}
-                      />
-                      {item.provider === adding && (
-                        <button type="button" onClick={() => { setAdding(null); setOpen(null); }} className="mt-3 text-2xs text-ink-dim hover:text-ink">
-                          {t("common.cancel")}
-                        </button>
+      {listed.length === 0 && <p className="text-2xs text-ink-dim leading-relaxed">{t("providers.empty")}</p>}
+
+      {(
+        [
+          ["comfy", t("providers.groupComfy"), listed.filter((item) => COMFY_PROVIDERS.includes(item.provider))],
+          ["api", t("providers.groupApi"), listed.filter((item) => !COMFY_PROVIDERS.includes(item.provider))],
+        ] as const
+      ).map(
+        ([group, heading, members]) =>
+          members.length > 0 && (
+            <section key={group} className="space-y-1.5" aria-label={heading}>
+              <h5 className="text-2xs text-ink-dim">{heading}</h5>
+              <ul className="rounded-block border border-hairline divide-y divide-hairline">
+                {members.map((item) => {
+                  const isOpen = open === item.provider;
+                  const isDefault = selection?.provider === item.provider && item.status !== "not_setup";
+                  return (
+                    <li key={item.provider} className={isOpen ? "bg-surface-2/40" : ""}>
+                      <button
+                        type="button"
+                        onClick={() => setOpen(isOpen ? null : item.provider)}
+                        aria-expanded={isOpen}
+                        className="w-full px-4 py-3 flex items-center gap-3 text-left hover:bg-surface-2/40 transition-colors"
+                      >
+                        <span
+                          className={`w-1.5 h-1.5 rounded-full flex-none ${item.status === "available" && isStaleCheck(item.last_seen_at) ? DOT.not_setup : DOT[item.status]}`}
+                          aria-hidden="true"
+                        />
+                        <span className="flex-1 min-w-0">
+                          <span className="flex items-center gap-2">
+                            <span className="text-xs font-medium text-ink">{item.name}</span>
+                            {isDefault && (
+                              <span className="text-2xs px-1.5 py-0.5 rounded bg-accent/20 text-accent">{t("providers.default")}</span>
+                            )}
+                          </span>
+                          <span className="block text-2xs text-ink-dim truncate">{where(item)}</span>
+                          <span className="block text-2xs truncate">{statusLine(item)}</span>
+                        </span>
+                        <Icon.chevronDown
+                          size={12}
+                          strokeWidth={ICON_STROKE}
+                          className={`text-ink-dim flex-none transition-transform ${isOpen ? "rotate-180" : ""}`}
+                        />
+                      </button>
+                      {isOpen && (
+                        <div className="px-4 pb-4">
+                          <ProviderDetail
+                            item={item}
+                            isDefault={isDefault}
+                            settings={settings}
+                            localBackend={localBackend}
+                            concurrency={concurrency}
+                            onConcurrency={saveConcurrency}
+                            onChanged={changed}
+                          />
+                          {item.provider === adding && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setAdding(null);
+                                setOpen(null);
+                              }}
+                              className="mt-3 text-2xs text-ink-dim hover:text-ink"
+                            >
+                              {t("common.cancel")}
+                            </button>
+                          )}
+                        </div>
                       )}
-                    </div>
-                  )}
-                </li>
-              );
-            })}
-          </ul>
-        </section>
-      ))}
+                    </li>
+                  );
+                })}
+              </ul>
+            </section>
+          ),
+      )}
     </div>
   );
 }

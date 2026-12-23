@@ -10,10 +10,7 @@ import { MIGRATIONS, SCHEMA_VERSION } from "./migrations";
  * one that runs.
  */
 export function getSchemaSql(): string {
-  const candidatePaths = [
-    path.resolve(process.cwd(), "src/server/db/schema.sql"),
-    path.resolve(__dirname, "schema.sql"),
-  ];
+  const candidatePaths = [path.resolve(process.cwd(), "src/server/db/schema.sql"), path.resolve(__dirname, "schema.sql")];
 
   for (const p of candidatePaths) {
     try {
@@ -22,8 +19,7 @@ export function getSchemaSql(): string {
   }
 
   throw new Error(
-    `Could not locate src/server/db/schema.sql (looked in: ${candidatePaths.join(", ")}). ` +
-      "Run migrations from the project root."
+    `Could not locate src/server/db/schema.sql (looked in: ${candidatePaths.join(", ")}). ` + "Run migrations from the project root.",
   );
 }
 
@@ -40,16 +36,28 @@ export function migrate(db?: Database.Database): void {
   // A local ComfyUI connection when there is none yet, and FAL.AI and RunningHub beside it.
   const hasBackend = targetDb.prepare("SELECT 1 FROM backends LIMIT 1").get();
   if (!hasBackend) {
-    targetDb.prepare(`INSERT INTO backends (id, name, kind, url, is_active, last_status, last_seen_at)
-      VALUES ('local-default', 'ComfyUI', 'local', 'http://127.0.0.1:8188', 1, 'configured', datetime('now'))`).run();
+    targetDb
+      .prepare(
+        `INSERT INTO backends (id, name, kind, url, is_active, last_status, last_seen_at)
+      VALUES ('local-default', 'ComfyUI', 'local', 'http://127.0.0.1:8188', 1, 'configured', datetime('now'))`,
+      )
+      .run();
   }
-  targetDb.prepare(`INSERT INTO backends (id, name, kind, url, is_active, last_status, last_seen_at)
+  targetDb
+    .prepare(
+      `INSERT INTO backends (id, name, kind, url, is_active, last_status, last_seen_at)
     SELECT 'fal-default', 'FAL.AI', 'fal', 'https://fal.ai', 0, 'configured', datetime('now')
-    WHERE NOT EXISTS (SELECT 1 FROM backends WHERE kind = 'fal')`).run();
+    WHERE NOT EXISTS (SELECT 1 FROM backends WHERE kind = 'fal')`,
+    )
+    .run();
   // RunningHub, like FAL, is a key in settings; its row remembers the last connection test.
-  targetDb.prepare(`INSERT INTO backends (id, name, kind, url, is_active, last_status, last_seen_at)
+  targetDb
+    .prepare(
+      `INSERT INTO backends (id, name, kind, url, is_active, last_status, last_seen_at)
     SELECT 'runninghub-default', 'RunningHub', 'runninghub', 'https://www.runninghub.ai', 0, 'configured', datetime('now')
-    WHERE NOT EXISTS (SELECT 1 FROM backends WHERE kind = 'runninghub')`).run();
+    WHERE NOT EXISTS (SELECT 1 FROM backends WHERE kind = 'runninghub')`,
+    )
+    .run();
 
   // Grouping reorders the queue only; the shot list stays in story order.
   targetDb.prepare("INSERT OR IGNORE INTO settings (key, value) VALUES ('dispatch_strict_order', 'false')").run();
@@ -69,7 +77,9 @@ export function upgrade(db: Database.Database, schemaSql: string): void {
     return;
   }
   if (from > SCHEMA_VERSION) {
-    throw new Error(`data/valryn.db is at schema version ${from}, newer than this Valryn (${SCHEMA_VERSION}). Run the newer release, or restore a backup.`);
+    throw new Error(
+      `data/valryn.db is at schema version ${from}, newer than this Valryn (${SCHEMA_VERSION}). Run the newer release, or restore a backup.`,
+    );
   }
   if (from === SCHEMA_VERSION) return;
 

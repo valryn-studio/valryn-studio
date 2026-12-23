@@ -60,8 +60,10 @@ const FRAMING_DIRECTIONS: Record<string, string> = {
   wide: "Wide shot: the whole setting is in frame and the people are small within it.",
   "medium-wide": "Medium-wide shot: the people are framed from the knees up, with the setting around them.",
   medium: "Medium shot: the people are framed from the waist up.",
-  "close-up": "Close-up: the subject fills the frame. A face is framed from the shoulders up, hands or an object fill most of the frame, and little of the setting is visible.",
-  "over-the-shoulder": "Over-the-shoulder shot: the camera is behind one person's shoulder, which is soft in the foreground, looking at the other person.",
+  "close-up":
+    "Close-up: the subject fills the frame. A face is framed from the shoulders up, hands or an object fill most of the frame, and little of the setting is visible.",
+  "over-the-shoulder":
+    "Over-the-shoulder shot: the camera is behind one person's shoulder, which is soft in the foreground, looking at the other person.",
   "full body": "Full-body shot: each person is framed head to toe with a little room around them.",
 };
 
@@ -127,7 +129,7 @@ export function draftPanelPrompt(input: PanelPromptInput): string {
   if (input.slot === "end" && startIndex >= 0) {
     const label = refName(input.referenceStyle, startIndex);
     lines.push(
-      `${frame} The same shot as ${label}, moments later, in the same location. ${closingCamera(input.cameraMotion, label)} The people are exactly the people in ${label}, each appearing once. Change only what the action below changes.`
+      `${frame} The same shot as ${label}, moments later, in the same location. ${closingCamera(input.cameraMotion, label)} The people are exactly the people in ${label}, each appearing once. Change only what the action below changes.`,
     );
   } else {
     lines.push(style ? `${frame} ${style}` : frame);
@@ -145,7 +147,7 @@ export function draftPanelPrompt(input: PanelPromptInput): string {
   // A closing frame takes its framing from its opening frame and the camera
   // movement; restating a shot size could only contradict it.
   lines.push(
-    `${rendering.finish}${rendering.photographic ? ", natural skin texture" : ""}, sharp focus on the subject. No text, captions, watermarks, split panels, borders, or reference-sheet layout.`
+    `${rendering.finish}${rendering.photographic ? ", natural skin texture" : ""}, sharp focus on the subject. No text, captions, watermarks, split panels, borders, or reference-sheet layout.`,
   );
   return lines.join("\n\n");
 }

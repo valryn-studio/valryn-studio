@@ -8,8 +8,13 @@ import { parseMultipart } from "../src/server/media/multipart";
 import { withUploadRequestPolicy, withRequestPolicy } from "../src/server/request-policy";
 
 let directory: string;
-beforeEach(async () => { directory = await fs.promises.mkdtemp(path.join(os.tmpdir(), "sprint-transfer-")); });
-afterEach(async () => { vi.restoreAllMocks(); await fs.promises.rm(directory, { recursive: true, force: true }); });
+beforeEach(async () => {
+  directory = await fs.promises.mkdtemp(path.join(os.tmpdir(), "sprint-transfer-"));
+});
+afterEach(async () => {
+  vi.restoreAllMocks();
+  await fs.promises.rm(directory, { recursive: true, force: true });
+});
 
 it("streams downloads, rejects declared and chunked overages, and removes partial files", async () => {
   const destination = path.join(directory, "media.bin");
@@ -26,11 +31,15 @@ it("streams downloads, rejects declared and chunked overages, and removes partia
 });
 
 it("rejects redirect downgrades and never forwards credentials across origins", async () => {
-  const fetcher = vi.spyOn(globalThis, "fetch").mockImplementation(async () => new Response(null, { status: 302, headers: { location: "http://other.example/private" } }));
+  const fetcher = vi
+    .spyOn(globalThis, "fetch")
+    .mockImplementation(async () => new Response(null, { status: 302, headers: { location: "http://other.example/private" } }));
   await expect(downloadToFile("https://provider.example/file", path.join(directory, "out"))).rejects.toThrow(/downgrade/);
   expect(fetcher).toHaveBeenCalledTimes(1);
   fetcher.mockReset().mockResolvedValue(new Response(null, { status: 302, headers: { location: "https://other.example/private" } }));
-  await expect(downloadToFile("https://provider.example/file", path.join(directory, "out"), { headers: { Authorization: "private" } })).rejects.toThrow(/origin/);
+  await expect(
+    downloadToFile("https://provider.example/file", path.join(directory, "out"), { headers: { Authorization: "private" } }),
+  ).rejects.toThrow(/origin/);
   expect(fetcher).toHaveBeenCalledTimes(1);
 });
 
@@ -50,7 +59,10 @@ it("settles stalled and aborted HTTP bodies and cleans temporary output", async 
     setTimeout(() => controller.abort(), 20);
     await expect(pending).rejects.toThrow();
     expect(await fs.promises.readdir(directory)).toEqual([]);
-  } finally { server.closeAllConnections(); await new Promise<void>((resolve) => server.close(() => resolve())); }
+  } finally {
+    server.closeAllConnections();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
 });
 
 /*
@@ -74,10 +86,16 @@ async function multipartRequest(form: FormData): Promise<Request> {
 }
 
 it("parses disk-backed multipart files and rejects excess files and bytes", async () => {
-  const form = new FormData(); form.set("shotId", "shot"); form.set("file", new File(["test"], "sample.wav", { type: "audio/wav" }));
+  const form = new FormData();
+  form.set("shotId", "shot");
+  form.set("file", new File(["test"], "sample.wav", { type: "audio/wav" }));
   const upload = await parseMultipart(await multipartRequest(form), 8);
-  try { expect(upload.get("shotId")).toBe("shot"); expect(await (upload.get("file") as File).text()).toBe("test"); }
-  finally { await upload.dispose(); }
+  try {
+    expect(upload.get("shotId")).toBe("shot");
+    expect(await (upload.get("file") as File).text()).toBe("test");
+  } finally {
+    await upload.dispose();
+  }
   await expect(parseMultipart(await multipartRequest(form), 3)).rejects.toThrow(/limit/);
   form.append("file", new File(["x"], "second.wav"));
   await expect(parseMultipart(await multipartRequest(form), 8)).rejects.toThrow(/files/);
@@ -86,17 +104,16 @@ it("parses disk-backed multipart files and rejects excess files and bytes", asyn
 it("enforces the browser boundary before an upload handler consumes a body", async () => {
   const handler = vi.fn(async () => Response.json({ ok: true }));
   const secure = withUploadRequestPolicy(handler);
-  expect((await secure(new Request("http://localhost/api/projects/p/videos", { headers: { Origin: "https://evil.example" } }), {})).status).toBe(403);
+  expect(
+    (await secure(new Request("http://localhost/api/projects/p/videos", { headers: { Origin: "https://evil.example" } }), {})).status,
+  ).toBe(403);
   expect(handler).not.toHaveBeenCalled();
 });
 
 it("keeps JSON content-type validation on non-upload handlers", async () => {
   const handler = vi.fn(async () => Response.json({ ok: true }));
   const secure = withRequestPolicy(handler);
-  const response = await secure(
-    new Request("http://localhost/api/projects/p/videos", { method: "POST", body: "{}" }),
-    {}
-  );
+  const response = await secure(new Request("http://localhost/api/projects/p/videos", { method: "POST", body: "{}" }), {});
   expect(response.status).toBe(415);
   expect(handler).not.toHaveBeenCalled();
 });

@@ -51,7 +51,10 @@ export function buildDrama3W4A8TtsGraph(input: Drama3W4A8TtsGraphInput): Record<
     "2": { class_type: "Drama3CodecLoader", inputs: { codec_name: DRAMA3_CODEC_MODEL } },
     "3": { class_type: "Drama3EncodeVoice", inputs: { codec: ["2", 0], audio: ["1", 0], transcript: referenceText } },
     "4": { class_type: "Drama3Loader", inputs: { model_name: DRAMA3_W4A8_MODEL, ...LOADER } },
-    "5": { class_type: "Drama3Generate", inputs: { model: ["4", 0], text, "voices.voice0": ["3", 0], seed: Math.abs(Math.trunc(input.seed)), ...CONTROLS } },
+    "5": {
+      class_type: "Drama3Generate",
+      inputs: { model: ["4", 0], text, "voices.voice0": ["3", 0], seed: Math.abs(Math.trunc(input.seed)), ...CONTROLS },
+    },
     "6": { class_type: "Drama3Decode", inputs: { codec: ["2", 0], codes: ["5", 0], shorten_long_pauses: true } },
     "7": saveAudioNode(["6", 0], "Valryn_Speech"),
   };

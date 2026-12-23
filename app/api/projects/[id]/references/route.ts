@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { projectModel } from "@/src/server/project-fs/model";
 import { mediaRequestUrl, mediaThumbRequestUrl } from "@/src/media/media-url";
+import { routeError } from "@/src/server/route-error";
 
 interface UnifiedReferenceItem {
   id: string;
@@ -21,13 +22,8 @@ interface UnifiedReferenceItem {
 /**
  * The media a picker can offer, filtered and bounded on the server.
  *
- * This used to answer with the project's entire library - every still, every
- * clip, every audio row - and the picker filtered and searched it in React. On
- * a 40-shot film that is the largest response the app produces, assembled to
- * render a list of at most a screenful, and it sat directly beside the cursor
- * pagination the libraries had just been given.
- *
- * Category, search and the cap are applied in SQL. `has_more` says when the
+ * On a long film the whole library is the largest response the app could make,
+ * so category, search and the cap are applied here, not in the picker. `has_more` says when the
  * answer was truncated, so the picker can say so rather than quietly showing
  * part of a library as though it were all of it.
  */
@@ -56,30 +52,31 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
     */
     const rawLimit = searchParams.get("limit");
     const limitParam = rawLimit === null || rawLimit.trim() === "" ? NaN : Number(rawLimit);
-    const limit = Number.isFinite(limitParam)
-      ? Math.max(1, Math.min(MAX_ITEMS, Math.floor(limitParam)))
-      : DEFAULT_ITEMS;
+    const limit = Number.isFinite(limitParam) ? Math.max(1, Math.min(MAX_ITEMS, Math.floor(limitParam))) : DEFAULT_ITEMS;
 
     const model = projectModel(projectId);
     if (!model) return NextResponse.json({ error: "Project not found" }, { status: 404 });
     const items: UnifiedReferenceItem[] = [];
     let truncated = false;
     const needle = q.toLocaleLowerCase();
-    const matches = (...fields: Array<string | null | undefined>) => !needle || fields.some((field) => field?.toLocaleLowerCase().includes(needle));
-    const order = <T,>(rows: T[], name: (row: T) => string, created: (row: T) => string, id: (row: T) => string): T[] =>
+    const matches = (...fields: Array<string | null | undefined>) =>
+      !needle || fields.some((field) => field?.toLocaleLowerCase().includes(needle));
+    const order = <T>(rows: T[], name: (row: T) => string, created: (row: T) => string, id: (row: T) => string): T[] =>
       [...rows].sort((a, b) =>
-        sort === "oldest" ? created(a).localeCompare(created(b)) || id(a).localeCompare(id(b))
-          : sort === "name" ? name(a).localeCompare(name(b), undefined, { sensitivity: "base" }) || id(a).localeCompare(id(b))
-            : created(b).localeCompare(created(a)) || id(b).localeCompare(id(a)));
-    const capped = <T,>(rows: T[]): T[] => {
+        sort === "oldest"
+          ? created(a).localeCompare(created(b)) || id(a).localeCompare(id(b))
+          : sort === "name"
+            ? name(a).localeCompare(name(b), undefined, { sensitivity: "base" }) || id(a).localeCompare(id(b))
+            : created(b).localeCompare(created(a)) || id(b).localeCompare(id(a)),
+      );
+    const capped = <T>(rows: T[]): T[] => {
       if (rows.length > limit) truncated = true;
       return rows.slice(0, limit);
     };
 
     /** Whether this media kind survives both the caller's constraint and the open tab. */
     const wants = (kind: "image" | "video" | "audio"): boolean => {
-      const allowedByFilter =
-        filter === "all" || filter === kind || (kind === "image" && ASSET_CATEGORIES.includes(filter));
+      const allowedByFilter = filter === "all" || filter === kind || (kind === "image" && ASSET_CATEGORIES.includes(filter));
       if (!allowedByFilter) return false;
       if (category === "all" || category === "upload") return true;
       if (category === kind) return true;
@@ -88,11 +85,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
 
     // 1. Images
     if (wants("image")) {
-      const assetKind = ASSET_CATEGORIES.includes(category)
-        ? category
-        : ASSET_CATEGORIES.includes(filter)
-          ? filter
-          : null;
+      const assetKind = ASSET_CATEGORIES.includes(category) ? category : ASSET_CATEGORIES.includes(filter) ? filter : null;
       const assets = new Map(model.assets.map((asset) => [asset.id, asset]));
       const rows = model.images.filter((image) => {
         const asset = image.asset_id ? assets.get(image.asset_id) : undefined;
@@ -103,7 +96,14 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
         if (targetAssetId) return !image.asset_id || image.asset_id === targetAssetId;
         return true;
       });
-      for (const img of capped(order(rows, (row) => row.name || row.label || "Reference Image", (row) => row.created_at, (row) => row.id))) {
+      for (const img of capped(
+        order(
+          rows,
+          (row) => row.name || row.label || "Reference Image",
+          (row) => row.created_at,
+          (row) => row.id,
+        ),
+      )) {
         const asset = img.asset_id ? assets.get(img.asset_id) : undefined;
         const mediaUrl = mediaRequestUrl(img.file_path);
         items.push({
@@ -135,7 +135,14 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
         const shot = item.shot_id ? model.shots.find((candidate) => candidate.id === item.shot_id) : undefined;
         return matches(item.name, shot?.description);
       });
-      for (const vid of capped(order(rows, (row) => row.name || "Video Take", (row) => row.created_at, (row) => row.id))) {
+      for (const vid of capped(
+        order(
+          rows,
+          (row) => row.name || "Video Take",
+          (row) => row.created_at,
+          (row) => row.id,
+        ),
+      )) {
         items.push({
           id: vid.id,
           kind: "video",
@@ -154,11 +161,21 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
 
     // 3. Audio: generated and uploaded tracks.
     if (wants("audio")) {
-      const rows = model.generations.filter((item) => item.media_kind === "audio"
-        && !(unassignedOnly && assigned(item))
-        && !(category === "upload" && item.prompt_mode !== "upload")
-        && matches(item.name));
-      for (const gen of capped(order(rows, (row) => row.name, (row) => row.created_at, (row) => row.id))) {
+      const rows = model.generations.filter(
+        (item) =>
+          item.media_kind === "audio" &&
+          !(unassignedOnly && assigned(item)) &&
+          !(category === "upload" && item.prompt_mode !== "upload") &&
+          matches(item.name),
+      );
+      for (const gen of capped(
+        order(
+          rows,
+          (row) => row.name,
+          (row) => row.created_at,
+          (row) => row.id,
+        ),
+      )) {
         items.push({
           id: gen.id,
           kind: "audio",
@@ -183,7 +200,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
     const hasMore = truncated || items.length > limit;
 
     return NextResponse.json({ items: items.slice(0, limit), has_more: hasMore, limit });
-  } catch (error: any) {
-    return NextResponse.json({ error: error.message }, { status: error.status || 500 });
+  } catch (error) {
+    return routeError(error);
   }
 }

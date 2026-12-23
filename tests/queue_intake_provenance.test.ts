@@ -22,7 +22,7 @@ vi.mock("../src/server/fal/client", async (importOriginal) => ({
 }));
 
 const { migrate } = await import("../src/server/db/migrate");
-const { createProject } = await import("./helpers/project");
+const { createProject, stageFile } = await import("./helpers/project");
 const qwen = await import("../src/server/comfy/graphs/qwen_image");
 const { enqueueAssetImage } = await import("../src/server/queue/intake");
 const { JobQueueWorker, getQueueWorker } = await import("../src/server/queue/worker");
@@ -41,7 +41,9 @@ describe("queue intake: FAL image job provenance", () => {
     migrate(db);
     db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('fal_api_key', 'test-fal-key')").run();
     db.prepare("UPDATE backends SET last_status = 'connected' WHERE id = 'fal-default'").run();
-    db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('generation_provider', ?)").run(JSON.stringify({ connection_id: 'fal-default' }));
+    db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('generation_provider', ?)").run(
+      JSON.stringify({ connection_id: "fal-default" }),
+    );
   });
 
   afterEach(async () => {
@@ -66,38 +68,56 @@ describe("queue intake: FAL image job provenance", () => {
     });
 
     expect(buildQwenGraphSpy).not.toHaveBeenCalled();
-    expect(result.modelId).toBe("openai/gpt-image-2.5/sunburst/text-to-image");
+    expect(result.modelId).toBe("openai/gpt-image-2.6/sunburst/text-to-image");
 
     const job = db.prepare("SELECT * FROM jobs WHERE id = ?").get(result.jobIds[0]) as any;
     const params = JSON.parse(job.params_json);
-    expect(params.model_id).toBe("openai/gpt-image-2.5/sunburst/text-to-image");
+    expect(params.model_id).toBe("openai/gpt-image-2.6/sunburst/text-to-image");
     expect(params.checkpoint).toBeUndefined();
     expect(params.promptGraph).toBeUndefined();
 
     // With references, routes to sunburst/edit
+    const reference = stageFile(project.id, "ref1.png");
     const resultWithRef = enqueueAssetImage({
       projectId: project.id,
       prompt: "A lighthouse at dusk",
       aspectRatio: "16:9",
       imageQuality: "1080p",
       falQuality: "low",
-      referenceImages: [`/data/assets/${project.id}/ref1.png`],
+      referenceImages: [reference],
       count: 1,
       notify: false,
       db,
     });
-    expect(resultWithRef.modelId).toBe("openai/gpt-image-2.5/sunburst/edit");
+    expect(resultWithRef.modelId).toBe("openai/gpt-image-2.6/sunburst/edit");
+    // What the reference was when queued, so the worker refuses one that changed since.
+    const withRef = JSON.parse((db.prepare("SELECT params_json FROM jobs WHERE id = ?").get(resultWithRef.jobIds[0]) as any).params_json);
+    expect(withRef.reference_fingerprints).toEqual([{ file_path: reference, fingerprint: expect.stringMatching(/^[a-f0-9]{16,}/) }]);
+    expect(() =>
+      enqueueAssetImage({
+        projectId: project.id,
+        prompt: "x",
+        aspectRatio: "16:9",
+        imageQuality: "1080p",
+        referenceImages: [`/data/assets/${project.id}/gone.png`],
+        count: 1,
+        notify: false,
+        db,
+      }),
+    ).toThrow(/Reference image is missing/);
 
-    expect(() => enqueueAssetImage({
-      projectId: project.id,
-      prompt: "A lighthouse at dusk",
-      aspectRatio: "16:9",
-      imageQuality: "1080p",
-      referenceImages: ["/data/assets/a-different-project/ref1.png"],
-      count: 1,
-      notify: false,
-      db,
-    })).toThrow(/does not belong to project/);
+    expect(() =>
+      enqueueAssetImage({
+        projectId: project.id,
+        prompt: "A lighthouse at dusk",
+        aspectRatio: "16:9",
+        imageQuality: "1080p",
+        referenceImages: ["/data/assets/a-different-project/ref1.png"],
+        count: 1,
+        notify: false,
+        db,
+      }),
+    ).toThrow(/does not belong to project/);
 
     buildQwenGraphSpy.mockRestore();
   });
@@ -111,12 +131,12 @@ describe("queue intake: FAL image job provenance", () => {
     const qwenJobId = "qwen-job-1";
     db.prepare(
       `INSERT INTO jobs (id, project_id, type, status, params_json, progress, created_at)
-       VALUES (?, ?, 'image_generate', 'queued', ?, 0, ?)`
+       VALUES (?, ?, 'image_generate', 'queued', ?, 0, ?)`,
     ).run(
       qwenJobId,
       project.id,
       JSON.stringify({ checkpoint: "qwen_image_2.1_int8_convrot.safetensors", routing: { provider: "fal" } }),
-      new Date(Date.now() - 1000).toISOString()
+      new Date(Date.now() - 1000).toISOString(),
     );
 
     // A FAL image job, queued second, with no checkpoint.
@@ -149,7 +169,9 @@ describe("queue intake: the server owns image routing", () => {
     migrate(db);
     db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('fal_api_key', 'test-fal-key')").run();
     db.prepare("UPDATE backends SET last_status = 'connected' WHERE id = 'fal-default'").run();
-    db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('generation_provider', ?)").run(JSON.stringify({ connection_id: 'fal-default' }));
+    db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('generation_provider', ?)").run(
+      JSON.stringify({ connection_id: "fal-default" }),
+    );
     vi.mocked(fal.generateImageWithFal).mockClear();
   });
 
@@ -166,7 +188,11 @@ describe("queue intake: the server owns image routing", () => {
     const refused = await projectOp(project.id, "generate_images", {
       ...input,
       model_id: "fal-ai/caller-chosen-model",
-      snapshot: { identity: { project_id: project.id }, media: { references: [], frame_anchors: {} }, routing: { model_id: "fal-ai/caller-chosen-model" } },
+      snapshot: {
+        identity: { project_id: project.id },
+        media: { references: [], frame_anchors: {} },
+        routing: { model_id: "fal-ai/caller-chosen-model" },
+      },
     });
     expect(refused.status).toBe(400);
     expect((db.prepare("SELECT COUNT(*) AS n FROM jobs").get() as { n: number }).n).toBe(0);
@@ -176,13 +202,11 @@ describe("queue intake: the server owns image routing", () => {
     const job = db.prepare("SELECT * FROM jobs WHERE id = ?").get(jobId) as any;
     const params = JSON.parse(job.params_json);
     expect(params.snapshot).toBeUndefined();
-    expect(params.model_id).toBe("openai/gpt-image-2.5/sunburst/text-to-image");
+    expect(params.model_id).toBe("openai/gpt-image-2.6/sunburst/text-to-image");
 
     const worker: any = new JobQueueWorker(false);
     await worker.processFalJob(job, db, "fal-default", "test-fal-key");
-    expect(vi.mocked(fal.generateImageWithFal).mock.calls[0][0].modelId).toBe(
-      "openai/gpt-image-2.5/sunburst/text-to-image"
-    );
+    expect(vi.mocked(fal.generateImageWithFal).mock.calls[0][0].modelId).toBe("openai/gpt-image-2.6/sunburst/text-to-image");
   });
 
   it("prefers server routing over a snapshot routing already stored on a job", async () => {
@@ -190,21 +214,25 @@ describe("queue intake: the server owns image routing", () => {
     const params = {
       sketch: true,
       prompt: "A lighthouse",
-      routing: { schema_version: 2, provider: "fal", connection_id: "fal-default", model_id: "openai/gpt-image-2.5/sunburst/text-to-image" },
+      routing: {
+        schema_version: 2,
+        provider: "fal",
+        connection_id: "fal-default",
+        model_id: "openai/gpt-image-2.6/sunburst/text-to-image",
+      },
       snapshot: {
         identity: { project_id: project.id },
         media: { references: [], frame_anchors: {} },
         routing: { model_id: "fal-ai/caller-chosen-model" },
       },
     };
-    db.prepare("INSERT INTO jobs (id, project_id, type, status, params_json, created_at) VALUES ('stored', ?, 'image_generate', 'queued', ?, 'now')")
-      .run(project.id, JSON.stringify(params));
+    db.prepare(
+      "INSERT INTO jobs (id, project_id, type, status, params_json, created_at) VALUES ('stored', ?, 'image_generate', 'queued', ?, 'now')",
+    ).run(project.id, JSON.stringify(params));
     const job = db.prepare("SELECT * FROM jobs WHERE id = 'stored'").get();
     const worker: any = new JobQueueWorker(false);
     await worker.processFalJob(job, db, "fal-default", "test-fal-key");
-    expect(vi.mocked(fal.generateImageWithFal).mock.calls[0][0].modelId).toBe(
-      "openai/gpt-image-2.5/sunburst/text-to-image"
-    );
+    expect(vi.mocked(fal.generateImageWithFal).mock.calls[0][0].modelId).toBe("openai/gpt-image-2.6/sunburst/text-to-image");
   });
 
   it("refuses a queued snapshot that names a different project than its job", async () => {
@@ -213,16 +241,22 @@ describe("queue intake: the server owns image routing", () => {
     const params = {
       sketch: true,
       prompt: "x",
-      routing: { schema_version: 2, provider: "fal", connection_id: "fal-default", model_id: "openai/gpt-image-2.5/sunburst/text-to-image" },
+      routing: {
+        schema_version: 2,
+        provider: "fal",
+        connection_id: "fal-default",
+        model_id: "openai/gpt-image-2.6/sunburst/text-to-image",
+      },
       snapshot: { identity: { project_id: other.id }, media: { references: [], frame_anchors: {} } },
     };
-    db.prepare("INSERT INTO jobs (id, project_id, type, status, params_json, created_at) VALUES ('foreign', ?, 'image_generate', 'queued', ?, 'now')")
-      .run(owner.id, JSON.stringify(params));
+    db.prepare(
+      "INSERT INTO jobs (id, project_id, type, status, params_json, created_at) VALUES ('foreign', ?, 'image_generate', 'queued', ?, 'now')",
+    ).run(owner.id, JSON.stringify(params));
     const job = db.prepare("SELECT * FROM jobs WHERE id = 'foreign'").get();
     const worker: any = new JobQueueWorker(false);
     await worker.processFalJob(job, db, "fal-default", "test-fal-key");
     expect(fal.generateImageWithFal).not.toHaveBeenCalled();
-    expect((db.prepare("SELECT status, error FROM jobs WHERE id = 'foreign'").get() as any)).toMatchObject({
+    expect(db.prepare("SELECT status, error FROM jobs WHERE id = 'foreign'").get() as any).toMatchObject({
       status: "failed",
       error: expect.stringContaining("does not belong"),
     });

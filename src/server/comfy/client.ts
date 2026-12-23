@@ -59,10 +59,7 @@ export const MODAL_TOKEN_KIND_HINT =
  * Modal proxy auth: two headers, no bearer.
  *
  * Exported so the client and the preflight status probe cannot drift into
- * sending different things — they previously sent two *different* invented
- * `Authorization: Bearer` values, one wrapping the raw secret and one wrapping
- * base64(id:secret). Both were ignored by Modal and worked only because the
- * Modal-Key / Modal-Secret pair alongside them is what actually authenticates.
+ * sending different things. Modal ignores an `Authorization: Bearer` header here.
  */
 export function modalAuthHeaders(options?: ComfyClientOptions): Record<string, string> {
   if (!options?.modalTokenId || !options?.modalTokenSecret) return {};
@@ -74,11 +71,11 @@ export function modalAuthHeaders(options?: ComfyClientOptions): Record<string, s
 
 export function assertBackendUrl(url: string, carriesModalCredentials = false): void {
   const parsed = new URL(url);
-  if (!['http:', 'https:'].includes(parsed.protocol) || parsed.username || parsed.password) {
-    throw new Error('Backend URL must be HTTP(S) without embedded credentials.');
+  if (!["http:", "https:"].includes(parsed.protocol) || parsed.username || parsed.password) {
+    throw new Error("Backend URL must be HTTP(S) without embedded credentials.");
   }
-  if (carriesModalCredentials && (parsed.protocol !== 'https:' || !parsed.hostname.endsWith('.modal.run'))) {
-    throw new Error('Modal credentials may only be sent to an HTTPS modal.run endpoint.');
+  if (carriesModalCredentials && (parsed.protocol !== "https:" || !parsed.hostname.endsWith(".modal.run"))) {
+    throw new Error("Modal credentials may only be sent to an HTTPS modal.run endpoint.");
   }
 }
 
@@ -90,7 +87,11 @@ export function assertBackendUrl(url: string, carriesModalCredentials = false): 
  */
 export function modalControlPlaneOrigin(backendUrl: string): string | null {
   let url: URL;
-  try { url = new URL(backendUrl); } catch { return null; }
+  try {
+    url = new URL(backendUrl);
+  } catch {
+    return null;
+  }
   // Modal credentials go only to HTTPS *.modal.run.
   if (url.protocol !== "https:" || !url.hostname.endsWith(".modal.run") || !/--valryn-studio-/i.test(url.hostname)) return null;
   url.hostname = url.hostname.replace(/--valryn-studio-[^.]+/i, "--valryn-studio-job-control");
@@ -113,10 +114,7 @@ export class ComfyClient {
   }
 
   private defaultTimeoutMs(): number {
-    return (
-      this.options.requestTimeoutMs ??
-      (this.canColdStart() ? COLD_START_TIMEOUT_MS : DEFAULT_TIMEOUT_MS)
-    );
+    return this.options.requestTimeoutMs ?? (this.canColdStart() ? COLD_START_TIMEOUT_MS : DEFAULT_TIMEOUT_MS);
   }
 
   private getBaseHeaders(): Record<string, string> {
@@ -126,7 +124,10 @@ export class ComfyClient {
     };
   }
 
-  private request(path: string, options: { method?: string; body?: any; headers?: Record<string, string>; timeoutMs?: number } = {}): Promise<any> {
+  private request(
+    path: string,
+    options: { method?: string; body?: any; headers?: Record<string, string>; timeoutMs?: number } = {},
+  ): Promise<any> {
     return new Promise((resolve, reject) => {
       try {
         const fullUrl = new URL(this.url + path);
@@ -168,6 +169,8 @@ export class ComfyClient {
           },
           (res) => {
             let data = "";
+            // Decoded as one stream: a character split across two chunks stays whole.
+            res.setEncoding("utf8");
             res.on("data", (chunk) => (data += chunk));
             res.on("end", () => {
               if (res.statusCode && res.statusCode >= 200 && res.statusCode < 300) {
@@ -186,12 +189,12 @@ export class ComfyClient {
                 logWarn(
                   this.url.includes("modal.run") ? "modal" : "comfy",
                   `HTTP ${res.statusCode} on ${path}`,
-                  data.slice(0, 500) || undefined
+                  data.slice(0, 500) || undefined,
                 );
                 reject(new Error(`ComfyUI HTTP ${res.statusCode}: ${data.slice(0, 200)}`));
               }
             });
-          }
+          },
         );
 
         req.on("error", (err) => reject(err));
@@ -227,23 +230,15 @@ export class ComfyClient {
   /**
    * Open the progress socket, authenticated.
    *
-   * This used to be gated behind a `websocketAuthSupported()` check that
-   * returned false for any Modal backend, so every Modal job ran with no
-   * progress socket at all and the bar sat wherever the first notify put it
-   * until the job completed. The premise was wrong: Modal's proxy auth passes
-   * fine on a WebSocket upgrade — a handshake carrying Modal-Key/Modal-Secret
-   * as headers answers 101. What could not carry headers was Node's *global*
-   * `WebSocket` (undici), which is a client limitation, not a backend one.
-   *
-   * `ws` takes headers, so the socket authenticates and per-step progress
-   * arrives. /history polling stays as the authoritative completion signal —
-   * a dead socket must never be a dead job.
+   * Modal's proxy auth reads Modal-Key/Modal-Secret on the WebSocket upgrade.
+   * Node's global `WebSocket` cannot send headers, so this uses `ws`.
+   * /history polling stays the authoritative completion signal: a dead socket
+   * must never be a dead job.
    */
   openProgressSocket(
     clientId: string,
     /** Seam for tests: the handshake is the behaviour worth asserting. */
-    connect: (url: string, options: { headers: Record<string, string> }) => WebSocket = (url, options) =>
-      new WebSocket(url, options)
+    connect: (url: string, options: { headers: Record<string, string> }) => WebSocket = (url, options) => new WebSocket(url, options),
   ): WebSocket {
     return connect(this.websocketUrl(clientId), { headers: modalAuthHeaders(this.options) });
   }
@@ -321,7 +316,7 @@ export class ComfyClient {
     filename: string,
     subfolder = "valryn",
     overwrite = true,
-    signal?: AbortSignal
+    signal?: AbortSignal,
   ): Promise<{ name: string; subfolder: string; type: string }> {
     return new Promise((resolve, reject) => {
       let req: http.ClientRequest | null = null;
@@ -332,15 +327,13 @@ export class ComfyClient {
       const header = Buffer.from(
         `--${boundary}\r\n` +
           `Content-Disposition: form-data; name="image"; filename="${safeFilename}"\r\n` +
-          `Content-Type: application/octet-stream\r\n\r\n`
+          `Content-Type: application/octet-stream\r\n\r\n`,
       );
       const subfolderField = Buffer.from(
-        `\r\n--${boundary}\r\n` +
-          `Content-Disposition: form-data; name="subfolder"\r\n\r\n${safeSubfolder}`
+        `\r\n--${boundary}\r\n` + `Content-Disposition: form-data; name="subfolder"\r\n\r\n${safeSubfolder}`,
       );
       const overwriteField = Buffer.from(
-        `\r\n--${boundary}\r\n` +
-          `Content-Disposition: form-data; name="overwrite"\r\n\r\n${overwrite ? "true" : "false"}`
+        `\r\n--${boundary}\r\n` + `Content-Disposition: form-data; name="overwrite"\r\n\r\n${overwrite ? "true" : "false"}`,
       );
       const footer = Buffer.from(`\r\n--${boundary}--\r\n`);
       const finish = (error?: Error, value?: { name: string; subfolder: string; type: string }) => {
@@ -392,8 +385,14 @@ export class ComfyClient {
               if (res.statusCode && res.statusCode >= 200 && res.statusCode < 300) {
                 try {
                   const value = JSON.parse(data);
-                  if (!value || typeof value.name !== "string" || !value.name.trim() ||
-                      typeof value.subfolder !== "string" || typeof value.type !== "string" || !value.type.trim()) {
+                  if (
+                    !value ||
+                    typeof value.name !== "string" ||
+                    !value.name.trim() ||
+                    typeof value.subfolder !== "string" ||
+                    typeof value.type !== "string" ||
+                    !value.type.trim()
+                  ) {
                     throw new Error("Invalid upload response");
                   }
                   finish(undefined, value);
@@ -404,7 +403,7 @@ export class ComfyClient {
                 finish(new Error(`Upload failed HTTP ${res.statusCode}: ${data}`));
               }
             });
-          }
+          },
         );
 
         req.on("error", (error) => finish(error));
@@ -431,7 +430,13 @@ export class ComfyClient {
   }
 
   /** Stream a project-owned reference file without duplicating it in memory. */
-  async uploadImageFile(filePath: string, filename: string, subfolder = "valryn", overwrite = true, signal?: AbortSignal): Promise<{ name: string; subfolder: string; type: string }> {
+  async uploadImageFile(
+    filePath: string,
+    filename: string,
+    subfolder = "valryn",
+    overwrite = true,
+    signal?: AbortSignal,
+  ): Promise<{ name: string; subfolder: string; type: string }> {
     const stat = await fs.promises.stat(filePath);
     return this.uploadImageStream(fs.createReadStream(filePath), stat.size, filename, subfolder, overwrite, signal);
   }
@@ -445,6 +450,10 @@ export class ComfyClient {
   }
 
   async downloadViewMedia(filename: string, destination: string, subfolder = "", type = "output", signal?: AbortSignal): Promise<void> {
-    return downloadToFile(this.viewUrl(filename, subfolder, type), destination, { headers: this.getBaseHeaders(), allowHttp: true, signal });
+    return downloadToFile(this.viewUrl(filename, subfolder, type), destination, {
+      headers: this.getBaseHeaders(),
+      allowHttp: true,
+      signal,
+    });
   }
 }

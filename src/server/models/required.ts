@@ -91,10 +91,13 @@ export function weightsNamed(need: Pick<WeightNeed, "graph" | "files">, models: 
   const key = (entry: ModelEntry) => (entry.kind === "file" ? entry.filename : baseName(entry.directory));
   const direct = models.filter((entry) => named.has(key(entry)));
   const selectable = new Set(Object.values(NODE_MODELS));
-  return models.filter((entry) =>
-    direct.includes(entry) ||
-    (entry.kind === "folder" && !selectable.has(key(entry)) &&
-      direct.some((other) => other.pack === entry.pack && topFolder(other) === topFolder(entry))));
+  return models.filter(
+    (entry) =>
+      direct.includes(entry) ||
+      (entry.kind === "folder" &&
+        !selectable.has(key(entry)) &&
+        direct.some((other) => other.pack === entry.pack && topFolder(other) === topFolder(entry))),
+  );
 }
 
 /**

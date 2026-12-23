@@ -64,7 +64,8 @@ export function buildBreezeTtsGraph(input: BreezeTtsGraphInput): Record<string, 
     graph["30"] = { class_type: "BreezeTTS2VoiceDesign", inputs: { ...common, instruction: description, cfg_scale: DESIGN_CFG } };
   } else {
     const referenceText = input.referenceText.trim();
-    if (!input.referenceAudioPath || !referenceText) throw new Error("Breeze TTS 2 voice cloning requires a sample and its exact transcript.");
+    if (!input.referenceAudioPath || !referenceText)
+      throw new Error("Breeze TTS 2 voice cloning requires a sample and its exact transcript.");
     graph["20"] = { class_type: "LoadAudio", inputs: { audio: input.referenceAudioPath } };
     graph["30"] = {
       class_type: "BreezeTTS2VoiceClone",

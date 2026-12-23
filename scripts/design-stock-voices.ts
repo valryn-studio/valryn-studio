@@ -25,7 +25,11 @@ async function run(voice: (typeof library.voices)[number], redo: boolean) {
   const graph = buildQwenTtsGraph({ mode: "design", text, description: voice.description, language: voice.language, seed: 1 });
   graph["40"].inputs.filename_prefix = `Valryn_Voice_${voice.id}`;
   const started = Date.now();
-  const queued = await fetch(`${COMFY}/prompt`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ prompt: graph }) });
+  const queued = await fetch(`${COMFY}/prompt`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ prompt: graph }),
+  });
   if (!queued.ok) throw new Error(`${voice.id}: ${queued.status} ${await queued.text()}`);
   const { prompt_id } = await queued.json();
   for (;;) {
@@ -36,7 +40,9 @@ async function run(voice: (typeof library.voices)[number], redo: boolean) {
     if (entry.status?.status_str === "error") throw new Error(`${voice.id}: ${JSON.stringify(entry.status.messages).slice(0, 400)}`);
     const audio = entry.outputs?.["40"]?.audio?.[0];
     if (!audio) continue;
-    const view = await fetch(`${COMFY}/view?${new URLSearchParams({ filename: audio.filename, subfolder: audio.subfolder ?? "", type: audio.type ?? "output" })}`);
+    const view = await fetch(
+      `${COMFY}/view?${new URLSearchParams({ filename: audio.filename, subfolder: audio.subfolder ?? "", type: audio.type ?? "output" })}`,
+    );
     const temp = path.join(os.tmpdir(), audio.filename);
     fs.writeFileSync(temp, Buffer.from(await view.arrayBuffer()));
     execFileSync(ffmpegPath(), ["-loglevel", "error", "-y", "-i", temp, "-ac", "1", "-ar", "24000", "-b:a", "96k", file]);

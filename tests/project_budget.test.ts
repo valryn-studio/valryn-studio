@@ -9,15 +9,24 @@ import { checkBudget, getBudget, setBudget } from "../src/server/queue/budget";
 */
 let db: Database.Database;
 
-const paid = (id: string, project: string, usd: number, at: string) => db.prepare(`INSERT INTO jobs
+const paid = (id: string, project: string, usd: number, at: string) =>
+  db
+    .prepare(
+      `INSERT INTO jobs
   (id, project_id, type, status, params_json, cost_usd, created_at, started_at)
-  VALUES (?, ?, 'video_generate', 'done', '{"routing":{"provider":"modal"}}', ?, ?, ?)`).run(id, project, usd, at, at);
+  VALUES (?, ?, 'video_generate', 'done', '{"routing":{"provider":"modal"}}', ?, ?, ?)`,
+    )
+    .run(id, project, usd, at, at);
 
 beforeEach(() => {
   db = new Database(":memory:");
   db.exec(getSchemaSql());
   for (const id of ["film", "other"]) {
-    db.prepare("INSERT INTO project_roots (project_id, absolute_path, name, last_opened_at) VALUES (?, ?, ?, 'now')").run(id, `registration-only-${id}`, id);
+    db.prepare("INSERT INTO project_roots (project_id, absolute_path, name, last_opened_at) VALUES (?, ?, ?, 'now')").run(
+      id,
+      `registration-only-${id}`,
+      id,
+    );
   }
 });
 afterEach(() => db.close());
@@ -54,8 +63,9 @@ it("keeps its spend when the cap changes, and counts from now after Reset", () =
 });
 
 it("ignores the retired app-wide session budget", () => {
-  db.prepare("INSERT INTO settings (key, value) VALUES ('generation_session_budget', ?)")
-    .run(JSON.stringify({ max_usd: 0, started_at: "2020-01-01T00:00:00.000Z", active_ids: [], carried_usd: 100, carried_unknown: 0 }));
+  db.prepare("INSERT INTO settings (key, value) VALUES ('generation_session_budget', ?)").run(
+    JSON.stringify({ max_usd: 0, started_at: "2020-01-01T00:00:00.000Z", active_ids: [], carried_usd: 100, carried_unknown: 0 }),
+  );
   paid("old", "film", 3, new Date().toISOString());
   expect(() => checkBudget(db, "film", 50)).not.toThrow();
 });

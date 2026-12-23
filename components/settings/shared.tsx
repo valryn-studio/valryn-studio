@@ -30,6 +30,18 @@ export function formatAge(date: Date): string {
   return t("age.days", { n: Math.floor(hours / 24) });
 }
 
+/** When a connection was last checked. SQLite's own times are UTC without saying so. */
+export function checkedAt(value: string): Date {
+  return new Date(/^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$/.test(value) ? `${value.replace(" ", "T")}Z` : value);
+}
+
+/** A passed check this old says nothing about now: its status is shown grey, never green. */
+const STALE_CHECK_MS = 24 * 60 * 60 * 1000;
+
+export function isStaleCheck(value: string | null | undefined): boolean {
+  return !value || Date.now() - checkedAt(value).getTime() > STALE_CHECK_MS;
+}
+
 export function redactError(err: string): string {
   return err.replace(/[a-zA-Z0-9_-]{20,}/g, (m) => m.slice(0, 4) + "…" + m.slice(-4));
 }

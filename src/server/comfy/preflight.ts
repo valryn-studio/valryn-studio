@@ -1,10 +1,4 @@
-import {
-  ComfyClient,
-  modalAuthHeaders,
-  assertBackendUrl,
-  modalControlPlaneOrigin,
-  type ComfyClientOptions,
-} from "./client";
+import { ComfyClient, modalAuthHeaders, assertBackendUrl, modalControlPlaneOrigin, type ComfyClientOptions } from "./client";
 import { loadManifest, modelUrl, resolvePacks, type FileEntry, type ModelEntry } from "./manifest";
 
 /**
@@ -260,7 +254,7 @@ export function deriveModalCheckStatusUrl(backendUrl: string): string {
 export async function probeModalVolume(
   backendUrl: string,
   configuredModels: ModelEntry[],
-  options?: ComfyClientOptions
+  options?: ComfyClientOptions,
 ): Promise<PreflightReport | null> {
   const checkStatusUrl = deriveModalCheckStatusUrl(backendUrl);
   if (checkStatusUrl === backendUrl) return null;
@@ -269,7 +263,7 @@ export async function probeModalVolume(
     assertBackendUrl(checkStatusUrl, !!(options?.modalTokenId || options?.modalTokenSecret));
     const res = await fetch(checkStatusUrl, {
       method: "GET",
-      redirect: 'error',
+      redirect: "error",
       headers: modalAuthHeaders(options),
       // A cold 0.25-core replica plus a Volume reload routinely exceeds 5s.
       signal: AbortSignal.timeout(30_000),
@@ -327,10 +321,7 @@ export async function probeModalVolume(
       source: "modal-volume",
       nodes_verified: Boolean(recordedNodes),
       nodes_verified_at: recordedNodes ? record.recorded_at : undefined,
-      boot_seconds:
-        recordedNodes && Number.isFinite(Number(record.boot_seconds))
-          ? Number(record.boot_seconds)
-          : undefined,
+      boot_seconds: recordedNodes && Number.isFinite(Number(record.boot_seconds)) ? Number(record.boot_seconds) : undefined,
       // Version and GPU are quoted from the record, never synthesised: with no
       // record they stay absent.
       comfyui_version: recordedNodes ? record.comfyui_version || undefined : undefined,
@@ -366,10 +357,7 @@ export interface GraphValidationIssue {
  * has no input named start_image on this backend". Node schemas move between
  * ComfyUI releases, and we build graphs in code precisely so we can check them.
  */
-export function validateGraph(
-  graph: Record<string, any>,
-  objectInfo: Record<string, any>
-): GraphValidationIssue[] {
+export function validateGraph(graph: Record<string, any>, objectInfo: Record<string, any>): GraphValidationIssue[] {
   const issues: GraphValidationIssue[] = [];
   const availableFiles = collectAvailableFiles(objectInfo);
 
