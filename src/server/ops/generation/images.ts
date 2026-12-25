@@ -2,7 +2,7 @@ import type Database from "better-sqlite3";
 import { posix } from "node:path";
 import { type ImageQuality, RENDER_PRESETS, STORYBOARD_IMAGE_QUALITY } from "../../../media/dims";
 import { resolveReferencePrompt } from "../../../prompt/reference-draft";
-import { estimateFalImageCost, resolveFalImageResolution } from "../../../providers/fal-cost";
+import { resolveFalImageResolution } from "../../../providers/fal-cost";
 import { FAL_SUNBURST_IMAGE_EDIT_FIXTURE } from "../../../providers/fixtures";
 import { QWEN_IMAGE_MAX_REFERENCE_IMAGES } from "../../comfy/graphs/qwen_image";
 import { getDb } from "../../db/connection";
@@ -24,6 +24,7 @@ import {
   type GenerationBatchResult,
   type GenerationItemResult,
   onePerProject,
+  NAMED_TWICE,
   QUEUE_BEHIND_HINT,
   RERENDER_HINT,
   run,
@@ -31,7 +32,8 @@ import {
 } from "./batch";
 import { folderContext, pendingWork, referencePaths } from "./context";
 import { turboFor } from "./engines";
-import { priced } from "./prices";
+import { requireWorkflowPlugin } from "../../workflows/plugins";
+import { stillEstimate } from "./prices";
 
 async function generateImagesNow(
   project: string,
@@ -68,11 +70,14 @@ async function generateImagesNow(
   const falQuality = input.fal_quality ?? preset?.fal_image_quality ?? "low";
   const falResolution = input.fal_resolution ?? resolveFalImageResolution(record.image_quality);
   const provider = getRememberedProvider(db).provider;
+  const plugin = input.workflow ? requireWorkflowPlugin(input.workflow, "image", provider) : null;
+  if (plugin && input.fal_quality) throw refused(`fal_quality is GPT Image's; ${plugin.name} takes no quality level. Nothing was queued.`);
   const pending = pendingWork(ctx);
   const count = Math.max(1, Math.min(4, Math.trunc(input.count ?? 1)));
   const plan: GenerationItemResult[] = [];
   const enqueue = new Map<GenerationItemResult, () => Promise<{ job_ids: string[]; prompt?: string }>>();
 
+  const named = new Set<string>();
   for (const target of input.targets) {
     if (target === "unassigned") {
       if (!input.prompt?.trim()) {
@@ -84,15 +89,17 @@ async function generateImagesNow(
         target,
         status: "queued",
         prompt,
-        estimate_usd: priced(provider, () => {
-          const one = estimateFalImageCost({
+        estimate_usd: stillEstimate(
+          provider,
+          plugin,
+          {
             resolution: falResolution,
             quality: falQuality,
             aspectRatio: viewRatio,
             referenceCount: referenceImages.length,
-          }).totalUsd;
-          return one === null ? null : one * count;
-        }),
+          },
+          count,
+        ),
       };
       plan.push(item);
       enqueue.set(item, async () => ({
@@ -123,6 +130,11 @@ async function generateImagesNow(
       plan.push({ target, status: "failed", reason: "No character, location, or object with that name, id, or folder." });
       continue;
     }
+    if (named.has(asset.entity.data.id)) {
+      plan.push({ target, status: "skipped", reason: NAMED_TWICE });
+      continue;
+    }
+    named.add(asset.entity.data.id);
     const data = asset.entity.data as CharacterFile;
     // A new view is another angle with its own prompt, added beside the asset's stills; it re-renders nothing.
     const role = input.new_view || asset.kind !== "character" ? "view" : "sheet";
@@ -164,15 +176,17 @@ async function generateImagesNow(
       target,
       status: "queued",
       prompt,
-      estimate_usd: priced(provider, () => {
-        const one = estimateFalImageCost({
+      estimate_usd: stillEstimate(
+        provider,
+        plugin,
+        {
           resolution: falResolution,
           quality: falQuality,
           aspectRatio,
           referenceCount: referenceImages.length,
-        }).totalUsd;
-        return one === null ? null : one * count;
-      }),
+        },
+        count,
+      ),
     };
     plan.push(item);
     enqueue.set(item, async () => ({
@@ -228,6 +242,7 @@ async function generateStoryboardsNow(
   const ctx = await folderContext(project, db);
   const record = folderProjectRecord(ctx.scan);
   const provider = getRememberedProvider(db).provider;
+  const plugin = input.workflow ? requireWorkflowPlugin(input.workflow, "image", provider) : null;
   const turbo = turboFor(ctx, "image", input.turbo, provider, input.workflow);
   const pending = pendingWork(ctx);
   const slot = input.slot === "opening" ? "start" : "end";
@@ -268,14 +283,26 @@ async function generateStoryboardsNow(
         ? input.from
         : { path: await imagePath(input.from, shotPath) },
   });
-  const limit = provider === "fal" ? FAL_SUNBURST_IMAGE_EDIT_FIXTURE.supportedParams.maxInputReferences! : QWEN_IMAGE_MAX_REFERENCE_IMAGES;
+  // A FAL plugin names its own limit; without one, FAL judges the request.
+  const limit =
+    plugin?.runtime.type === "fal"
+      ? (plugin.runtime.max_image_references ?? Infinity)
+      : provider === "fal"
+        ? FAL_SUNBURST_IMAGE_EDIT_FIXTURE.supportedParams.maxInputReferences!
+        : QWEN_IMAGE_MAX_REFERENCE_IMAGES;
 
+  const named = new Set<string>();
   for (const target of input.shots) {
     const found = findFolderShot(ctx.scan, target);
     if (!found) {
       plan.push({ target, status: "failed", reason: SHOT_NOT_FOUND });
       continue;
     }
+    if (named.has(found.shot.data.id)) {
+      plan.push({ target, status: "skipped", reason: NAMED_TWICE });
+      continue;
+    }
+    named.add(found.shot.data.id);
     if (!input.queue_behind && pending.has(`${found.shot.data.id}:${input.slot}`)) {
       plan.push({ target, status: "skipped", reason: `An ${input.slot} storyboard is already queued.`, hint: QUEUE_BEHIND_HINT });
       continue;
@@ -297,15 +324,17 @@ async function generateStoryboardsNow(
     const item: GenerationItemResult = {
       target,
       status: "queued",
-      estimate_usd: priced(provider, () => {
-        const one = estimateFalImageCost({
+      estimate_usd: stillEstimate(
+        provider,
+        plugin,
+        {
           resolution: resolveFalImageResolution(input.resolution ?? STORYBOARD_IMAGE_QUALITY),
           quality: "medium",
           aspectRatio: record.aspect_ratio,
           referenceCount: refCount,
-        }).totalUsd;
-        return one === null ? null : one * count;
-      }),
+        },
+        count,
+      ),
     };
     plan.push(item);
     enqueue.set(item, async () => {

@@ -496,7 +496,7 @@ export function ImagesView({
                 ))}
                 {imageStacks.map((entry) => {
                   const { item: img, chainId, chainSize } = entry;
-                  const ask = (ids: string[]) => confirmDelete.ask(() => handleDelete(ids));
+                  const ask = (ids: string[]) => confirmDelete.ask(() => handleDelete(ids), ids.length);
                   const referenceThumbs = (img.reference_images || []).map((filePath, i) => ({
                     url: stillPreviewUrl(filePath),
                     label: t("assets.refNumber", { number: i + 1 }),
@@ -595,7 +595,7 @@ export function ImagesView({
                 const target = allImages.find((img) => img.id === id);
                 if (target) setSelectedImage(target);
               }}
-              onDeleteStack={versions.length > 1 ? () => confirmDelete.ask(() => handleDelete(versionIds)) : undefined}
+              onDeleteStack={versions.length > 1 ? () => confirmDelete.ask(() => handleDelete(versionIds), versionIds.length) : undefined}
               onNavigateAssociated={onNavigateAssociated}
               isFavorite={Boolean(selectedImage.is_favorite)}
               info={{

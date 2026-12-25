@@ -45,7 +45,7 @@ describe("video frames", () => {
         expect(dims.width * dims.height).toBeLessThanOrEqual(quality === "1088p" ? 1920 * 1088 : 1344 * 768);
       }
     }
-    // 1080p is a plugin's frame (Seedance), never H3's.
+    // 1080p is a plugin's frame (HappyWan), never H3's.
     expect(VIDEO_QUALITIES).toContain("1080p");
     expect(H3_VIDEO_QUALITIES).not.toContain("1080p");
     expect(resolveVideoDimensions("16:9", "1088p").label).toBe("1920×1088");

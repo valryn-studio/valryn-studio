@@ -73,7 +73,12 @@ export const estimate = defineOp({
       .enum(VIDEO_QUALITIES)
       .optional()
       .describe("Price the videos at this tier; omitted uses quality's preset or valryn.json's."),
-    workflow: z.string().optional().describe("A video workflow plugin id: price the videos as that plugin renders them."),
+    workflow: z
+      .string()
+      .optional()
+      .describe(
+        "A workflow plugin id: a video one prices the videos as it renders them, a still one the images and storyboards. FAL's videos need one.",
+      ),
     turbo: z
       .boolean()
       .optional()
@@ -122,7 +127,7 @@ export const generateImagesOp = defineOp({
       ),
     aspect_ratio: aspectRatio,
     image_quality: z.enum(IMAGE_QUALITIES).optional().describe("This render only; omitted uses quality's preset or valryn.json's."),
-    fal_quality: z.enum(["low", "medium", "high"]).optional().describe("GPT Image quality on FAL."),
+    fal_quality: z.enum(["low", "medium", "high"]).optional().describe("GPT Image quality on FAL. Refused with a workflow plugin."),
     fal_resolution: z.enum(IMAGE_QUALITIES).optional().describe("Image tier on FAL."),
     label: z.string().optional().describe("A name for the still in the app's media library."),
     workflow: z
@@ -304,7 +309,7 @@ export const generateSfxOp = defineOp({
 export const generateVideosOp = defineOp({
   name: "generate_videos",
   description:
-    "Paid. Takes into shots' takes/, rendered with shot.json conditioning and video_prompt; the current speech of the shot (favorite, else newest) guides Local/Modal renders while it matches the line, or as it is when it is an excerpt (excerpt_audio). Reports shots whose conditioning files are missing as waiting. MiniMax H3 renders video_quality 480p or 768p, its native canvases, on every provider, or 1088p (1920×1088) off FAL, and refuses 1080p: deliver H3 larger with upscale. 1080p is for a workflow plugin that renders it natively (Seedance 2.5).",
+    "Paid. Takes into shots' takes/, rendered with shot.json conditioning and video_prompt; the current speech of the shot (favorite, else newest) guides Local/Modal renders while it matches the line, or as it is when it is an excerpt (excerpt_audio). Reports shots whose conditioning files are missing as waiting. MiniMax H3 (Local, Modal, RunningHub) renders video_quality 480p or 768p, its native canvases, or 1088p (1920×1088), and refuses 1080p: deliver H3 larger with upscale. FAL has no H3: name a workflow there. 1080p is for a workflow plugin that renders it natively (HappyWan, Kling 4.5).",
   kind: "paid",
   input: {
     shots: z.array(z.string().min(1)).min(1),
@@ -316,7 +321,7 @@ export const generateVideosOp = defineOp({
       .string()
       .optional()
       .describe(
-        "A video workflow plugin id from get_studio_status, instead of the built-in MiniMax H3. It must run on the selected provider; a shot it cannot render is refused, never sent to another model.",
+        "A video workflow plugin id from get_studio_status, instead of the built-in MiniMax H3; required on FAL. It must run on the selected provider; a shot it cannot render is refused, never sent to another model.",
       ),
     turbo: z
       .boolean()
@@ -329,7 +334,7 @@ export const generateVideosOp = defineOp({
       .enum(VIDEO_QUALITIES)
       .optional()
       .describe(
-        "This render only, on every provider; omitted uses quality's preset or valryn.json's. MiniMax H3 takes 480p, 768p or 1088p (1920×1088; not on FAL); a workflow plugin sends its own value for each (Seedance 2.5: 480p, 720p, 1080p).",
+        "This render only, on every provider; omitted uses quality's preset or valryn.json's. MiniMax H3 takes 480p, 768p or 1088p (1920×1088); a workflow plugin sends its own value for each and refuses the rest (HappyWan: 480p, 720p, 1080p; Kling 4.5: 480p, 1080p; Muse Video 2: 720p).",
       ),
     references: z
       .array(z.string().min(1))

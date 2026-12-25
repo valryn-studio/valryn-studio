@@ -39,6 +39,7 @@ const KEYS: ReadonlyArray<readonly [key: string, kind: SubjectKind]> = [
   ["path", "file"],
   ["export", "file"],
   ["note_id", "note"],
+  ["note_ids", "note"],
   ["composition", "composition"],
   ["shots", "shot"],
   ["scenes", "scene"],

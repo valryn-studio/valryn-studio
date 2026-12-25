@@ -46,7 +46,7 @@ export function supersededExports(scan: ScannedProject, keep = 1, only?: Set<str
 }
 
 /** The film a render is of (the whole film or a scene, in one language version), or null for a file that is no render: imported, a delivery copy of one, a zip. */
-function filmOf(scan: ScannedProject, media: ProjectMedia): string | null {
+export function filmOf(scan: ScannedProject, media: ProjectMedia): string | null {
   if (media.kind !== "video" || media.sidecar?.role !== "export") return null;
   const source = sourceOf(media);
   if (typeof source === "string" && scan.exports.some((other) => other.path === source)) return null;

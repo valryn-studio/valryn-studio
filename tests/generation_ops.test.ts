@@ -29,8 +29,7 @@ vi.mock("../src/server/media/system-trash", async () => {
 });
 vi.mock("../src/server/fal/client", () => ({
   generateImageWithFal: vi.fn(),
-  generateVideoWithFal: vi.fn(),
-  generateReferenceVideoWithFal: vi.fn(),
+  generateVideoWithFalWorkflow: vi.fn(),
   generateSpeechWithFal: vi.fn(),
   cloneVoiceWithFal: vi.fn(),
   designVoiceWithFal: vi.fn(),
@@ -53,7 +52,7 @@ const generation = {
   ...(await import("../src/server/ops/generation/videos")),
   ...(await import("../src/server/ops/lib/jobs")),
 };
-const { FAL_ENDPOINTS, H3_MODEL, H3_TURBO_MODEL, QWEN_STILLS_MODEL, QWEN_STILLS_TURBO_MODEL } = await import("../src/providers/fixtures");
+const { H3_MODEL, H3_TURBO_MODEL, QWEN_STILLS_MODEL, QWEN_STILLS_TURBO_MODEL } = await import("../src/providers/fixtures");
 const { registerProjectRoot } = await import("../src/server/project-fs/registry");
 const { falEmbeddingPath } = await import("../src/server/voices/fal-embedding");
 const { resolveVoice } = await import("../src/server/voices/resolve");
@@ -156,7 +155,7 @@ beforeEach(async () => {
     await writeFile(destination, `output-for-${destination.slice(-12)}`);
   });
   vi.mocked(fal.generateImageWithFal).mockResolvedValue("https://fal.media/out.png");
-  vi.mocked(fal.generateVideoWithFal).mockResolvedValue("https://fal.media/out.mp4" as any);
+  vi.mocked(fal.generateVideoWithFalWorkflow).mockResolvedValue("https://fal.media/out.mp4" as any);
   vi.mocked((fal as any).generateSpeechWithFal).mockResolvedValue("https://fal.media/out.mp3");
   vi.mocked((fal as any).cloneVoiceWithFal).mockResolvedValue("https://fal.media/speaker.safetensors");
 });
@@ -1214,14 +1213,18 @@ test("delete_shot and delete_scene validate ownership, refuse active jobs, keep 
 test("a take renders with shot.json conditioning, sends the prompt byte-for-byte, and records its references", async () => {
   const prompt = "Hero opens the door slowly.  Exactly these bytes.";
   const shotJsonBefore = readFileSync(join(shotDir(), "shot.json"));
-  const result = await generation.generateVideos(projectId, { shots: [ids.shot], prompt, allow_unknown_cost: true }, db);
+  const result = await generation.generateVideos(
+    projectId,
+    { shots: [ids.shot], workflow: "happywan", prompt, allow_unknown_cost: true },
+    db,
+  );
   expect(result.items[0]).toMatchObject({ status: "queued", prompt });
   const done = await runJob(result.items[0].job_ids![0]);
 
   expect(done.status).toBe("done");
-  expect(fal.generateVideoWithFal).toHaveBeenCalledWith(
+  expect(fal.generateVideoWithFalWorkflow).toHaveBeenCalledWith(
     expect.objectContaining({
-      prompt,
+      values: expect.objectContaining({ prompt }),
       startFramePath: join(shotDir(), "storyboards", "opening-01.png"),
     }),
   );
@@ -1254,22 +1257,22 @@ test("a take renders with shot.json conditioning, sends the prompt byte-for-byte
   expect(pinned.jobs[0]).toMatchObject({ current_take: "scenes/01-start/shots/01-intro/takes/take-00.mp4", is_current_take: false });
   await writeFile(join(shotDir(), "shot.json"), JSON.stringify(shotFile));
 
-  const again = await generation.generateVideos(projectId, { shots: [ids.shot], allow_unknown_cost: true }, db);
+  const again = await generation.generateVideos(projectId, { shots: [ids.shot], workflow: "happywan", allow_unknown_cost: true }, db);
   expect(again.items[0].status).toBe("skipped");
 });
 
 test("a conditioning file changed after enqueue fails the job before any output lands", async () => {
-  const result = await generation.generateVideos(projectId, { shots: [ids.shot], allow_unknown_cost: true }, db);
+  const result = await generation.generateVideos(projectId, { shots: [ids.shot], workflow: "happywan", allow_unknown_cost: true }, db);
   await writeFile(join(shotDir(), "storyboards", "opening-01.png"), "edited-after-enqueue");
   const done = await runJob(result.items[0].job_ids![0]);
   expect(done.status).toBe("failed");
-  expect(fal.generateVideoWithFal).not.toHaveBeenCalled();
+  expect(fal.generateVideoWithFalWorkflow).not.toHaveBeenCalled();
   expect(existsSync(join(shotDir(), "takes"))).toBe(false);
 });
 
 test("a shot whose conditioning file is missing waits and queues nothing", async () => {
   await rm(join(shotDir(), "storyboards", "opening-01.png"));
-  const result = await generation.generateVideos(projectId, { shots: [ids.shot], allow_unknown_cost: true }, db);
+  const result = await generation.generateVideos(projectId, { shots: [ids.shot], workflow: "happywan", allow_unknown_cost: true }, db);
   expect(result.items[0]).toMatchObject({ status: "waiting" });
   expect(db.prepare("SELECT count(*) AS n FROM jobs").get()).toEqual({ n: 0 });
 });
@@ -1535,19 +1538,21 @@ test("a budget never blocks app work whose cost is unknown; it is reported, and 
 });
 
 test("draft/final estimates match submitted controls, preserve prompts and seeds, and do not pin", async () => {
-  const draft = await generation.estimateWork(projectId, { videos: [ids.shot], quality: "draft" }, db);
-  const final = await generation.estimateWork(projectId, { videos: [ids.shot], quality: "final" }, db);
-  const small = await generation.estimateWork(projectId, { videos: [ids.shot], video_quality: "480p" }, db);
+  const draft = await generation.estimateWork(projectId, { videos: [ids.shot], workflow: "happywan", quality: "draft" }, db);
+  const final = await generation.estimateWork(projectId, { videos: [ids.shot], workflow: "happywan", quality: "final" }, db);
+  const small = await generation.estimateWork(projectId, { videos: [ids.shot], workflow: "happywan", video_quality: "480p" }, db);
   // A video's final is H3's largest native canvas, as its draft is.
   expect(final.estimate_usd).toBe(draft.estimate_usd);
   expect(small.estimate_usd!).toBeLessThan(draft.estimate_usd!);
   const result = await generation.generateVideos(
     projectId,
-    { shots: [ids.shot], prompt: "  Exact prompt\n", quality: "draft", seed: 42 },
+    { shots: [ids.shot], workflow: "happywan", prompt: "  Exact prompt\n", quality: "draft", seed: 42 },
     db,
   );
   const params = JSON.parse(jobRow(result.items[0].job_ids![0]).params_json);
-  expect(params).toMatchObject({ seed: 42, render_preset: "draft", resolution: "768p" });
+  expect(params).toMatchObject({ render_preset: "draft", quality: "768p", resolution: "720p" });
+  // HappyWan takes no seed, so none is recorded as the take's.
+  expect(params.seed).toBeNull();
   expect(params.prompt_json.text).toBe("  Exact prompt\n");
   expect(params.cost.estimated_usd).toBeCloseTo(draft.estimate_usd!);
   expect(JSON.parse(await readFile(join(shotDir(), "shot.json"), "utf8")).pinned_take).toBeUndefined();
@@ -1555,11 +1560,11 @@ test("draft/final estimates match submitted controls, preserve prompts and seeds
 
 test("estimate prices one named shot on the provider asked, and refuses a shot that is not there", async () => {
   const { projectOp } = await import("./helpers/api");
-  const named = await projectOp(projectId, "estimate", { shot: ids.shot, provider: "fal" });
-  const listed = await generation.estimateWork(projectId, { videos: [ids.shot], provider: "fal" }, db);
+  const named = await projectOp(projectId, "estimate", { shot: ids.shot, provider: "fal", workflow: "happywan" });
+  const listed = await generation.estimateWork(projectId, { videos: [ids.shot], provider: "fal", workflow: "happywan" }, db);
   expect(named.result).toMatchObject({ provider: "fal", estimate_usd: listed.estimate_usd, items: [{ kind: "video", target: ids.shot }] });
   expect(listed.estimate_usd).toBeGreaterThan(0);
-  const missing = await projectOp(projectId, "estimate", { shot: "no-such-shot", provider: "fal" });
+  const missing = await projectOp(projectId, "estimate", { shot: "no-such-shot", provider: "fal", workflow: "happywan" });
   expect(missing.status).toBe(404);
 });
 
@@ -1594,7 +1599,7 @@ test("a complete film session over the API selects, budgets, drafts, waits, pins
       destination,
     ]);
   });
-  const draft = await call("generate_videos", { project: projectId, shots: [ids.shot], quality: "draft", seed: 92 });
+  const draft = await call("generate_videos", { project: projectId, shots: [ids.shot], workflow: "happywan", quality: "draft", seed: 92 });
   const jobId = draft.items[0].job_ids[0];
   expect((await call("get_budget", { project: projectId })).committed_usd).toBeGreaterThan(0);
   const wait = call("wait_for_jobs", { project: projectId, job_ids: [jobId], timeout_s: generation.WAIT_MAX_SECONDS, mode: "all" });
@@ -1648,7 +1653,7 @@ test("a complete film session over the API selects, budgets, drafts, waits, pins
   const budget = await call("get_budget", { project: projectId });
   expect(budget.committed_usd).toBe(0);
   expect(budget.spent_usd).toBeGreaterThan(0);
-  expect(vi.mocked(fal.generateVideoWithFal)).toHaveBeenCalledTimes(1);
+  expect(vi.mocked(fal.generateVideoWithFalWorkflow)).toHaveBeenCalledTimes(1);
 }, 30_000);
 
 test("explicit storyboard references and independent closing source preserve seed and reject outsiders and over-cap input", async () => {
@@ -2332,9 +2337,9 @@ test("a references shot mixes a storyboard, cast stills and an audio file, numbe
       conditioning: { mode: "references", references: ["storyboards/opening-01.png", "Hero", "audio/voice-01.wav"] },
     }),
   );
-  vi.mocked(fal.generateReferenceVideoWithFal).mockResolvedValue("https://fal.media/out.mp4" as any);
+  vi.mocked(fal.generateVideoWithFalWorkflow).mockResolvedValue("https://fal.media/out.mp4" as any);
 
-  const result = await generation.generateVideos(projectId, { shots: [ids.shot], allow_unknown_cost: true }, db);
+  const result = await generation.generateVideos(projectId, { shots: [ids.shot], workflow: "happywan", allow_unknown_cost: true }, db);
   const drafted = result.items[0].prompt!;
   // The guide tells the agent this numbering; the draft is the only place it is observable.
   expect(drafted).toContain("<Subject 1> is the character in <Picture 1>");
@@ -2344,7 +2349,7 @@ test("a references shot mixes a storyboard, cast stills and an audio file, numbe
 
   const done = await runJob(result.items[0].job_ids![0]);
   expect(done.status).toBe("done");
-  expect(fal.generateReferenceVideoWithFal).toHaveBeenCalledWith(
+  expect(fal.generateVideoWithFalWorkflow).toHaveBeenCalledWith(
     expect.objectContaining({
       referenceImagePaths: [join(root, "characters", "hero", "images", "sheet-01.png"), join(shotDir(), "storyboards", "opening-01.png")],
       referenceAudioPaths: [join(shotDir(), "audio", "voice-01.wav")],
@@ -2358,11 +2363,11 @@ test("a cast shot set to render from frames needs no cast still and is priced as
   delete shot.conditioning;
   shot.generator = "frames";
   await writeFile(join(shotDir(), "shot.json"), JSON.stringify(shot));
-  const estimate = await generation.estimateWork(projectId, { videos: [ids.shot] }, db);
-  const result = await generation.generateVideos(projectId, { shots: [ids.shot], allow_unknown_cost: true }, db);
+  const estimate = await generation.estimateWork(projectId, { videos: [ids.shot], workflow: "happywan" }, db);
+  const result = await generation.generateVideos(projectId, { shots: [ids.shot], workflow: "happywan", allow_unknown_cost: true }, db);
   expect(result.items[0]).toMatchObject({ status: "queued" });
   const params = JSON.parse(jobRow(result.items[0].job_ids![0]).params_json);
-  expect(params.routing.model_id).toBe(FAL_ENDPOINTS.videoText);
+  expect(params.routing.model_id).toBe("alibaba/happy-wan/text-to-video");
   expect(params.cost.estimated_usd).toBeCloseTo(estimate.estimate_usd!);
 });
 
@@ -2371,11 +2376,15 @@ test("a final-quality take renders at the final frame size, not the project defa
     join(root, "valryn.json"),
     JSON.stringify({ ...JSON.parse(await readFile(join(root, "valryn.json"), "utf8")), video_quality: "480p" }),
   );
-  const onFal = await generation.generateVideos(projectId, { shots: [ids.shot], quality: "final", allow_unknown_cost: true }, db);
+  const onFal = await generation.generateVideos(
+    projectId,
+    { shots: [ids.shot], workflow: "happywan", quality: "final", allow_unknown_cost: true },
+    db,
+  );
   expect(JSON.parse(jobRow(onFal.items[0].job_ids![0]).params_json)).toMatchObject({
     render_preset: "final",
     quality: "768p",
-    resolution: "768p",
+    resolution: "720p",
   });
   db.prepare("DELETE FROM jobs").run();
   db.prepare("UPDATE backends SET is_active = 0").run();
@@ -2401,17 +2410,14 @@ test("a call without turbo renders the project's image_engine and video_engine; 
       image_engine: "qwen-turbo",
     }),
   );
-  // FAL renders neither Turbo build: the project's is refused, never dropped.
-  await expect(generation.generateVideos(projectId, { shots: [ids.shot], allow_unknown_cost: true }, db)).rejects.toThrow(
-    /video_engine in valryn\.json/,
-  );
+  // FAL renders no Turbo build: the project's is refused, never dropped.
   await expect(
     generation.generateImages(projectId, { targets: ["unassigned"], prompt: "A pier", allow_unknown_cost: true }, db),
   ).rejects.toThrow(/image_engine in valryn\.json/);
-  await expect(generation.estimateWork(projectId, { videos: [ids.shot] }, db)).rejects.toThrow(/video_engine in valryn\.json/);
   expect(db.prepare("SELECT COUNT(*) AS n FROM jobs").get()).toEqual({ n: 0 });
-  const full = await generation.generateVideos(projectId, { shots: [ids.shot], turbo: false, allow_unknown_cost: true }, db);
-  expect(full.items[0].status).toBe("queued");
+  // A workflow is its own model, so the project's video_engine does not reach it.
+  const plugin = await generation.generateVideos(projectId, { shots: [ids.shot], workflow: "happywan", allow_unknown_cost: true }, db);
+  expect(plugin.items[0].status).toBe("queued");
   db.prepare("DELETE FROM jobs").run();
 
   db.prepare("UPDATE backends SET is_active = 0").run();
@@ -2439,14 +2445,7 @@ test("a call without turbo renders the project's image_engine and video_engine; 
   ).toBe(QWEN_STILLS_MODEL);
 });
 
-test("MiniMax H3 renders 1088p on our own ComfyUI and FAL refuses it rather than render another size", async () => {
-  // FAL, the suite's provider, has no 1088p H3 tier.
-  await expect(
-    generation.generateVideos(projectId, { shots: [ids.shot], video_quality: "1088p", allow_unknown_cost: true }, db),
-  ).rejects.toThrow(/FAL's MiniMax H3 renders 480p or 768p, not 1088p/);
-  expect((await generation.estimateWork(projectId, { videos: [ids.shot], video_quality: "1088p" }, db)).estimate_usd).toBeNull();
-  expect(db.prepare("SELECT COUNT(*) AS n FROM jobs").get()).toEqual({ n: 0 });
-
+test("MiniMax H3 renders 1088p on our own ComfyUI", async () => {
   db.prepare("UPDATE backends SET is_active = 0").run();
   db.prepare(
     `INSERT INTO backends (id, name, kind, url, is_active, last_status) VALUES ('modal-1', 'Modal', 'modal', 'https://x--valryn-studio-web.modal.run', 1, 'connected')`,
@@ -2454,46 +2453,51 @@ test("MiniMax H3 renders 1088p on our own ComfyUI and FAL refuses it rather than
   db.prepare(`INSERT OR REPLACE INTO settings (key, value) VALUES ('generation_provider', ?)`).run(
     JSON.stringify({ connection_id: "modal-1" }),
   );
-  const result = await generation.generateVideos(projectId, { shots: [ids.shot], video_quality: "1088p", allow_unknown_cost: true }, db);
+  const result = await generation.generateVideos(
+    projectId,
+    { shots: [ids.shot], video_quality: "1088p", seed: 42, allow_unknown_cost: true },
+    db,
+  );
   const params = JSON.parse(jobRow(result.items[0].job_ids![0]).params_json);
-  expect(params).toMatchObject({ quality: "1088p", width: 1920, height: 1088 });
+  expect(params).toMatchObject({ seed: 42, quality: "1088p", width: 1920, height: 1088 });
   const sizes = Object.values(params.promptGraph as Record<string, { inputs?: { width?: number; height?: number } }>)
     .filter((node) => node.inputs?.width)
     .map((node) => [node.inputs!.width, node.inputs!.height]);
   expect(sizes).toEqual([[1920, 1088]]);
 });
 
-test("MiniMax H3 refuses 1080p rather than render another size; Seedance renders it natively", async () => {
+test("MiniMax H3 refuses 1080p rather than render another size; HappyWan renders it natively", async () => {
+  db.prepare("UPDATE backends SET is_active = 0").run();
+  db.prepare(
+    `INSERT INTO backends (id, name, kind, url, is_active, last_status) VALUES ('modal-1', 'Modal', 'modal', 'https://x--valryn-studio-web.modal.run', 1, 'connected')`,
+  ).run();
+  db.prepare(`INSERT OR REPLACE INTO settings (key, value) VALUES ('generation_provider', ?)`).run(
+    JSON.stringify({ connection_id: "modal-1" }),
+  );
   await expect(
     generation.generateVideos(projectId, { shots: [ids.shot], video_quality: "1080p", allow_unknown_cost: true }, db),
   ).rejects.toThrow(/480p, 768p or 1088p, not 1080p/);
   expect(db.prepare("SELECT COUNT(*) AS n FROM jobs").get()).toEqual({ n: 0 });
   expect((await generation.estimateWork(projectId, { videos: [ids.shot], video_quality: "1080p" }, db)).estimate_usd).toBeNull();
 
-  const seedance = await generation.generateVideos(
+  db.prepare("UPDATE settings SET value = '{\"connection_id\":\"fal-default\"}' WHERE key = 'generation_provider'").run();
+  db.prepare("UPDATE backends SET is_active = 0").run();
+  db.prepare("UPDATE backends SET is_active = 1 WHERE kind = 'fal'").run();
+  const happywan = await generation.generateVideos(
     projectId,
-    { shots: [ids.shot], workflow: "seedance-2-5", video_quality: "1080p", allow_unknown_cost: true },
+    { shots: [ids.shot], workflow: "happywan", video_quality: "1080p", allow_unknown_cost: true },
     db,
   );
-  const params = JSON.parse(jobRow(seedance.items[0].job_ids![0]).params_json);
+  const params = JSON.parse(jobRow(happywan.items[0].job_ids![0]).params_json);
   expect(params).toMatchObject({
     quality: "1080p",
     resolution: "1080p",
     width: 1920,
     height: 1080,
-    workflow: { id: "seedance-2-5", resolution: "1080p" },
+    workflow: { id: "happywan", resolution: "1080p" },
   });
-  // Seedance's image-to-video endpoint takes no seed, so the take records none.
+  // HappyWan takes no seed, so the take records none.
   expect(params.seed).toBeNull();
-});
-
-test("FAL renders MiniMax H3 at its native 480p, sent as its own 480P tier and priced at it", async () => {
-  const result = await generation.generateVideos(projectId, { shots: [ids.shot], video_quality: "480p", allow_unknown_cost: true }, db);
-  const params = JSON.parse(jobRow(result.items[0].job_ids![0]).params_json);
-  expect(params).toMatchObject({ quality: "480p", resolution: "480p", width: 864, height: 480 });
-  expect(result.items[0].estimate_usd).toBeCloseTo(0.25);
-  await runJob(result.items[0].job_ids![0]);
-  expect(fal.generateVideoWithFal).toHaveBeenCalledWith(expect.objectContaining({ resolution: "480P" }));
 });
 
 test("an agent render guides with the shot speech by the same rules as the app", async () => {
@@ -2825,7 +2829,7 @@ test("a copied project with the same ids renders each project with its own refer
     [projectId, root, "original-sheet"],
     [copyId, copy, "copy-sheet"],
   ] as const) {
-    const result = await generation.generateVideos(project, { shots: [ids.shot], allow_unknown_cost: true }, db);
+    const result = await generation.generateVideos(project, { shots: [ids.shot], workflow: "happywan", allow_unknown_cost: true }, db);
     expect(result.items[0], JSON.stringify(result.items[0])).toMatchObject({ status: "queued" });
     const job = jobRow(result.items[0].job_ids![0]);
     expect(job.project_id).toBe(project);
@@ -2896,6 +2900,13 @@ test("generate_videos accepts video paths in references for V2V repair and label
       conditioning: { mode: "references", references: ["storyboards/opening-01.png"] },
     }),
   );
+  db.prepare("UPDATE backends SET is_active = 0").run();
+  db.prepare(
+    `INSERT INTO backends (id, name, kind, url, is_active, last_status) VALUES ('modal-1', 'Modal', 'modal', 'https://x--valryn-studio-web.modal.run', 1, 'connected')`,
+  ).run();
+  db.prepare(`INSERT OR REPLACE INTO settings (key, value) VALUES ('generation_provider', ?)`).run(
+    JSON.stringify({ connection_id: "modal-1" }),
+  );
   const queued = await generation.generateVideos(
     projectId,
     {
@@ -2930,4 +2941,18 @@ test("generate_videos accepts video paths in references for V2V repair and label
       db,
     ),
   ).rejects.toThrow("images or videos");
+});
+
+test("a target named twice in one call, by id and by folder, is made and paid for once", async () => {
+  const paid = { allow_unknown_cost: true, rerender: true, queue_behind: true };
+  const twice = { status: "skipped", reason: "Named more than once in this call." };
+  const stills = await generation.generateImages(projectId, { targets: ["Hero", ids.hero], ...paid }, db);
+  const lines = await generation.generateSpeech(projectId, { shots: [ids.talk, ids.talk], ...paid }, db);
+  const boards = await generation.generateStoryboards(
+    projectId,
+    { shots: [ids.shot, "01-start/01-intro"], slot: "opening", references: [], ...paid },
+    db,
+  );
+  for (const made of [stills, lines, boards]) expect(made.items).toMatchObject([{ status: "queued" }, twice]);
+  expect(db.prepare("SELECT count(*) AS n FROM jobs").get()).toEqual({ n: 3 });
 });

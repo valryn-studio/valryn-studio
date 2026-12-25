@@ -16,7 +16,7 @@ import { getSchemaSql } from "../src/server/db/migrate";
 let db: Database.Database;
 vi.mock("../src/server/db/connection", () => ({ getDb: () => db }));
 const { registerProjectRoot } = await import("../src/server/project-fs/registry");
-const { resolveCut, assembleCut } = await import("../src/server/project-fs/cut");
+const { resolveCut, assembleCut, readCut, readSrt } = await import("../src/server/project-fs/cut");
 const { cutBase, editCut, stepCut, setSubtitles } = await import("../src/server/project-fs/cut-edit");
 const { validateProject } = await import("../src/server/project-fs/validate");
 const { projectOp } = await import("./helpers/api");
@@ -105,6 +105,28 @@ test("a line is split at a pause near its time, merged back, retimed, added and 
   await stepCut(root, projectId, "redo");
   expect((await lines()).length).toBe(3);
 });
+
+// Only Windows refuses to replace a file that is open, so only there can this fail.
+test("the cut and its subtitles are edited while they are being read", async () => {
+  for (let turn = 0; turn < 6; turn++) {
+    let reading = true;
+    const reader = async (read: () => Promise<unknown>) => {
+      while (reading) {
+        await read();
+        await new Promise((resolve) => setImmediate(resolve));
+      }
+    };
+    const readers = [() => readCut(root), () => readSrt(root, SRT), () => cutBase(root)].flatMap((read) => [reader(read), reader(read)]);
+    try {
+      expect(await op("update_subtitle_line", { index: 1, text: `Go ${turn}` })).toMatchObject({ status: 200 });
+      expect(await op("set_subtitles", { burn: turn % 2 === 0 })).toMatchObject({ status: 200 });
+      await stepCut(root, projectId, "undo");
+    } finally {
+      reading = false;
+      await Promise.all(readers);
+    }
+  }
+}, 60_000);
 
 test("a base read before the .srt changed by hand is refused, and edits that make no sense are refused", async () => {
   const before = await cutBase(root);

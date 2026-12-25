@@ -1,12 +1,12 @@
 import { resolveDuration, type AspectRatio, type ImageQuality, type VideoQuality } from "@/src/media/dims";
-import { estimateFalAudioCost, estimateFalImageCost, estimateFalTtsCost, estimateFalVideoCost } from "@/src/providers/fal-cost";
+import { estimateFalAudioCost, estimateFalImageCost, estimateFalTtsCost } from "@/src/providers/fal-cost";
 import { FAL_ENDPOINTS, type MusicEngine, type SpeechEngine } from "@/src/providers/fixtures";
 import type { GeneratorKind } from "@/src/prompt/shot-mode";
 import { t } from "@/src/i18n";
 import { audioKindLabel, formatSeconds, type AudioCreateKind } from "./AudioSettingsPopover";
 import { qualityLabel } from "./GenerateSettingsPopover";
 import type { MeasuredEstimate } from "./hooks";
-import { videoQualityOptions, type VideoWorkflowPlugin } from "./video-workflows";
+import { falImageTierOptions, videoQualityOptions, type VideoWorkflowPlugin } from "./video-workflows";
 
 /** What the bar is set to, as far as its price and pills read it. */
 export interface CreateBarPriceInput {
@@ -108,13 +108,8 @@ export function createBarPrices(input: CreateBarPriceInput, estimateKey: string 
 
   // The tiers this workflow renders, labelled with what it sends.
   const videoQualities = videoQualityOptions(videoWorkflow, provider);
-  const videoQualityLabel = videoQualities.find((option) => option.value === projectVideoQuality)?.label ?? projectVideoQuality;
-  const falVideo = estimateFalVideoCost({
-    modelId: generatorKind === "references" ? FAL_ENDPOINTS.videoReference : FAL_ENDPOINTS.videoFrames,
-    durationS: clip.requested,
-    resolution: projectVideoQuality,
-    referenceCount: generatorKind === "references" ? input.attachedReferences : 0,
-  });
+  const videoTier = videoQualities.find((option) => option.value === projectVideoQuality);
+  const videoQualityLabel = videoTier?.label ?? projectVideoQuality;
   const falImage = estimateFalImageCost({
     aspectRatio: input.imageAspect,
     resolution: input.falImageResolution,
@@ -123,16 +118,18 @@ export function createBarPrices(input: CreateBarPriceInput, estimateKey: string 
     modelId: input.attachedReferences > 0 ? FAL_ENDPOINTS.imageEdit : FAL_ENDPOINTS.imageTextToImage,
   });
 
-  // A plugin is priced from its own published rate, never from MiniMax H3's.
+  // Video on FAL is always a plugin, priced from its own published rate.
   const workflowRate = videoWorkflow?.per_second_usd?.[videoWorkflow.resolutions?.[projectVideoQuality] ?? ""];
-  const videoUsd = videoWorkflow
-    ? videoWorkflow.runtime === "fal" && workflowRate !== undefined
-      ? Number((workflowRate * Math.round(clip.requested)).toFixed(4))
-      : null
-    : videoQualities.some((option) => option.value === projectVideoQuality)
-      ? falVideo.totalUsd
-      : null;
-  const imageSign = falImage.excludedCharges?.length ? "≥" : "~";
+  const videoUsd =
+    videoWorkflow?.runtime === "fal" && workflowRate !== undefined ? Number((workflowRate * Math.round(clip.requested)).toFixed(4)) : null;
+  // A still plugin's price is the image alone; what else it bills is known only afterwards.
+  const imageUsd = imageWorkflow
+    ? (imageWorkflow.per_image_usd?.[imageWorkflow.resolutions?.[input.falImageResolution] ?? ""] ?? null)
+    : falImage.totalUsd;
+  const imageSign = imageWorkflow || falImage.excludedCharges?.length ? "≥" : "~";
+  const falImageTier = imageWorkflow
+    ? falImageTierOptions(imageWorkflow).find((option) => option.value === input.falImageResolution)?.label
+    : undefined;
 
   const falAudioUsd = !isFal
     ? null
@@ -168,10 +165,13 @@ export function createBarPrices(input: CreateBarPriceInput, estimateKey: string 
         ? videoUsd !== null
           ? `~$${(videoUsd * batchCount).toFixed(2)}${batchNote}`
           : videoWorkflow
-            ? t("createBar.costUnknown")
+            ? // A tier the workflow does not render is refused, so the bar asks for one it does.
+              videoTier
+              ? t("createBar.costUnknown")
+              : t("createBar.pickTier", { tiers: videoQualities.map((option) => option.label).join(" / ") })
             : t("createBar.estimateUnavailable")
-        : falImage.totalUsd !== null
-          ? `${imageSign}$${(falImage.totalUsd * batchCount).toFixed(3)}${batchNote}`
+        : imageUsd !== null
+          ? `${imageSign}$${(imageUsd * batchCount).toFixed(3)}${batchNote}`
           : t("createBar.estimateUnavailable");
 
   const settingsPill = isVideoMode
@@ -179,7 +179,9 @@ export function createBarPrices(input: CreateBarPriceInput, estimateKey: string 
       ? `${generatorKind === "references" ? t("createBar.refs") : t("createBar.frames")} · ${clip.requested}s · ${videoQualityLabel}`
       : `${generatorKind === "frames" ? t("createBar.frames") : t("createBar.refs")} · ${clip.requested}s · ${input.projectAspectRatio} · x${batchCount}`
     : isFal
-      ? `${t(`quality.${input.falImageQuality}`)} · ${qualityLabel(input.falImageResolution)}`
+      ? imageWorkflow
+        ? (falImageTier ?? qualityLabel(input.falImageResolution))
+        : `${t(`quality.${input.falImageQuality}`)} · ${qualityLabel(input.falImageResolution)}`
       : `${input.imageAspect} · ${qualityLabel(input.imageQuality)} · x${batchCount}`;
 
   // Beside Send, as the settings popover states it: this computer's work is free, every provider its own forecast.

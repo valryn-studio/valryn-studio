@@ -152,3 +152,14 @@ describe("pathWithin, the one containment test", () => {
     expect(pathWithin(root, root, { allowRoot: true })).toBe(true);
   });
 });
+
+describe("a link whose target is gone", () => {
+  it.skipIf(process.platform !== "win32")("is refused, not followed when something is written there", () => {
+    const outside = path.join(os.tmpdir(), `valryn-gone-${process.pid}-${Date.now()}`);
+    fs.mkdirSync(outside);
+    fs.symlinkSync(outside, path.join(mediaDir, "dangling"), "junction");
+    fs.rmdirSync(outside);
+    expect(paths.resolveMediaRequestPath(["dangling", "new.png"])).toBeNull();
+    expect(paths.resolveMediaRequestPath(["not-yet", "new.png"])).toContain("not-yet");
+  });
+});

@@ -50,7 +50,7 @@ There is no language model inside. Your own agent (Claude Code, Codex, OpenCode 
 
 ## Quick Start
 
-1. **Windows:** unzip the [latest release](https://github.com/valryn-studio/valryn-studio/releases/latest) and run `start.bat`. **From source** (Node.js 22+, FFmpeg):
+1. **Windows:** unzip the [latest release](https://github.com/valryn-studio/valryn-studio/releases/latest) and run `start.bat`. **From source** (Node.js 22.19+, FFmpeg):
    ```
    git clone https://github.com/valryn-studio/valryn-studio.git
    cd valryn-studio
@@ -83,11 +83,11 @@ There is no language model inside. Your own agent (Claude Code, Codex, OpenCode 
 | Local ComfyUI | Your NVIDIA GPU | **Free** | Qwen Image 2.1 | MiniMax H3 | RTX 30 series+, 12 GB VRAM; [requirements](docs/LOCAL.md#system-requirements-local-comfyui) |
 | [RunningHub](https://www.runninghub.ai) | Hosted ComfyUI | **~1¢/s** | Qwen Image 2.1 | MiniMax H3 | An API key; stills, video and speech only |
 | [Modal](https://modal.com) | Your serverless GPUs | **~3¢/s** | Qwen Image 2.1 | MiniMax H3 | A Modal account ($30/mo free credit); [setup](modal/README.md) |
-| [FAL.AI](https://fal.ai) | FAL's cloud | **6¢/s** | GPT Image 2.6 | MiniMax H3, Seedance 2.5 | An API key; no GPU or downloads |
+| [FAL.AI](https://fal.ai) | FAL's cloud | **8–10¢/s** | GPT Image 2.6, Nano Banana 3 | HappyWan, Kling 4.5, Muse Video 2 | An API key; no GPU or downloads |
 
 FAL is the quickest start: no GPU, no downloads, just a key. [Pricing and speed →](https://valrynstudio.com/open-source/providers/)
 
-> **Model licenses.** Valryn is Apache-2.0, but the models it runs have their own licenses. MiniMax H3's license excludes the US, the EU, the UK and South Korea, for the model and for what it makes, when you run it yourself; on FAL.AI it is listed for commercial use. Breeze TTS 2 and YuE2 are non-commercial, ACE Music v1 Flash (the default music) has its own community license, and Qwen Image 2.1 is under a research license. The face finishing models are non-commercial too. Read the license of every model a film uses: [model licenses](docs/LOCAL.md#model-licences).
+> **Model licenses.** Valryn is Apache-2.0, but the models it runs have their own licenses. MiniMax H3's license excludes the US, the EU, the UK and South Korea, for the model and for what it makes. Breeze TTS 2 and YuE2 are non-commercial, ACE Music v1 Flash (the default music) has its own community license, and Qwen Image 2.1 is under a research license. The face finishing models are non-commercial too. Read the license of every model a film uses: [model licenses](docs/LOCAL.md#model-licences).
 
 ## Docs & Community
 

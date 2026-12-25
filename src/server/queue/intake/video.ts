@@ -1,7 +1,7 @@
 import Database from "better-sqlite3";
 import { h3QualityRefusal, isH3VideoQuality, MAX_DURATION_S, MIN_DURATION_S } from "../../../media/dims";
 import type { FalCostEstimate } from "../../../providers/fal-cost";
-import { ENDPOINT_FIXTURES, H3_TURBO_MODEL } from "../../../providers/fixtures";
+import { H3_TURBO_MODEL } from "../../../providers/fixtures";
 import { reseedGraph } from "../../comfy/reseed";
 import { refused } from "../../errors";
 import { resolveProjectMediaPath } from "../../media/paths";
@@ -24,6 +24,8 @@ import {
   falWorkflowEndpoint,
   falWorkflowResolution,
   getWorkflowPlugin,
+  refuseTooManyReferences,
+  sendsFalVariable,
   type WorkflowPlugin,
 } from "../../workflows/plugins";
 import { speechMatchesShot } from "../voice-guide";
@@ -100,9 +102,6 @@ function resolveGuideAudio(opts: EnqueueShotVideoOptions, shotDurationS: number 
     err.status = 400;
     throw err;
   }
-  if (opts.provider === "fal") {
-    throw refused("MiniMax H3 guide audio is only supported by Local, Modal and RunningHub.");
-  }
   return { audio: { generation_id: row.id, file_path: row.file_path }, duration_s: requestedDuration };
 }
 
@@ -153,21 +152,17 @@ export function enqueueShotVideo(opts: EnqueueShotVideoOptions): EnqueueShotVide
     );
   }
   if (guideAudio && !routing.workflow_id) {
-    if (routing.provider === "fal") throw refused("MiniMax H3 guide audio is only supported by Local, Modal and RunningHub.");
     if (inputs.shot.mode !== "Ref2VA" && !inputs.frameAnchors.start) throw refused("Guide audio needs a Start frame in frame mode.");
   }
 
-  if (!routing.workflow_id && !isH3VideoQuality(inputs.project.video_quality, routing.provider))
-    throw refused(h3QualityRefusal(inputs.project.video_quality, routing.provider));
-  // FAL's MiniMax H3 renders the take's own tier.
-  const resolution = routing.provider === "fal" && !routing.workflow_id ? inputs.project.video_quality : undefined;
+  if (!routing.workflow_id && !isH3VideoQuality(inputs.project.video_quality))
+    throw refused(h3QualityRefusal(inputs.project.video_quality));
   const { jobIds, snapshot } = queueVideoTakes({
     projectId: opts.projectId,
     inputs,
     routing,
     guideAudio,
     count,
-    resolution,
     renderPreset: opts.renderPreset,
     cost: opts.cost,
     notify: opts.notify,
@@ -191,7 +186,6 @@ function queueVideoTakes(opts: {
   routing: RoutingSnapshot;
   guideAudio: { generation_id: string; file_path: string } | null;
   count: number;
-  resolution?: string;
   cost?: EnqueueShotVideoOptions["cost"];
   folder?: FolderJobTarget;
   notify: boolean;
@@ -217,34 +211,17 @@ function queueVideoTakes(opts: {
     return queueWorkflowTakes({ ...opts, plugin, snapshot });
   }
 
-  const isFal = routing.provider === "fal";
-  let baseGraph: Record<string, any> | undefined;
-  let checkpoint = routing.model_id;
-  const falMinimum = isFal ? ENDPOINT_FIXTURES[routing.model_id]?.supportedParams.durationRangeS?.[0] : undefined;
-  if (falMinimum && inputs.duration.requested < falMinimum) {
-    throw Object.assign(
-      new Error(
-        `FAL renders MiniMax H3 takes of ${falMinimum} s or longer; this shot is ${inputs.duration.requested} s. Use Local or Modal, or lengthen the shot.`,
-      ),
-      { status: 400 },
-    );
-  }
+  const { graph: baseGraph, checkpoint } = buildComfyGraphFromInputs(inputs, db, {
+    guideAudioFilePath: guideAudio?.file_path,
+    turbo: routing.model_id === H3_TURBO_MODEL,
+  });
 
-  if (!isFal) {
-    const comfy = buildComfyGraphFromInputs(inputs, db, {
-      guideAudioFilePath: guideAudio?.file_path,
-      turbo: routing.model_id === H3_TURBO_MODEL,
-    });
-    baseGraph = comfy.graph;
-    checkpoint = comfy.checkpoint;
-  }
-
-  const takes: Array<{ seed: number; graph?: Record<string, any> }> = [{ seed: inputs.seed, graph: baseGraph }];
+  const takes: Array<{ seed: number; graph: Record<string, any> }> = [{ seed: inputs.seed, graph: baseGraph }];
   for (let i = 1; i < count; i++) {
     const takeSeed = Math.floor(Math.random() * 1000000000);
     takes.push({
       seed: takeSeed,
-      graph: baseGraph ? reseedGraph(baseGraph, takeSeed) : undefined,
+      graph: reseedGraph(baseGraph, takeSeed),
     });
   }
 
@@ -282,7 +259,6 @@ function queueVideoTakes(opts: {
             aspect_ratio: inputs.project.aspect_ratio,
             quality: inputs.project.video_quality,
             render_preset: opts.renderPreset,
-            resolution: opts.resolution,
             seed: take.seed,
             checkpoint,
             model_id: routing.model_id || checkpoint,
@@ -350,8 +326,7 @@ function queueWorkflowTakes(
     ...references.filter((ref) => ref.kind === "audio").map((ref) => ref.file_path),
     ...(opts.guideAudio ? [opts.guideAudio.file_path] : []),
   ];
-  const takesAudio =
-    runtime.type === "fal" && Object.values(falWorkflowEndpoint(plugin, mode).input).some((value) => value === "{{reference_audio}}");
+  const takesAudio = runtime.type === "fal" && sendsFalVariable(falWorkflowEndpoint(plugin, mode).input, "reference_audio");
   if (references.some((ref) => ref.kind === "video")) refuse(`${plugin.name} takes no video references; remove them.`);
   if (audioRefs.length && !takesAudio)
     refuse(
@@ -382,8 +357,9 @@ function queueWorkflowTakes(
 
   if (runtime.type === "fal") {
     const entry = falWorkflowEndpoint(plugin, mode);
-    const sends = (name: string) => Object.values(entry.input).some((value) => value === `{{${name}}}`);
+    const sends = (name: Parameters<typeof sendsFalVariable>[1]) => sendsFalVariable(entry.input, name);
     if (mode === "Ref2VA" && imageRefs.length === 0) refuse(`${plugin.name} needs at least one image reference.`);
+    refuseTooManyReferences(plugin, imageRefs.length);
     if (mode !== "Ref2VA" && mode !== "T2VA") {
       if (!start) refuse(`${plugin.name} needs a Start frame for a frame shot.`);
       if (end && !sends("end_frame")) refuse(`${plugin.name} takes no End frame; remove it or use the built-in model.`);
@@ -482,7 +458,7 @@ export function folderGuideSpeech(
   scan: ScannedProject,
   found: NonNullable<ReturnType<typeof findFolderShot>>,
   db: Database.Database,
-  options: { workflow?: string | null; provider: string },
+  options: { workflow?: string | null } = {},
 ): { id?: string; duration_s?: number; note?: string } | null {
   const speech = currentSpeech(found.shot);
   if (!speech) return null;
@@ -490,7 +466,6 @@ export function folderGuideSpeech(
   const speechId = mediaId(project.id, speech);
   const row = projectModel(project.id, db)?.generations.find((item) => item.id === speechId);
   if (options.workflow) return { note: "Guide audio drives MiniMax H3 only; the shot's speech was not sent to the workflow." };
-  if (options.provider === "fal") return { note: "FAL cannot take guide audio; the shot's speech was not sent." };
   if (!row?.duration_s || !speechMatchesShot(db, project.id, found.shot.data.id, row)) {
     return { note: "The shot's current speech does not match its dialogue and voice, so the take was rendered without it." };
   }
@@ -502,7 +477,7 @@ export function folderGuideSpeech(
  * speech (its favorite, else its newest) as guide audio unless the caller
  * chose one.
  *
- * An implied speech is not picked, so where a guide cannot go (FAL), or where
+ * An implied speech is not picked, so where a guide cannot go (a workflow), or where
  * it limits the takes to one, the render goes ahead and a note says so. Every
  * guide-audio rule itself is `enqueueShotVideo`'s.
  */
@@ -543,10 +518,7 @@ export function enqueueFolderShotVideo(opts: {
     // A clip the caller chose is sent as chosen; enqueueShotVideo applies its own guide-audio rules.
     guideAudioGenerationId = opts.guideSpeech ?? undefined;
   } else {
-    const guide = folderGuideSpeech(scan, found, db, {
-      workflow: opts.workflow,
-      provider: resolveGenerationRouting({ kind: "video" }, db).provider,
-    });
+    const guide = folderGuideSpeech(scan, found, db, { workflow: opts.workflow });
     if (guide?.note) notes.push(guide.note);
     guideAudioGenerationId = guide?.id;
   }

@@ -41,6 +41,9 @@ import type { FolderContext } from "./context";
 export const RERENDER_HINT =
   "To render again, call once more with rerender: true when another version is wanted (the user asked, or your review failed this one within the brief and budget).";
 
+/** A target named again in one call is not bought again; several of one are asked for with count. */
+export const NAMED_TWICE = "Named more than once in this call.";
+
 export const QUEUE_BEHIND_HINT =
   "Wait for it with wait_for_jobs. To queue another behind it, call once more with queue_behind: true when another version is wanted.";
 

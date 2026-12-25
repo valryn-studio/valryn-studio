@@ -26,7 +26,7 @@ A motion graphic is not a substitute for a rendered shot of people or places. Ke
    A talking-head template (an example with `has_video`) frames footage with captions and graphics: add it to a new composition of its own with `video`, a take or other project video, which its pages show and play in place of their placeholder.
 4. Edit the HTML: the text, the colours of `look.md`, the timing. Catalog blocks are drawn at 1920x1080 (Valryn's own, such as `photo-move`, at the project's frame size). When the frame is another size, the new `index.html` wires the block inside a `block-fit` box that scales it whole into the frame and centres it (0.7 in a 768p frame), so positions and sizes in the block stay in its own 1920x1080 pixels. For a 9:16 film that box would shrink the block to a band across the middle: lay the block out for the tall frame, set its root's and the wiring's `data-width`/`data-height` to the frame, and remove the box.
 
-Or write a composition from scratch with the same structure as a catalog example: a `#root` with `data-composition-id`, `data-duration`, `data-width`, `data-height`; a paused GSAP timeline registered in `window.__timelines`. Keep every visible element inside `#root`: the first element in `<body>` is taken as the root (only scripts, styles and a plain `<svg>` of filters may come before it), and `check_motion` names anything in the way (`markup_before_root`).
+Or write a composition from scratch with the same structure as a catalog example: a `#root` with `data-composition-id`, `data-duration`, `data-width`, `data-height`; a paused GSAP timeline registered in `window.__timelines`. Keep every visible element inside `#root`.
 
 A camera move (a push-in, a pan, a drift across a photo) is a tween of the camera layer's `x`, `y` and `scale` from a `transformOrigin` set once, before the timeline starts. Tweening `transformOrigin` itself makes the picture jump: the same scale about a new point is a different position. To push toward another point, move `x` and `y` with the scale.
 
@@ -54,7 +54,7 @@ Valryn serves these at `/_valryn/` in every render; a new composition's `index.h
 
 ## Check, look, render
 
-1. `check_motion({project, composition})`: Valryn's rules and HyperFrames' lint, with file and line. Fix every problem.
+1. `check_motion({project, composition})`: Valryn's rules and HyperFrames' lint, with file and line. Fix every problem. `lint_failure` means the lint did not finish: make the scripts smaller or simpler, then check again.
 2. `snapshot_motion({project, composition, times_s: [0.5, 2, 4]})`: a draft render's frames as one contact sheet under `.valryn/previews/`; a time at the end is the last frame. Look at it before rendering.
 3. `render_motion({project, composition, target})`:
    - `target: "overlay"`: a transparent WebM in `cut/overlays/`. Lay it on the cut with `add_layer_clip({path, start_s})`; it keeps its transparency.

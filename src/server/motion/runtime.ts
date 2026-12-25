@@ -24,7 +24,7 @@ export const MOTION_KIT = [path.resolve(process.cwd(), 'motion', 'valryn', 'surf
  * name for a file, which vendoring rewrites to the served path.
  */
 export const LIBRARIES: Array<{ name: string; version: string; use: string; license: string; files: string[]; cdn: Array<[RegExp, string]> }> = [
-  { name: 'd3', version: '7.9.0', use: 'drawing with data: scales, shapes, map projections (d3.geoMercator...)', license: 'LICENSE', files: ['dist/d3.min.js'],
+  { name: 'd3', version: '7.9.2', use: 'drawing with data: scales, shapes, map projections (d3.geoMercator...)', license: 'LICENSE', files: ['dist/d3.min.js'],
     cdn: [[/https:\/\/cdn\.jsdelivr\.net\/npm\/d3@7[\d.]*\/dist\/d3\.min\.js/g, 'dist/d3.min.js']] },
   { name: 'topojson-client', version: '3.1.0', use: 'turns the atlases below into shapes d3 draws (topojson.feature)', license: 'LICENSE', files: ['dist/topojson-client.min.js'],
     cdn: [[/https:\/\/cdn\.jsdelivr\.net\/npm\/topojson-client@3[\d.]*\/dist\/topojson-client\.min\.js/g, 'dist/topojson-client.min.js']] },
@@ -36,10 +36,19 @@ export const LIBRARIES: Array<{ name: string; version: string; use: string; lice
     cdn: [[/https:\/\/cdn\.jsdelivr\.net\/npm\/es-atlas@0\.6\.0\/es\/autonomous_regions\.json/g, 'es/autonomous_regions.json']] },
 ];
 
+/**
+ * A file's text without the checksum of any script or stylesheet it loads from
+ * /_valryn/: it is of the CDN's file, and the browser refuses Valryn's copy
+ * when that is another version.
+ */
+export function dropLocalIntegrity(text: string): string {
+  return text.replace(/<(?:script|link)\b[^>]*["']\/_valryn\/[^>]*>/gi, (tag) => tag.replace(/\s+(?:integrity|crossorigin)=(?:"[^"]*"|'[^']*')/gi, ''));
+}
+
 /** A file's text with every catalog CDN reference to a served library pointed at /_valryn/lib/. */
 export function relinkLibraries(text: string): string {
   for (const library of LIBRARIES) for (const [pattern, file] of library.cdn) text = text.replace(pattern, `/_valryn/lib/${library.name}/${file}`);
-  return text;
+  return dropLocalIntegrity(text);
 }
 
 /** The GSAP scripts a composition may load, by file name (gsap.min.js, SplitText.min.js...). */

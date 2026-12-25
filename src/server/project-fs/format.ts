@@ -630,6 +630,8 @@ export type CutFile = z.infer<typeof cutSchema>;
  * review-notes.json: notes on the films in exports/, each pinned to a time in
  * one film. `item` is the cut item playing there as that film was rendered and
  * the second of its file, so the note still finds its shot in a changed cut.
+ * `done` says the change was made, `accepted` that the user agreed it is right;
+ * each time a note is sent back, the reply it had moves into `follow_ups`.
  */
 export const reviewNotesSchema = z.object({
   notes: z
@@ -642,7 +644,10 @@ export const reviewNotesSchema = z.object({
           text: z.string().min(1),
           created_at: z.string(),
           done: z.boolean().default(false),
+          done_at: z.string().optional(),
+          accepted: z.boolean().default(false),
           reply: z.string().optional(),
+          follow_ups: z.array(z.object({ text: z.string().min(1), at: z.string(), reply: z.string().optional() })).optional(),
           item: z
             .object({ item_id: z.string().min(1), path: z.string().nullable(), source_s: z.number(), approximate: z.boolean().optional() })
             .optional(),

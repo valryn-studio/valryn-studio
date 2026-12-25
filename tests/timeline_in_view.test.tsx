@@ -3,6 +3,7 @@ import { afterEach, expect, test, vi } from "vitest";
 import React from "react";
 import { act, cleanup, render } from "@testing-library/react";
 import { TimelinePanel } from "../components/workspace/editor/TimelinePanel";
+import { dropDrawings, holdDrawings, peaksOf } from "../components/ui/peaks";
 import type { Timeline } from "../components/workspace/editor/model";
 
 afterEach(() => {
@@ -186,4 +187,36 @@ test("a waveform that failed to load is asked for again the next time it is draw
   mount(cueTimeline("again"));
   await act(async () => {});
   expect(fetched.filter((url) => url.includes("again-0"))).toHaveLength(2);
+});
+
+test("a long cut's drawings load two at a time, wait while held, and are asked for again once dropped", async () => {
+  const asked: string[] = [];
+  const answers: Array<() => void> = [];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn((url: any) => {
+      asked.push(String(url));
+      return new Promise((resolve) => answers.push(() => resolve(new Response(JSON.stringify({ rate: 50, peaks: [] })))));
+    }),
+  );
+  const drawn = ["a", "b", "c", "d", "e"].map((name) => peaksOf(`turn-${name}`));
+  expect(asked).toEqual(["turn-a", "turn-b"]);
+  await act(async () => answers[0]());
+  expect(asked).toEqual(["turn-a", "turn-b", "turn-c"]);
+
+  holdDrawings(true);
+  await act(async () => answers[1]());
+  await act(async () => answers[2]());
+  expect(asked.length).toBe(3);
+  holdDrawings(false);
+  expect(asked).toEqual(["turn-a", "turn-b", "turn-c", "turn-d", "turn-e"]);
+
+  const left = peaksOf("turn-f");
+  dropDrawings();
+  expect(await left).toBeNull();
+  await act(async () => answers.slice(3).forEach((answer) => answer()));
+  await Promise.all(drawn);
+  void peaksOf("turn-f");
+  expect(asked.at(-1)).toBe("turn-f");
+  await act(async () => answers.at(-1)!());
 });

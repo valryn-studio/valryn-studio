@@ -26,7 +26,7 @@
 import { readFileSync } from "node:fs";
 import { mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { MOTION_LIB_DIR } from "../src/server/motion/runtime";
+import { dropLocalIntegrity, MOTION_LIB_DIR } from "../src/server/motion/runtime";
 
 const CDN_HOSTS = ["cdn.jsdelivr.net", "cdnjs.cloudflare.com", "unpkg.com", "www.gstatic.com"];
 const CDN_URL = new RegExp(`https://(?:${CDN_HOSTS.map((host) => host.replace(/\./g, "\\.")).join("|")})/[^\\s"'<>)\`]*`, "g");
@@ -44,7 +44,15 @@ const exists = (file: string) =>
     () => true,
     () => false,
   );
-const localPath = (url: URL) => path.join(MOTION_LIB_DIR, "cdn", url.host, ...decodeURIComponent(url.pathname).split("/").filter(Boolean));
+/** jsDelivr's bundled modules end in /+esm, with no extension: kept as a .js file, since a browser runs only a module served as JavaScript. */
+const served = (address: string) => address.replace(/\/\+esm\b/g, "+esm.js");
+const localPath = (url: URL) =>
+  path.join(MOTION_LIB_DIR, "cdn", url.host, ...served(decodeURIComponent(url.pathname)).split("/").filter(Boolean));
+/** The address a specifier inside a downloaded module names: one already pointed at Valryn's copy, back to where it came from. */
+const original = (specifier: string) =>
+  specifier.startsWith("/_valryn/lib/cdn/")
+    ? `https://${specifier.slice("/_valryn/lib/cdn/".length).replace(/\+esm\.js$/, "/+esm")}`
+    : specifier;
 
 async function fetchTo(url: string, file: string): Promise<boolean> {
   if (await exists(file)) return true;
@@ -62,10 +70,12 @@ export function defangComments(text: string): string {
   return text.replace(/<!--[\s\S]*?-->|\/\*[\s\S]*?\*\/|(^|[\s;{}(),])\/\/[^\n]*/gm, (comment) => comment.replace(/https?:\/\//gi, ""));
 }
 
-/** The import specifiers a module names: static imports and exports, and dynamic imports of a string. */
+/** The import specifiers a module names: static imports and exports, and dynamic imports of a string. A commented-out line names none. */
 function importsOf(code: string): string[] {
   const found: string[] = [];
-  for (const match of code.matchAll(/(?:import|export)\s*(?:[\w*{}\s,$]+\sfrom\s*)?["']([^"']+)["']|import\(\s*["']([^"']+)["']\s*\)/g))
+  for (const match of code
+    .replace(/^[ \t]*\/\/.*$/gm, "")
+    .matchAll(/(?:import|export)\s*(?:[\w*{}\s,$]+\bfrom\s*)?["']([^"']+)["']|import\(\s*["']([^"']+)["']\s*\)/g))
     found.push(match[1] ?? match[2]);
   return found;
 }
@@ -81,8 +91,9 @@ function mapped(specifier: string, imports: Record<string, string>): string | nu
 
 /** The GSAP version the install serves at /_valryn/gsap.min.js. */
 const GSAP_VERSION: string = JSON.parse(readFileSync(path.resolve(process.cwd(), "node_modules", "gsap", "package.json"), "utf8")).version;
-/** Hosts of documentation and source code: an address on one, in a library's message, is text, never a file to load. */
-const DOC_LINK = /https?:\/\/(?=(?:www\.)?(?:github\.com|gsap\.com|greensock\.com|threejs\.org|developer\.mozilla\.org)\b)/gi;
+/** Hosts of documentation, source code and licences: an address on one, in a library's message, is text, never a file to load. */
+const DOC_LINK =
+  /https?:\/\/(?=(?:www\.)?(?:github\.com|gsap\.com|greensock\.com|threejs\.org|developer\.mozilla\.org|openfontlicense\.org)\b)/gi;
 /** Remote files an item loads that are media or data, downloaded into the item. */
 const REMOTE_ASSET =
   /(?<!\\)https?:\/\/[a-z0-9.-]+\/[^\s"'<>)`]+?\.(?:mp4|webm|mov|m4a|mp3|wav|png|jpe?g|webp|gif|svg|woff2?|ttf|otf|json)(?=[\s"'<>)`?#]|$)/gi;
@@ -168,14 +179,26 @@ async function localizeItem(
       continue;
     }
     if (!had) fetched++;
-    if (!/\.m?js$/.test(url)) continue;
-    for (const specifier of importsOf(await readFile(file, "utf8"))) {
+    if (!/(\.m?js|\/\+esm)$/.test(url)) continue;
+    const code = await readFile(file, "utf8");
+    // A bundled module imports the others by their path on the CDN, which here is Valryn's copy.
+    const local = code.replace(
+      /(["'])(\/npm\/[^"']+\/\+esm)\1/g,
+      (_, quote, found) => `${quote}/_valryn/lib/cdn/${new URL(url).host}${served(found)}${quote}`,
+    );
+    if (local !== code) await writeFile(file, local);
+    for (const named of importsOf(local)) {
+      const specifier = original(named);
+      if (specifier !== named) {
+        queue.push(specifier);
+        continue;
+      }
       const target = specifier.startsWith(".") || specifier.startsWith("/") ? new URL(specifier, url).href : mapped(specifier, imports);
       if (target) queue.push(target);
     }
   }
   for (const entry of texts) {
-    let local = entry.text.replace(CDN_URL, (url) => `/_valryn/lib/cdn/${url.slice("https://".length)}`);
+    let local = dropLocalIntegrity(entry.text.replace(CDN_URL, (url) => served(`/_valryn/lib/cdn/${url.slice("https://".length)}`)));
     // Media and data from anywhere else are the item's own: downloaded into assets/remote/, referenced from where this file lands.
     for (const url of new Set(local.match(REMOTE_ASSET) ?? [])) {
       const name = path.posix.basename(new URL(url).pathname).replace(/[^a-zA-Z0-9._-]/g, "_");

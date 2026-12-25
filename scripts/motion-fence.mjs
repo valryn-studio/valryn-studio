@@ -109,6 +109,8 @@ export function installNetworkFence() {
             ...args,
             "--proxy-server=http://127.0.0.1:9",
             `--proxy-bypass-list=${bypass}`,
+            // WebRTC sends UDP straight past the proxy unless it may only use one.
+            "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
             "--disable-background-networking",
             "--disable-component-update",
             "--disable-sync",

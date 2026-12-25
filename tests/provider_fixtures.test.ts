@@ -1,10 +1,5 @@
 import { describe, it, expect } from "vitest";
-import {
-  ENDPOINT_FIXTURES,
-  FAL_H3_REFERENCE_VIDEO_FIXTURE,
-  FAL_H3_FRAME_VIDEO_FIXTURE,
-  FAL_H3_TEXT_VIDEO_FIXTURE,
-} from "../src/providers/fixtures";
+import { ENDPOINT_FIXTURES } from "../src/providers/fixtures";
 
 /*
  * FAL rates are not compared here: cost.ts reads them from these fixtures, so an
@@ -17,12 +12,6 @@ describe("Endpoint fixtures provenance and rate consistency", () => {
     expect(raw).not.toMatch(/key-[a-zA-Z0-9_-]{8,}/);
     expect(raw).not.toMatch(/https:\/\/[^"]+\?token=/);
     expect(raw).not.toMatch(/https:\/\/[^"]+\?sig=/);
-  });
-
-  it("bounds video durations to the 5–15s window", () => {
-    expect(FAL_H3_REFERENCE_VIDEO_FIXTURE.supportedParams.durationRangeS).toEqual([5, 15]);
-    expect(FAL_H3_FRAME_VIDEO_FIXTURE.supportedParams.durationRangeS).toEqual([5, 15]);
-    expect(FAL_H3_TEXT_VIDEO_FIXTURE.supportedParams.durationRangeS).toEqual([5, 15]);
   });
 
   it("records provenance and names every known gap, verified or not", () => {

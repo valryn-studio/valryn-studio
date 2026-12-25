@@ -69,7 +69,7 @@ Settings; deploy again after changing it.
 other GPU. ComfyUI runs with `--highvram`, so models stay on the card instead
 of being kept in billed system RAM; comfy-kitchen attention (prebuilt by
 ComfyUI's own requirements) is chosen by a node in every graph. It runs ComfyUI
-0.48.0 and later commits (`COMFY_COMMIT` in `valryn_h3/config.py`), which need not match the bundled
+0.50.0 (`COMFY_COMMIT` in `valryn_h3/config.py`), which need not match the bundled
 Local install pinned in `config/models.json`. Each GPU attempt reports its
 device name, and the app prices it at that GPU's Modal rate (`MODAL_GPU_RATES`
 in `src/server/cost.ts`). Hopper is not offered: the NVFP4 text encoder needs

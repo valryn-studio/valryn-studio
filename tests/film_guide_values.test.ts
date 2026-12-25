@@ -11,7 +11,7 @@ test("every guide topic is served with its limits filled from their canonical so
     expect(await readGuide(topic)).not.toMatch(/\{\{/);
   }
   const tools = await readGuide("ops");
-  expect(tools).toContain(`Takes are ${MIN_DURATION_S} to ${MAX_DURATION_S} s on Local, Modal and RunningHub`);
+  expect(tools).toContain(`Takes are ${MIN_DURATION_S} to ${MAX_DURATION_S} s`);
   expect(tools).toContain(`\`timeout_s\` (or \`timeout_seconds\`) up to ${WAIT_MAX_SECONDS}`);
   expect(tools).toContain(
     `face checks run ${MACHINE_LANE_SLOTS.faces}, transcripts ${MACHINE_LANE_SLOTS.transcribe}, and motion renders ${MACHINE_LANE_SLOTS.motion} at a time`,

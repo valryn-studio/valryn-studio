@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import Database from "better-sqlite3";
-import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, rm, utimes, writeFile } from "node:fs/promises";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { tmpdir } from "node:os";
@@ -485,4 +485,90 @@ test("units align in order, and texts that are not the same words do not", () =>
     [1, 2.5],
     [2.5, 4],
   ]);
+}, 60_000);
+
+/** Another take of shot A, newer than its first, `seconds` long. */
+async function retake(seconds: number, name = "take-02.mp4") {
+  await run("ffmpeg", [
+    "-v",
+    "error",
+    "-f",
+    "lavfi",
+    "-i",
+    "color=c=red:s=320x180:r=24",
+    "-t",
+    String(seconds),
+    "-pix_fmt",
+    "yuv420p",
+    join(shot("01-a"), "takes", name),
+  ]);
+  const later = new Date(Date.now() + 60_000);
+  await utimes(join(shot("01-a"), "takes", name), later, later);
+}
+const cueStart = async () => (await resolveCut(root)).cues.find((cue) => cue.id === cueId)!.start_s;
+const cutFile = async () => JSON.parse(await readFile(join(root, "cut.json"), "utf8"));
+const LATER = { "Good evening": 0.5, "to you all": 2, "A long time ago": 7, "in a quiet town": 8.5, "Never again": 11.5 };
+
+test("a longer current take moves later sound, layers and subtitles with the picture, and the next edit writes it", async () => {
+  await op("add_layer_clip", { track: "overlay", path: "scenes/01-intro/shots/02-b/takes/take-01.mp4", start_s: 8, duration_s: 2 });
+  const clip = async () => (await resolveCut(root)).layers.flatMap((layer) => layer.clips)[0].start_s;
+  const written = await readFile(join(root, "cut.json"), "utf8");
+  await retake(6.5);
+  expect((await resolveCut(root)).items.map((item) => item.start_s)).toEqual([0, 6.5, 10.5]);
+  expect([await cueStart(), await clip()]).toEqual([7, 10.5]);
+  expect(await starts()).toEqual(LATER);
+  // Reading changes no file of the film.
+  expect(await readFile(join(root, "cut.json"), "utf8")).toBe(written);
+  expect(await srt()).toBe(asSrt(LINES));
+
+  await op("update_cue", { cue_id: cueId, gain_db: -2 });
+  expect((await cutFile()).cues[0].start_s).toBe(7);
+  expect([await cueStart(), await clip()]).toEqual([7, 10.5]);
+  expect(await starts()).toEqual(LATER);
+  expect(await srt()).toContain("00:00:07,000");
+
+  // Undo takes the gain back and leaves the film in step; the longer take gone, everything is where it was.
+  await op("undo");
+  expect([await cueStart(), await clip()]).toEqual([7, 10.5]);
+  await rm(join(shot("01-a"), "takes", "take-02.mp4"));
+  expect([await cueStart(), await clip()]).toEqual([4.5, 8]);
+  expect((await starts())["Never again"]).toBe(9);
+}, 60_000);
+
+test("undo back past a retake keeps the film in step with the take it plays now", async () => {
+  await op("update_cue", { cue_id: cueId, start_s: 5 });
+  await retake(6.5);
+  await op("update_cue", { cue_id: cueId, gain_db: -2 });
+  await op("undo");
+  expect(await cueStart()).toBe(7.5);
+  await op("undo");
+  expect(await cueStart()).toBe(7);
+  expect(await starts()).toEqual(LATER);
+}, 60_000);
+
+test("an item that names its take, and times changed by hand, stay as they are", async () => {
+  await op("update_item", { item_id: items[0], take: "takes/take-01.mp4" });
+  await retake(6.5);
+  expect(await cueStart()).toBe(4.5);
+  await op("update_item", { item_id: items[0], take: null });
+  expect(await cueStart()).toBe(7);
+  const cut = await cutFile();
+  cut.cues[0].start_s = 6;
+  await writeFile(join(root, "cut.json"), JSON.stringify(cut));
+  expect(await cueStart()).toBe(6);
+}, 60_000);
+
+test("a take that cannot be read for a moment moves nothing", async () => {
+  await retake(6.5);
+  await op("update_cue", { cue_id: cueId, gain_db: -2 });
+  const take = join(shot("01-a"), "takes", "take-02.mp4");
+  const bytes = await readFile(take);
+  const later = new Date(Date.now() + 120_000);
+  await writeFile(take, "not a video");
+  await utimes(take, later, later);
+  await op("update_cue", { cue_id: cueId, gain_db: -3 });
+  expect((await cutFile()).cues[0].start_s).toBe(7);
+  await writeFile(take, bytes);
+  await utimes(take, later, later);
+  expect(await cueStart()).toBe(7);
 }, 60_000);

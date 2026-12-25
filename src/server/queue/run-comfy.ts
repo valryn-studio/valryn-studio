@@ -4,7 +4,7 @@ import WebSocket from "ws";
 import fs from "fs";
 import type Database from "better-sqlite3";
 import { withKitchenAttention } from "../comfy/attention";
-import type { ComfyClient } from "../comfy/client";
+import { ComfyTimeoutError, type ComfyClient } from "../comfy/client";
 import { comfyHistoryError } from "../comfy/history-error";
 import { assertGraphRunnable, PreflightError } from "../comfy/preflight";
 import { getBackend } from "../db/accessors/backends";
@@ -24,7 +24,7 @@ import { outputIsGone } from "./output-gone";
 import { MODAL_INSTRUMENTAL_REFUSAL, plannedYuE2Score, yue2RenderGraph, yue2ScoreRecord } from "./yue2-instrumental";
 
 const LOCAL_COMFY_MAX_EXECUTION_TIME_MS = 30 * 60 * 1000;
-/** How long a local ComfyUI may stay unreachable mid-prompt before the job fails as lost. */
+/** How long a local ComfyUI may stay unreachable mid-prompt before the job fails as lost. One that is only slow to answer is waited for. */
 const LOCAL_COMFY_LOST_MS = 60 * 1000;
 
 export async function runComfyJob(
@@ -372,8 +372,11 @@ export function awaitCompletion(
       mid-prompt took the prompt with it. A short drop pauses the job; one
       that outlasts LOCAL_COMFY_LOST_MS fails it, instead of holding the job
       at its last progress and the queue behind it until ComfyUI returns.
+      A request that times out is no such drop: a busy ComfyUI goes silent for
+      minutes and still finishes, so only the execution limit ends that wait.
     */
     let unreachableSince: number | null = null;
+    let lostContact = false;
     const poll = async () => {
       if (polling) return;
       polling = true;
@@ -387,6 +390,10 @@ export function awaitCompletion(
         }
         const history = await client.getHistory(promptId);
         unreachableSince = null;
+        if (lostContact) {
+          lostContact = false;
+          worker.setBackendAvailability(true);
+        }
         const entry = history[promptId];
         if (!entry) {
           // Prompt not in history. Check if it is still executing or queued on the backend.
@@ -426,6 +433,12 @@ export function awaitCompletion(
           settle(() => reject(new Error(NO_OUTPUT)));
         }
       } catch (err: any) {
+        lostContact = true;
+        if (err instanceof ComfyTimeoutError) {
+          unreachableSince = null;
+          worker.setBackendAvailability(false, undefined, undefined, "ComfyUI is busy and not answering; waiting for it to finish.");
+          return;
+        }
         // A transient backend drop pauses us; it does not fail the job.
         worker.setBackendAvailability(false, undefined, undefined, `Lost contact with the backend: ${err.message}`);
         unreachableSince ??= Date.now();
@@ -433,7 +446,7 @@ export function awaitCompletion(
           settle(() =>
             reject(
               new Error(
-                `ComfyUI stopped responding for ${Math.round(LOCAL_COMFY_LOST_MS / 1000)}s during this job; it most likely crashed (see its console). Restart ComfyUI, then generate again.`,
+                `ComfyUI could not be reached for ${Math.round(LOCAL_COMFY_LOST_MS / 1000)}s during this job; it most likely crashed (see its console). Restart ComfyUI, then generate again.`,
               ),
             ),
           );

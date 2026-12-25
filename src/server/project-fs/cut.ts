@@ -1,3 +1,4 @@
+import { readTextSync } from "./atomic-write";
 import { planShares } from "./fit-size";
 import { createHash } from "node:crypto";
 import { findLook, lookList } from "../media/looks";
@@ -6,6 +7,7 @@ import { readdir, readFile, stat } from "node:fs/promises";
 import path from "node:path";
 import { probeAudioAsync, probeVideoAsync, type VideoProbe } from "../media/probe";
 import { cachedProbe } from "../media/probe-cache";
+import { inParallel } from "../media/in-parallel";
 import {
   BUS_TARGETS_LUFS,
   BUSES,
@@ -39,7 +41,8 @@ import {
 export const TRACK_NAMES: Record<LayerTrack, string> = { overlay: "Overlay", graphics: "Graphics" };
 import { gradeLut, isIdentity, lutFile, parseCube } from "../media/grade";
 import { parseProjectJson } from "./json";
-import { resolveProjectPath } from "./paths";
+import { projectPathResolver, resolveProjectPath, type PathResolver } from "./paths";
+import { once } from "./read-once";
 import { currentTake, scanProject, type ProjectMedia, type ScannedProject } from "./scan";
 import { assembleEdit } from "./edit-assembly";
 import { sceneWindowKeys } from "./assembly/scene-window";
@@ -66,6 +69,15 @@ import {
   SHORTEST_SUBTITLE_S,
   splitAtUnit,
 } from "./subtitle-lines";
+import {
+  cutFingerprint,
+  followTakes,
+  keepTakeLengths,
+  lengthsChanged,
+  readTakeLengths,
+  type FollowItem,
+  type TakeLengths,
+} from "./cut-follow";
 import { isSpoken, spokenUnits, whenSaid, type Heard, type Speech, type SpokenCue, type SpokenUnit } from "./subtitle-follow";
 import { heardSegments, lineUnits, type Transcript, type TranscriptSegment } from "../media/transcript";
 import { resolveExportDimensions, type ExportTarget } from "../../media/dims";
@@ -284,6 +296,17 @@ export function subtitlePaths(cut: Pick<CutFile, "language" | "versions" | "subt
   return [...new Set(named)];
 }
 
+/** The languages each .srt is the subtitles of; null is a film without languages. */
+export function srtLanguages(cut: Pick<CutFile, "language" | "versions" | "subtitles">): Map<string, Array<string | null>> {
+  const found = new Map<string, Array<string | null>>();
+  const languages = cutLanguages(cut);
+  for (const language of languages.length ? languages : [null]) {
+    const relative = subtitlesOf(versionSubtitles(cut, language))?.path;
+    if (relative) found.set(relative, [...(found.get(relative) ?? []), language]);
+  }
+  return found;
+}
+
 /** Whether two cues are ever heard together: in one language, or one of them in all. */
 export const heardTogether = (a: Pick<CutCue, "language">, b: Pick<CutCue, "language">) =>
   !a.language || !b.language || a.language === b.language;
@@ -322,8 +345,13 @@ export interface Timeline {
   subtitle_issue: string | null;
 }
 
-export async function mediaLength(root: string, relative: string, kind: "video" | "audio"): Promise<number | null> {
-  return cachedProbe(`length:${kind}`, await resolveProjectPath(root, relative), async (absolute) => {
+export async function mediaLength(
+  root: string,
+  relative: string,
+  kind: "video" | "audio",
+  resolve: PathResolver = (file) => resolveProjectPath(root, file),
+): Promise<number | null> {
+  return cachedProbe(`length:${kind}`, await resolve(relative), async (absolute) => {
     const probe = kind === "video" ? await probeVideoAsync(absolute) : await probeAudioAsync(absolute);
     return probe.duration_s && probe.duration_s > 0 ? probe.duration_s : null;
   });
@@ -344,11 +372,15 @@ export function derivedItemId(index: number, item: object): string {
 }
 
 /** cut.json as written, or the default cut (every current take, no cues) when there is none. */
-export async function readCut(root: string): Promise<{ cut: CutFile; exists: boolean }> {
+export function readCut(root: string): Promise<{ cut: CutFile; exists: boolean }> {
+  return once(`cut:${root}`, () => readCutFile(root));
+}
+
+async function readCutFile(root: string): Promise<{ cut: CutFile; exists: boolean }> {
   const file = path.join(root, CUT_FILE);
   let text: string;
   try {
-    text = await readFile(file, "utf8");
+    text = readTextSync(file);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return { cut: cutSchema.parse({}), exists: false };
     throw error;
@@ -377,18 +409,102 @@ function shotLabel(scan: ScannedProject, shotId: string): { label: string; scene
   return { label: "Missing shot", scene_id: null };
 }
 
+/** Files checked at once while a cut is read. One at a time, each waits its turn on a busy server, and a long cut has hundreds. */
+const FILES_AT_ONCE = 8;
+
+/**
+ * A cut as its takes play now: when a shot's current take is not as long as
+ * the one the cut was placed against, everything after it moved with the
+ * picture (cut-follow.ts). `lines` are the subtitle files that moved with it,
+ * null when nothing did. `lengths` are the takes' lengths now. `was` gives the
+ * earlier lengths; without it they are the ones kept for this very cut.
+ */
+export async function settleCut(
+  root: string,
+  cut: CutFile,
+  scan: ScannedProject,
+  was?: TakeLengths,
+): Promise<{ cut: CutFile; lines: Map<string, Cue[]> | null; lengths: TakeLengths; fingerprint: string; kept: boolean }> {
+  const srts: Array<[string, string]> = [];
+  for (const relative of subtitlePaths(cut)) {
+    try {
+      srts.push([relative, readTextSync(await resolveProjectPath(root, relative))]);
+    } catch {
+      /* readSubtitles reports it */
+    }
+  }
+  const fingerprint = cutFingerprint(
+    cut,
+    srts.map(([, text]) => text),
+  );
+  const edit = (cut.edit ??
+    scan.scenes.flatMap((scene) => scene.shots.filter((shot) => currentTake(shot)).map((shot) => ({ shot: shot.data.id })))) as EditItem[];
+  const skipped = new Set(cut.skip_scenes);
+  const lengths: TakeLengths = {};
+  const placed = await inParallel([...edit.entries()], FILES_AT_ONCE, async ([index, item]): Promise<FollowItem | null> => {
+    const item_id = (item as { id?: string }).id ?? derivedItemId(index, item);
+    const base = { item_id, shot_id: null, follows: null, edit: item as FollowItem["edit"] };
+    if ("title" in item) return { ...base, kind: "title", path: null, length_s: item.duration_s };
+    if ("image" in item) return { ...base, kind: "image", path: item.image, length_s: item.duration_s };
+    let found: ReturnType<typeof findTake>;
+    try {
+      found = findTake(scan, item, CUT_FILE);
+    } catch {
+      return null;
+    }
+    const shot_id = found.shot.data.id;
+    const probed = await mediaLength(root, found.take.path, "video").catch(() => null);
+    // A take that cannot be measured now has not changed length: its fallback must move nothing.
+    const follows = item.take || probed === null ? null : shot_id;
+    if (follows && probed !== null) lengths[follows] = probed;
+    if (skipped.has(shotSceneId(scan, shot_id) ?? "")) return null;
+    return { ...base, kind: "shot", shot_id, path: found.take.path, follows, length_s: probed ?? found.shot.data.duration_s };
+  });
+  const items = placed.filter((item): item is FollowItem => !!item);
+  const kept = await readTakeLengths(root, fingerprint);
+  const before = was ?? kept;
+  const same = { cut, lines: null, lengths, fingerprint, kept: !!kept };
+  if (!before || !lengthsChanged(items, before)) return same;
+  const seconds = new Map<string, number>();
+  await inParallel([...new Set(cut.cues.map((cue) => cue.path))], FILES_AT_ONCE, async (file) => {
+    seconds.set(file, (await mediaLength(root, file, "audio").catch(() => null)) ?? 0);
+  });
+  const languages = srtLanguages(cut);
+  const files = new Map<string, { lines: Cue[]; languages: Array<string | null> }>();
+  for (const [relative, text] of srts) {
+    try {
+      files.set(relative, { lines: parseSrt(text), languages: languages.get(relative) ?? [null] });
+    } catch {
+      /* A file that does not read is left as it is. */
+    }
+  }
+  const speech = cutSpeech(scan, { items: items as unknown as TimelineItem[] });
+  return {
+    ...same,
+    ...followTakes(cut, { items, was: before }, { files, speech, cueSeconds: (file) => seconds.get(file) ?? 0 }),
+  };
+}
+
 /**
  * The cut as times. `language` is the version (the main one without it); `all`
  * keeps the cues of every version, for edits and for what the project uses.
+ * `scan` is the folder already read by the caller, else it is read here.
+ * `settled` is a cut being edited, whose times already stand (settleCut).
  */
 export async function resolveCut(
   root: string,
   given?: { cut: CutFile; exists: boolean },
-  which: { language?: string | null; all?: boolean } = {},
+  which: { language?: string | null; all?: boolean; scan?: ScannedProject; settled?: boolean } = {},
 ): Promise<Timeline> {
-  const scan = await scanProject(root);
+  const scan = which.scan ?? (await scanProject(root));
   if (!scan.project) throw new Error("Invalid project folder.");
-  const { cut, exists } = given ?? (await readCut(root));
+  const { cut: written, exists } = given ?? (await readCut(root));
+  // Without anything laid on the picture there is nothing to keep in step with it.
+  const laid = written.cues.length > 0 || layerTracks(written).some(([, clips]) => clips.length) || subtitlePaths(written).length > 0;
+  const settled = laid && exists && !which.settled ? await settleCut(root, written, scan) : null;
+  // The first reading of a cut keeps its takes' lengths; a folder that cannot be written only goes without.
+  if (settled && !settled.kept) await keepTakeLengths(root, settled.fingerprint, settled.lengths).catch(() => undefined);
+  const cut = settled?.cut ?? written;
   const languages = cutLanguages(cut);
   const language = cutLanguage(cut, which.language);
   const ownSubtitles = subtitlesOf(versionSubtitles(cut, language));
@@ -430,7 +546,8 @@ export async function resolveCut(
   const issues: Timeline["issues"] = [];
   const takes_not_passed: Timeline["takes_not_passed"] = [];
   const mix = timelineMix(cut.mix);
-  const level = soundLevels(root, scan, mix, issues);
+  const resolve = projectPathResolver(root);
+  const level = soundLevels(resolve, scan, mix, issues);
 
   const items: TimelineItem[] = [];
   const itemSounds: Array<Promise<ClipSound> | null> = [];
@@ -454,6 +571,32 @@ export async function resolveCut(
     };
     return isFaceFixAncestor(take, recordedPath) || isFaceFixAncestor(mediaByPath.get(recordedPath), take.path);
   };
+  // Every take and cue is measured first, several at once; placing them below then waits on no file.
+  const takes = new Map<EditItem, ReturnType<typeof findTake>>();
+  for (const item of edit) {
+    if ("title" in item || "image" in item || skipped.has(sceneOf(item) ?? "")) continue;
+    try {
+      takes.set(item, findTake(scan, item, CUT_FILE));
+    } catch {
+      /* Reported below, by its place in the edit. */
+    }
+  }
+  const lengths = new Map<string, Promise<number | null>>();
+  const lengthOf = (relative: string, kind: "video" | "audio") => {
+    const key = `${kind}:${relative}`;
+    let length = lengths.get(key);
+    if (!length) lengths.set(key, (length = mediaLength(root, relative, kind, resolve)));
+    return length;
+  };
+  await inParallel(
+    [
+      ...[...takes.values()].map(({ take }) => ({ path: take.path, kind: "video" as const })),
+      ...cut.cues.filter(plays).map((cue) => ({ path: cue.path, kind: "audio" as const })),
+    ],
+    FILES_AT_ONCE,
+    // A file that cannot be measured is dealt with where it is placed.
+    ({ path: file, kind }) => lengthOf(file, kind).catch(() => null),
+  );
   let clock = 0;
   for (const [editIndex, item] of edit.entries()) {
     const sceneId = sceneOf(item);
@@ -481,13 +624,13 @@ export async function resolveCut(
     else {
       let found: ReturnType<typeof findTake>;
       try {
-        found = findTake(scan, item, `${CUT_FILE}: edit item ${index + 1}`);
+        found = takes.get(item) ?? findTake(scan, item, `${CUT_FILE}: edit item ${index + 1}`);
       } catch (error) {
         throw Object.assign(error as Error, { status: 400 });
       }
       const { shot, take } = found;
       // A take that cannot be probed keeps the shot's planned length rather than breaking the whole cut.
-      const length = (await mediaLength(root, take.path, "video").catch(() => null)) ?? shot.data.duration_s;
+      const length = (await lengthOf(take.path, "video").catch(() => null)) ?? shot.data.duration_s;
       const start = item.in_s ?? 0;
       const end = Math.min(item.out_s ?? length, length);
       const { label, scene_id } = shotLabel(scan, shot.data.id);
@@ -582,7 +725,7 @@ export async function resolveCut(
     }
     let file_duration_s: number | null;
     try {
-      file_duration_s = await mediaLength(root, cue.path, "audio");
+      file_duration_s = await lengthOf(cue.path, "audio");
     } catch {
       issues.push({ cue_id: cue.id, message: `${cue.path} is not an audio file in this project.` });
       continue;
@@ -632,8 +775,9 @@ export async function resolveCut(
   const layers: TimelineLayer[] = [];
   for (const [track, given] of layerTracks(cut)) {
     const clips: TimelineLayerClip[] = [];
-    for (const clip of given) {
-      const placed = await placeLayerClip(root, clip, total_s);
+    const placements = await inParallel(given, FILES_AT_ONCE, (clip) => placeLayerClip(root, clip, total_s, resolve));
+    for (const [index, clip] of given.entries()) {
+      const placed = placements[index];
       if ("message" in placed) issues.push({ clip_id: clip.id, message: placed.message });
       else clips.push({ ...clip, track, ...placed });
     }
@@ -642,7 +786,7 @@ export async function resolveCut(
 
   const { subtitles, subtitle_issue } = which.all
     ? { subtitles: null, subtitle_issue: null }
-    : await readSubtitles(root, ownSubtitles, { items, cues, total_s }, scan);
+    : await readSubtitles(root, ownSubtitles, { items, cues, total_s }, scan, settled?.lines);
   return {
     language,
     languages,
@@ -750,7 +894,7 @@ function newestByParent(
  * clean or effects version that has none plays the source, and the issue
  * names the op that makes one.
  */
-function soundLevels(root: string, scan: ScannedProject, mix: TimelineMix, issues: Timeline["issues"]) {
+function soundLevels(resolve: PathResolver, scan: ScannedProject, mix: TimelineMix, issues: Timeline["issues"]) {
   const clean = cleanVersions(scan);
   const effects = effectsVersions(scan);
   return async (clip: {
@@ -776,8 +920,7 @@ function soundLevels(root: string, scan: ScannedProject, mix: TimelineMix, issue
     if (clip.duration_s > 0) {
       // A take with no sound has nothing to measure, so it is not levelled.
       try {
-        measured = (await measureLoudness(await resolveProjectPath(root, played), { from_s: clip.from_s, duration_s: clip.duration_s }))
-          .integrated_lufs;
+        measured = (await measureLoudness(await resolve(played), { from_s: clip.from_s, duration_s: clip.duration_s })).integrated_lufs;
       } catch {
         measured = null;
       }
@@ -822,11 +965,12 @@ export async function placeLayerClip(
   root: string,
   clip: CutLayerClip,
   total: number,
+  resolve: PathResolver = (file) => resolveProjectPath(root, file),
 ): Promise<{ kind: "video" | "image"; play_s: number; file_duration_s: number | null; has_alpha: boolean } | { message: string }> {
   if (clip.start_s >= total) return { message: `It starts at ${clip.start_s} s, after the film ends at ${total.toFixed(1)} s.` };
   let absolute: string;
   try {
-    absolute = await resolveProjectPath(root, clip.path);
+    absolute = await resolve(clip.path);
     await stat(absolute);
   } catch {
     return { message: `${clip.path} is not a file in this project.` };
@@ -852,7 +996,7 @@ export async function placeLayerClip(
 export async function readSrt(root: string, relative: string): Promise<Cue[]> {
   let text: string;
   try {
-    text = await readFile(await resolveProjectPath(root, relative), "utf8");
+    text = readTextSync(await resolveProjectPath(root, relative));
   } catch {
     throw Object.assign(new Error(`${relative} is not a file in this project.`), { status: 400 });
   }
@@ -1021,12 +1165,13 @@ async function readSubtitles(
   given: ReturnType<typeof subtitlesOf>,
   film: Pick<Timeline, "items" | "cues" | "total_s">,
   scan: ScannedProject,
+  moved?: Map<string, Cue[]> | null,
 ): Promise<{ subtitles: TimelineSubtitles | null; subtitle_issue: string | null }> {
   if (!given) return { subtitles: null, subtitle_issue: null };
   const fits = lineFits(filmFrame(scan), given.style.size);
   const total = film.total_s;
   try {
-    const all = (await readSrt(root, given.path)).map((cue, index) => ({ ...cue, index }));
+    const all = (moved?.get(given.path) ?? (await readSrt(root, given.path))).map((cue, index) => ({ ...cue, index }));
     const lines = all.filter((cue) => cue.start < total).map((cue) => ({ ...cue, end: Math.min(cue.end, total) }));
     const issues: TimelineSubtitles["issues"] = [];
     const at = (seconds: number) => `${seconds.toFixed(2)} s`;

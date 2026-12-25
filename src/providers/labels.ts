@@ -8,7 +8,8 @@ export type ProviderLabelKind = "fal" | "local" | "modal" | "runninghub";
 /** The model the selected provider fixes for this media kind. */
 export function getProviderModelLabel(provider: ProviderLabelKind | string, kind: "image" | "video"): string {
   if (kind === "image") return provider === "fal" ? "GPT Image 2.6" : "Qwen Image 2.1";
-  return "MiniMax H3";
+  // FAL has no built-in video model: its workflow plugins name themselves.
+  return provider === "fal" ? "FAL.AI" : "MiniMax H3";
 }
 
 /** What the user calls the provider itself. */

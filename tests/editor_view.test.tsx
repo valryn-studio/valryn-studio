@@ -139,6 +139,10 @@ const reply = (body: any, status: number) =>
 
 let calls: Array<{ op: string; input: any }>;
 let refuse: string | null;
+/** What is in exports/; with nothing there, Assembly opens on the cut. */
+let films: any[] = [];
+/** The newest film get_cut names. */
+let newest: { path: string } | null = null;
 /** The film's languages, and the one get_cut was last asked for. */
 let languages: string[] = [];
 let viewed: string | null = null;
@@ -148,6 +152,8 @@ let readBase: string | null;
 beforeEach(() => {
   calls = [];
   refuse = null;
+  films = [];
+  newest = null;
   readBase = null;
   languages = [];
   viewed = null;
@@ -159,7 +165,10 @@ beforeEach(() => {
     calls.push({ op, input });
     if (op === "get_cut") viewed = input.language ?? languages[0] ?? null;
     if (op === "get_cut")
-      return reply(cutState(readBase ?? (calls.filter((c) => c.op === "get_cut").length > 1 && refuse ? "base-2" : "base-1")), 200);
+      return reply(
+        { ...cutState(readBase ?? (calls.filter((c) => c.op === "get_cut").length > 1 && refuse ? "base-2" : "base-1")), render: newest },
+        200,
+      );
     if (op === "upscale_film" && input.plan)
       return reply(
         {
@@ -172,6 +181,8 @@ beforeEach(() => {
         },
         200,
       );
+    if (op === "list_exports") return reply({ exports: films }, 200);
+    if (op === "list_review_notes") return reply({ notes: [] }, 200);
     if (refuse) return reply({ error: refuse }, 409);
     return reply({ base: "base-2" }, 200);
   }) as any;
@@ -185,6 +196,7 @@ const edits = () =>
   calls.filter(
     (call) =>
       call.op !== "get_cut" &&
+      call.op !== "list_exports" &&
       call.op !== "list_media" &&
       call.op !== "preview_looks" &&
       call.op !== "preview_cameras" &&
@@ -507,4 +519,145 @@ test("dragging through the subtitle colour picker sends one edit, when the picke
   fireEvent.change(well, { target: { value: "#330000" } });
   await waitFor(() => expect(edits().length).toBe(before + 1));
   expect(JSON.stringify(edits().at(-1))).toContain("#330000");
+});
+
+/** Every file the page is loading, by name. */
+const loading = () =>
+  [...document.querySelectorAll("audio[src], video[src]")].map((el) => decodeURIComponent(el.getAttribute("src")!).split("/").pop());
+
+/** The mocked cut made a long film: a second line and a second graphic near its end, minutes from the start. */
+function longFilm() {
+  const answer = global.fetch;
+  global.fetch = vi.fn(async (url: any, init?: any) => {
+    if (!/\/ops\/get_cut$/.test(String(url))) return answer(url, init);
+    const state = cutState();
+    const { timeline } = state;
+    timeline.total_s = 600;
+    timeline.items[1].duration_s = 595;
+    timeline.cues.push({
+      ...timeline.cues[0],
+      id: "late-cue",
+      path: "x",
+      start_s: 500,
+      sound: { ...timeline.cues[0].sound, path: "late.wav" },
+    });
+    const graphics = timeline.layers[1].clips as any[];
+    graphics.push({ ...graphics[0], id: "late-clip", path: "cut/overlays/late.webm", start_s: 500 });
+    return reply(state, 200);
+  }) as any;
+}
+
+test("a long film loads only the sounds and layers near the playhead, and lets them go once it is past", async () => {
+  longFilm();
+  await openEditor();
+  await waitFor(() => expect(loading()).toEqual(expect.arrayContaining(["speech-01.wav", "motion-01.webm"])));
+  expect(loading()).not.toContain("late.wav");
+  expect(loading()).not.toContain("late.webm");
+
+  fireEvent.click(screen.getByRole("button", { name: "Playhead time" }));
+  const field = screen.getByLabelText("Go to time");
+  fireEvent.change(field, { target: { value: "8:15" } });
+  fireEvent.keyDown(field, { key: "Enter" });
+  expect(loading()).toEqual(expect.arrayContaining(["late.wav", "late.webm"]));
+  expect(loading()).not.toContain("speech-01.wav");
+  expect(loading()).not.toContain("motion-01.webm");
+});
+
+test("the hidden player holds no file while the drafts are open, and takes them up again after", async () => {
+  await openEditor();
+  await waitFor(() => expect(loading().length).toBeGreaterThan(0));
+  fireEvent.click(screen.getByRole("button", { name: "Review" }));
+  await waitFor(() => expect(loading()).toEqual([]));
+  fireEvent.click(screen.getByRole("button", { name: "Edit cut" }));
+  await waitFor(() => expect(loading()).toContain("speech-01.wav"));
+});
+
+/** A film in exports/, or a render of one scene. */
+const film = (path: string, scenes: any[] | null = null) => ({
+  path,
+  media_id: path,
+  created_at: "2026-11-01T10:00:00Z",
+  duration_s: 10,
+  resolution: "1280x720",
+  size_bytes: 1,
+  scenes,
+  languages: [],
+  share_copy_of: null,
+  subtitles: { burned: false, files: [] },
+  cut_changed: false,
+  newest: true,
+  notes: 0,
+  open_notes: 0,
+  fixed_notes: 0,
+});
+
+test("Assembly opens on the newest film, and a listing that comes back never moves a user who chose the cut", async () => {
+  films = [film("exports/film-b.mp4")];
+  const view = render(React.createElement(EditorView, { projectId: "editor-test", refreshTrigger: 0 }));
+  await waitFor(() => expect(loading()).toEqual(["film-b.mp4"]));
+  fireEvent.click(screen.getByRole("button", { name: "Edit cut" }));
+  await screen.findByRole("button", { name: /^Shot 1,/ });
+  view.rerender(React.createElement(EditorView, { projectId: "editor-test", refreshTrigger: 1 }));
+  await waitFor(() => expect(calls.filter((call) => call.op === "get_cut").length).toBe(2));
+  // Both views stay named in the header, the open one pressed.
+  expect(screen.getByRole("button", { name: "Review" }).getAttribute("aria-pressed")).toBe("false");
+  expect(screen.getByRole("button", { name: "Edit cut" }).getAttribute("aria-pressed")).toBe("true");
+});
+
+test("with only scene renders Assembly opens on the cut, and Review opened by hand stays open", async () => {
+  films = [film("exports/scenes/scene-01.mp4", [{ id: "scene-1", number: 1, name: "Opening" }])];
+  await openEditor();
+  fireEvent.click(screen.getByRole("button", { name: "Review" }));
+  await screen.findByText("No exports yet. Exported films appear here.");
+  expect(screen.getByRole("button", { name: "Review" }).getAttribute("aria-pressed")).toBe("true");
+});
+
+test("the drafts open before the cut is read, and the editor is not built behind them", async () => {
+  const answer = global.fetch;
+  films = [film("exports/film-b.mp4")];
+  let finish = () => {};
+  const read = new Promise<void>((resolve) => (finish = resolve));
+  global.fetch = vi.fn(async (url: any, init?: any) => {
+    if (/\/ops\/get_cut$/.test(String(url))) await read;
+    return answer(url, init);
+  }) as any;
+  render(React.createElement(EditorView, { projectId: "editor-test", aspectRatio: "9:16" }));
+  await waitFor(() => expect(loading()).toEqual(["film-b.mp4"]));
+  await act(async () => finish());
+  // The cut has landed (the header names its scenes), and still nothing of it is loaded.
+  await screen.findByText(/1 of 1 scenes/);
+  expect(loading()).toEqual(["film-b.mp4"]);
+  expect(document.querySelectorAll("audio").length).toBe(0);
+  expect(calls.map((call) => call.op)).not.toContain("preview_looks");
+
+  fireEvent.click(screen.getByRole("button", { name: "Edit cut" }));
+  await screen.findByRole("button", { name: /^Shot 1,/ });
+});
+
+test("the last render is let go under Review, and read again once its film is deleted there", async () => {
+  films = [film("exports/film-b.mp4")];
+  newest = { path: "exports/film-b.mp4" };
+  render(React.createElement(EditorView, { projectId: "editor-test" }));
+  await screen.findByText("Films (1)");
+  fireEvent.click(screen.getByRole("button", { name: "Edit cut" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Last render" }));
+  await waitFor(() => expect(document.querySelectorAll("video[controls]").length).toBe(1));
+  fireEvent.click(screen.getByRole("button", { name: "Review" }));
+  await screen.findByText("Films (1)");
+  // Only the film in Review is open.
+  expect(document.querySelectorAll("video[controls]").length).toBe(1);
+
+  const answer = global.fetch;
+  global.fetch = vi.fn(async (url: any, init?: any) => {
+    if (!/\/ops\/delete_media$/.test(String(url))) return answer(url, init);
+    films = [];
+    newest = null;
+    return reply({ deleted: 1, refused: 0, results: [{ deleted: true }] }, 200);
+  }) as any;
+  fireEvent.click(screen.getByRole("checkbox", { name: "Select film-b.mp4" }));
+  fireEvent.click(screen.getByRole("button", { name: "Delete selected" }));
+  fireEvent.click(screen.getByRole("button", { name: "Delete (1)" }));
+  await screen.findByText("No exports yet. Exported films appear here.");
+  fireEvent.click(screen.getByRole("button", { name: "Edit cut" }));
+  await waitFor(() => expect(document.querySelectorAll("video[controls]").length).toBe(0));
 });

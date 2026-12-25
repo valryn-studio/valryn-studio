@@ -105,9 +105,14 @@ export function validateWorkerDispatch(type: QueueJob["type"], params: any, back
     throw new Error(`Queued routing targets '${routing.provider}', but the selected worker is '${backendKind}'.`);
   }
 
-  if (type === "image_generate" && routing.workflow_id) {
-    // A still plugin is ComfyUI only and runs the graph it was queued with.
-    if (backendKind === "fal" || routing.model_id !== `workflow:${routing.workflow_id}`) {
+  if ((type === "image_generate" || type === "video_generate") && routing.workflow_id) {
+    // A plugin job runs exactly what it was queued with, on the runtime it names. A ComfyUI still carries only its graph.
+    const queued = params.workflow;
+    const carried = backendKind === "fal" || type === "video_generate";
+    if (
+      routing.model_id !== (backendKind === "fal" ? queued?.endpoint : `workflow:${routing.workflow_id}`) ||
+      (carried && (queued?.id !== routing.workflow_id || queued?.runtime !== (backendKind === "fal" ? "fal" : "comfyui")))
+    ) {
       throw new Error(`Queued workflow '${routing.workflow_id}' does not match its routing. Queue it again.`);
     }
     return;
@@ -127,28 +132,9 @@ export function validateWorkerDispatch(type: QueueJob["type"], params: any, back
     }
   }
 
-  if (type === "video_generate" && routing.workflow_id) {
-    // A plugin job runs exactly what it was queued with, on the runtime it names.
-    const queued = params.workflow;
-    const expected = backendKind === "fal" ? queued?.endpoint : `workflow:${routing.workflow_id}`;
-    if (
-      queued?.id !== routing.workflow_id ||
-      queued?.runtime !== (backendKind === "fal" ? "fal" : "comfyui") ||
-      routing.model_id !== expected
-    ) {
-      throw new Error(`Queued workflow '${routing.workflow_id}' does not match its routing. Queue it again.`);
-    }
-    return;
-  }
-
   if (type === "video_generate") {
     if (backendKind === "fal") {
-      const mode = params?.snapshot?.mode || params?.mode;
-      const allowed =
-        mode === "Ref2VA" ? [FAL_ENDPOINTS.videoReference] : mode === "T2VA" ? [FAL_ENDPOINTS.videoText] : [FAL_ENDPOINTS.videoFrames];
-      if (routing.model_id && !allowed.includes(routing.model_id as any)) {
-        throw new Error(`Queued video routing model '${routing.model_id}' disagrees with mode '${mode || "unknown"}'.`);
-      }
+      throw new Error("FAL.AI renders video only with a workflow plugin. Queue this take again with one, or on another provider.");
     } else if (routing.model_id && routing.model_id !== H3_MODEL && routing.model_id !== H3_TURBO_MODEL) {
       throw new Error(`Queued video routing model '${routing.model_id}' is not supported by ${backendKind}.`);
     }

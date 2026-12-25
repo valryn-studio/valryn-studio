@@ -6,8 +6,12 @@ import { getProjectRoot } from "@/src/server/project-fs/registry";
 import { resolveProjectPath } from "@/src/server/project-fs/paths";
 import { projectCover, projectFilmstrip, projectPeaks, projectStillPreview, projectThumbnail } from "@/src/server/project-fs/thumbs";
 import { probeVideoAsync } from "@/src/server/media/probe";
+import { cachedProbe } from "@/src/server/media/probe-cache";
 
 export const dynamic = "force-dynamic";
+
+/** A video's length, probed once per file version: a page of covers asks for each on every visit. */
+const lengthOf = async (file: string) => (await cachedProbe("video", file, probeVideoAsync, (answer) => !!answer.duration_s)).duration_s;
 
 const mime: Record<string, string> = {
   ".png": "image/png",
@@ -83,9 +87,9 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
       return new Response("Not available for this file.", { status: 415 });
     const made =
       kind === "strip"
-        ? await projectFilmstrip(id, file, (await probeVideoAsync(file)).duration_s ?? 1)
+        ? await projectFilmstrip(id, file, (await lengthOf(file)) ?? 1)
         : kind === "cover"
-          ? await projectCover(id, file, (await probeVideoAsync(file)).duration_s ?? 0)
+          ? await projectCover(id, file, (await lengthOf(file)) ?? 0)
           : await projectPeaks(id, file);
     if (!made) return new Response("Unavailable.", { status: 404 });
     const out = await stat(made);

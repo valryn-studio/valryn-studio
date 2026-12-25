@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, useMemo, useCallback } from "react";
+import React, { useState, useEffect, useMemo, useCallback, useRef } from "react";
 import { Icon, ICON_STROKE } from "../ui/icons";
 import { PlaceThumb } from "../ui/PlaceThumb";
 import { useDialogFocus } from "../ui/useDialogFocus";
@@ -76,6 +76,25 @@ const SYSTEM_LABEL: Record<CostEvent["system"], string> = { local: "Local", moda
 const PAGE_SIZE = 25;
 /** How long job events are gathered before the table is read again. */
 const JOB_EVENT_REFRESH_MS = 250;
+/** Past this many changed jobs the listing is read again instead (the queue route answers up to 200 by id). */
+const MAX_CHANGED = 200;
+
+const inProject = (projectId?: string) => (projectId ? `&projectId=${encodeURIComponent(projectId)}` : "");
+
+/** Costs from the first job listed or the start of today, whichever is earlier: today's totals need every cost of today. */
+function costsFrom(since: string | null): string {
+  if (!since) return "";
+  const today = new Date(new Date().setHours(0, 0, 0, 0)).toISOString();
+  return `&since=${encodeURIComponent(since < today ? since : today)}`;
+}
+
+const newestId = (entries: LogEntry[], known: number) => entries.reduce((newest, entry) => Math.max(newest, Number(entry.id) || 0), known);
+
+async function getJson(url: string) {
+  const response = await fetch(url);
+  if (!response.ok) throw new Error(`${url} answered ${response.status}`);
+  return response.json();
+}
 const STATUS_KEYS: Record<string, MessageKey> = {
   queued: "jobs.status.queued",
   done: "jobs.status.done",
@@ -284,30 +303,76 @@ export function LogsDrawer({ projectId, projectNames, onClose, placeName, placeT
   const [opened, setOpened] = useState<string | null>(null);
   const [drawerError, setDrawerError] = useState<string | null>(null);
 
-  const fetchLogs = useCallback(async () => {
-    try {
-      setIsRefreshing(true);
-      const [logResponse, queueResponse] = await Promise.all([
-        fetch("/api/logs?costs=only"),
-        fetch(`/api/queue?history=all${projectId ? `&projectId=${encodeURIComponent(projectId)}` : ""}`),
-      ]);
-      if (!logResponse.ok || !queueResponse.ok) throw new Error(t("jobs.loadFailed"));
-      const [logData, queueData] = await Promise.all([logResponse.json(), queueResponse.json()]);
-      setEntries(Array.isArray(logData.entries) ? logData.entries : []);
-      setJobs(Array.isArray(queueData.jobs) ? queueData.jobs : []);
-      setDrawerError(null);
-    } catch (err) {
-      console.error("Failed to load logs:", err);
-      setDrawerError(t("jobs.loadFailed"));
-    } finally {
-      setIsRefreshing(false);
-    }
-  }, [projectId, t]);
+  // The time the newest jobs listed are complete from; null once the whole history is loaded.
+  const [since, setSince] = useState<string | null>(null);
+  const wantsAll = useRef(false);
+  const lastCostId = useRef(0);
+  // One read at a time, so an older answer never lands over a newer one.
+  const reading = useRef<Promise<void>>(Promise.resolve());
+
+  const read = useCallback(
+    (work: () => Promise<void>) => {
+      reading.current = reading.current.then(async () => {
+        try {
+          setIsRefreshing(true);
+          await work();
+          setDrawerError(null);
+        } catch (err) {
+          console.error("Failed to load logs:", err);
+          setDrawerError(t("jobs.loadFailed"));
+        } finally {
+          setIsRefreshing(false);
+        }
+      });
+      return reading.current;
+    },
+    [t],
+  );
+
+  /** Every active job and the newest finished ones, or the whole history once it was asked for. */
+  const fetchLogs = useCallback(
+    () =>
+      read(async () => {
+        const queue = await getJson(`/api/queue?history=${wantsAll.current ? "all" : "recent"}${inProject(projectId)}`);
+        const from: string | null = queue.since ?? null;
+        const logs = await getJson(`/api/logs?costs=only${costsFrom(from)}`);
+        const costs: LogEntry[] = Array.isArray(logs.entries) ? logs.entries : [];
+        lastCostId.current = newestId(costs, 0);
+        setEntries(costs);
+        setJobs(Array.isArray(queue.jobs) ? queue.jobs : []);
+        setSince(from);
+      }),
+    [projectId, read],
+  );
+
+  /** Only the jobs that changed and the costs recorded since the last read. */
+  const fetchChanged = useCallback(
+    (ids: string[]) =>
+      read(async () => {
+        const [queue, logs] = await Promise.all([
+          getJson(`/api/queue?history=ids&ids=${ids.map(encodeURIComponent).join(",")}${inProject(projectId)}`),
+          getJson(`/api/logs?costs=only&after=${lastCostId.current}`),
+        ]);
+        const costs: LogEntry[] = Array.isArray(logs.entries) ? logs.entries : [];
+        lastCostId.current = newestId(costs, lastCostId.current);
+        const changed = new Set(ids);
+        setEntries((previous) => [...costs, ...previous]);
+        setJobs((previous) => [...(Array.isArray(queue.jobs) ? queue.jobs : []), ...previous.filter((job) => !changed.has(job.id))]);
+      }),
+    [projectId, read],
+  );
+
+  const loadAll = () => {
+    if (since === null || wantsAll.current) return;
+    wantsAll.current = true;
+    void fetchLogs();
+  };
 
   useEffect(() => {
     fetchLogs();
-    // A batch queues or lands many jobs at once; the table is read again once for all of them.
+    // A batch queues or lands many jobs at once; they are read again once, together.
     let pending: ReturnType<typeof setTimeout> | null = null;
+    const changed = new Set<string>();
     const stop = subscribeQueueEvents((data) => {
       if (!data.jobId) return;
       if (data.status === "running") {
@@ -315,10 +380,14 @@ export function LogsDrawer({ projectId, projectNames, onClose, placeName, placeT
           previous.map((job) => (job.id === data.jobId ? { ...job, status: "running", progress: data.progress ?? job.progress } : job)),
         );
       } else if (["queued", "done", "failed", "canceled"].includes(data.status ?? "")) {
+        changed.add(data.jobId);
         if (pending) return;
         pending = setTimeout(() => {
           pending = null;
-          fetchLogs();
+          const ids = [...changed];
+          changed.clear();
+          if (ids.length > MAX_CHANGED) fetchLogs();
+          else fetchChanged(ids);
         }, JOB_EVENT_REFRESH_MS);
       }
     });
@@ -326,20 +395,25 @@ export function LogsDrawer({ projectId, projectNames, onClose, placeName, placeT
       if (pending) clearTimeout(pending);
       stop();
     };
-  }, [fetchLogs]);
+  }, [fetchLogs, fetchChanged]);
 
   const projectEntries = useMemo(
     () => entries.filter((entry) => !projectId || !entry.cost?.project_id || entry.cost.project_id === projectId),
     [entries, projectId],
   );
+  // Today's costs can reach back past the jobs listed; they count in the totals, not as rows without their job.
+  const rowEntries = useMemo(
+    () => (since ? projectEntries.filter((entry) => (entry.at ?? "") >= since) : projectEntries),
+    [projectEntries, since],
+  );
   const rows = useMemo(
     () =>
       foldUpkeep(
-        mergeJobRows(jobs, projectEntries).filter(
+        mergeJobRows(jobs, rowEntries).filter(
           (row) => system === "all" || (row.cost?.system || (row.job && jobSystem(row.job))) === system,
         ),
       ),
-    [jobs, projectEntries, system],
+    [jobs, rowEntries, system],
   );
   const pageCount = Math.max(1, Math.ceil(rows.length / PAGE_SIZE));
   const currentPage = Math.min(page, pageCount);
@@ -444,6 +518,8 @@ export function LogsDrawer({ projectId, projectNames, onClose, placeName, placeT
                 onClick={() => {
                   setSystem(value);
                   setPage(1);
+                  // One system's jobs may all be older than the newest loaded.
+                  if (value !== "all") loadAll();
                 }}
                 aria-pressed={system === value}
                 title={t("jobs.todaysCost")}
@@ -696,7 +772,7 @@ export function LogsDrawer({ projectId, projectNames, onClose, placeName, placeT
               {t("jobs.range", {
                 from: (currentPage - 1) * PAGE_SIZE + 1,
                 to: Math.min(currentPage * PAGE_SIZE, rows.length),
-                total: rows.length,
+                total: since ? `${rows.length}+` : rows.length,
               })}
             </span>
             <div className="flex items-center gap-2">
@@ -708,10 +784,13 @@ export function LogsDrawer({ projectId, projectNames, onClose, placeName, placeT
               >
                 {t("jobs.previous")}
               </button>
-              <span>{t("jobs.pageOf", { page: currentPage, pages: pageCount })}</span>
+              <span>{t("jobs.pageOf", { page: currentPage, pages: since ? `${pageCount}+` : pageCount })}</span>
               <button
                 type="button"
-                onClick={() => setPage(currentPage + 1)}
+                onClick={() => {
+                  setPage(currentPage + 1);
+                  if (currentPage + 1 >= pageCount) loadAll();
+                }}
                 disabled={currentPage === pageCount}
                 className="px-2 py-1 rounded border border-hairline hover:text-ink disabled:opacity-40"
               >

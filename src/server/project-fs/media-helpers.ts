@@ -7,6 +7,7 @@ import path from "node:path";
 import { promisify } from "node:util";
 import sharp from "sharp";
 import { resolveVideoDimensions } from "../../media/dims";
+import { BREEZE_TTS_MODEL, DRAMA3_TTS_MODEL } from "../../providers/fixtures";
 import { assembleVideo } from "../media/assemble-video";
 import { probeAudioAsync, probeVideoAsync } from "../media/probe";
 import { inParallel } from "../media/in-parallel";
@@ -172,10 +173,33 @@ export async function extractProjectFrame(
 /** How extract_audio's prompt starts: a note on where the sound came from, not words it says. */
 const EXTRACTED_FROM = "Audio extracted from ";
 
-/** The words a speech file was made to say (its prompt); null for other audio, a track extract_audio took from a video included. */
-export function writtenWords(sidecar: { role?: string | null; prompt?: string | null } | null | undefined): string | null {
+/** What each engine reads in its prompt as a direction and does not say (guide/prompting.md); other engines say all of it. */
+const DIRECTIONS: Record<string, RegExp> = {
+  [DRAMA3_TTS_MODEL]: /\[[^[\]\n]*\]|<\/?[a-z][^<>\n]*>/gi,
+  [BREEZE_TTS_MODEL]: /\((?:laugh|sigh|cough|clears throat)\)|\[(?:笑|咳嗽|清嗓子|叹气)\]/gi,
+};
+
+/**
+ * The words a speech file was made to say: its prompt without the voice
+ * directions its engine acts on. Null for other audio, a track extract_audio
+ * took from a video included, and for a prompt that is directions alone.
+ */
+export function writtenWords(
+  sidecar: { role?: string | null; prompt?: string | null; model?: string | null } | null | undefined,
+): string | null {
   const text = sidecar?.role === "speech" ? sidecar.prompt?.trim() : undefined;
-  return text && !text.startsWith(EXTRACTED_FROM) ? text : null;
+  if (!text || text.startsWith(EXTRACTED_FROM)) return null;
+  const directions = DIRECTIONS[sidecar?.model ?? ""];
+  if (!directions || text.search(directions) < 0) return text;
+  const said = text
+    // A word tag closes up around its word, and Chinese has no spaces to leave between words.
+    .replace(directions, (direction, at: number) =>
+      direction.startsWith("<") || /\p{Script=Han}/u.test(`${text[at - 1] ?? ""}${text[at + direction.length] ?? ""}`) ? "" : " ",
+    )
+    .replace(/[^\S\n]+/g, " ")
+    .replace(/ (?=[,.;:!?，。；：！？、\n])|(?<=\n) /g, "")
+    .trim();
+  return /[\p{L}\p{N}]/u.test(said) ? said : null;
 }
 
 export async function extractProjectAudio(

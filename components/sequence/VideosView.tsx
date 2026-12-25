@@ -217,7 +217,7 @@ export function VideosView({
   });
 
   const handleDelete = (ids: string[]) => actions.trash(ids, t(ids.length === 1 ? "videos.trashFailed" : "videos.bulkTrashFailed"));
-  const askDelete = (ids: string[]) => confirmDelete.ask(() => handleDelete(ids));
+  const askDelete = (ids: string[]) => confirmDelete.ask(() => handleDelete(ids), ids.length);
   const handleRemove = (ids: string[]) =>
     actions.unassign(ids, t(ids.length === 1 ? "videos.removeFailed" : "videos.removeSelectedFailed"));
 
@@ -430,7 +430,7 @@ export function VideosView({
 
           {pickableIds.length > 0 && <BulkModeToggle selection={selection} visibleIds={pickableIds} />}
 
-          {focusShotId && filter !== "storyboards" && (
+          {focusShotId && filter === "videos" && (
             <HeaderAction
               icon={Icon.plus}
               label={t("common.add")}

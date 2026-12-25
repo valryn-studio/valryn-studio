@@ -17,6 +17,16 @@ function pause(ms: number): void {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 }
 
+/**
+ * Read a file Valryn rewrites in place (cut.json, its subtitles, the review
+ * notes). Always in one go: a retried rename waits without letting anything else
+ * run, so an async read left half done in this process would hold the file open
+ * until the write gave up.
+ */
+export function readTextSync(file: string): string {
+  return fs.readFileSync(file, "utf8");
+}
+
 export function renameWithRetrySync(from: string, to: string, rename: (from: string, to: string) => void = fs.renameSync): void {
   for (let attempt = 0; ; attempt++) {
     try {

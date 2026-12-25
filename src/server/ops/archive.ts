@@ -272,7 +272,7 @@ export const listCredits = defineOp({
     const shown: Array<{ path: string; start_s: number }> = [
       ...timeline.items.filter((item) => item.path).map((item) => ({ path: item.path!, start_s: item.start_s })),
       ...timeline.layers.flatMap((layer) => layer.clips).map((clip) => ({ path: clip.path, start_s: clip.start_s })),
-      ...cut.cues.map((cue) => ({ path: cue.path, start_s: cue.start_s })),
+      ...cut.cues.map((cue) => ({ path: cue.path, start_s: timeline.cues.find((shown) => shown.id === cue.id)?.start_s ?? cue.start_s })),
     ].sort((a, b) => a.start_s - b.start_s);
     const credits = new Map<string, { path: string; first_s: number; via: string | null; source: z.infer<typeof mediaSourceSchema> }>();
     const referenced = new Map<string, { path: string; used_by: string[]; source: z.infer<typeof mediaSourceSchema> }>();

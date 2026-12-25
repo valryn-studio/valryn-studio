@@ -50,6 +50,22 @@ describe("Frames generator — the frame-anchored H3 modes", () => {
       db,
     );
 
+  it("previews a shot's references in a 1080p project, whose frame H3 itself refuses", async () => {
+    const project = createProject({ name: "Tall", aspect_ratio: "9:16", video_quality: "1080p" }, db).id;
+    const scene = createScene(project, "Scene 1", undefined, null, db).id;
+    const image = writeProjectMedia(project, "unassigned/images/tram.png", {}, { db }).stored;
+    const shot = createShot({ project_id: project, scene_id: scene, mode: "Ref2VA", duration_s: 5, intent: { action: "It leaves." } }, db);
+    attachReferenceToShot(shot.id, { ref_kind: "image", file_path: image }, db);
+    // The refusal still stands where a graph is built.
+    expect(() => composeShot(shot.id, { db, prompt: "x" })).toThrow(/multiples of 32/);
+    const { GET } = await import("../app/api/projects/[id]/shots/[shotId]/prompt/route");
+    const response = await GET(new Request("http://localhost"), { params: Promise.resolve({ id: project, shotId: shot.id }) });
+    expect(response.status).toBe(200);
+    const body = await response.json();
+    expect(body.dimensions).toEqual({ width: 1080, height: 1920 });
+    expect(body.ref_labels.map((label: { file_path: string }) => label.file_path)).toEqual([image]);
+  });
+
   it("maps which anchors are filled onto the four base modes", () => {
     expect(resolveBaseMode({})).toBe("T2VA");
     expect(resolveBaseMode({ start })).toBe("I2VA");

@@ -21,6 +21,8 @@ import { readCut, subtitlePaths } from "../../project-fs/cut";
 import { findTake } from "../../project-fs/assembly/plan";
 import { exportCompanions } from "../../project-fs/export-series";
 import { resolveProjectPath } from "../../project-fs/paths";
+import { MEDIA_EXTENSIONS } from "../../project-fs/format";
+import { readOnce } from "../../project-fs/read-once";
 import { deleteShot, setPinnedTake } from "../../project/shots";
 import { assignCutAudio, unassignGenerations } from "../../project/filing";
 import { deleteScene, getSceneDeletionImpact } from "../../project/scenes";
@@ -184,11 +186,10 @@ export async function deleteAssetFolder(project: string, assetId: string, db: Da
   if (!asset) throw notFound("Character, location or object not found in this project.");
   if (activeJobTargets(scan.project.id, db).has(assetId))
     throw conflict("This asset has queued or running jobs. Cancel or finish them first.");
-  const deps = assetDependencies(scan, asset);
-  if (deps.blocked_by.length) {
-    throw conflict(`${asset.data.name} is still used by ${deps.blocked_by.join(", ")}. Remove or delete those first.`, {
-      blocked_by: deps.blocked_by,
-    });
+  const outside = await externalDependencies(root, scan, asset.path, new Set(), "an asset can be deleted");
+  const blocked = [...new Set([...assetDependencies(scan, asset).blocked_by, ...outside])];
+  if (blocked.length) {
+    throw conflict(`${asset.data.name} is still used by ${blocked.join(", ")}. Remove or delete those first.`, { blocked_by: blocked });
   }
   if (!deleteAsset(assetId, scan.project.id, db)) throw notFound("Character, location or object not found in this project.");
   return { deleted: true, asset_id: assetId, path: asset.path, media_files: asset.media.length, destination: "system_trash" };
@@ -528,6 +529,8 @@ export async function deleteMedia(project: string, id: string, db: Database.Data
     if (blocked.length) {
       throw conflict(`${blocked[0]} was made from this file. Delete ${blocked.join(", ")} first.`, { blocked_by: blocked });
     }
+    const user = scan.scenes.flatMap((scene) => scene.shots).find((entry) => conditioningPaths(entry).includes(target.path));
+    if (user) throw conflict(`This file is in the conditioning of ${user.path}. Change that conditioning first.`);
     const faceOwner = scan.characters.find((character) => character.data.face_source === target.path);
     if (faceOwner) {
       throw conflict(`${faceOwner.data.name} uses this image as face_source. Clear face_source first.`, { blocked_by: [faceOwner.path] });
@@ -568,11 +571,6 @@ export async function deleteMedia(project: string, id: string, db: Database.Data
   if (media.kind === "image" && (asset || scan.unassigned.includes(media))) return deleteImage(project, id, db);
   // Any other still or video: an asset's turnaround, an unassigned clip, a frame
   // extracted into a shot's or scene's own folder.
-  const user = shots.find((entry) => conditioningPaths(entry).includes(media.path));
-  if (user)
-    throw conflict(
-      `This ${media.kind === "image" ? "image" : "video"} is in the conditioning of ${user.path}. Change that conditioning first.`,
-    );
   const owner =
     asset?.data.id ??
     shots.find((entry) => entry.media.includes(media))?.data.id ??
@@ -589,9 +587,15 @@ export async function deleteMedia(project: string, id: string, db: Database.Data
  *
  * `dryRun` answers "what would this remove" with the same checks and nothing
  * moved: each delete's only write is its trash, which `deferTrash` collects
- * instead of performing, and a dry run never sends the collection on.
+ * instead of performing, and a dry run never sends the collection on. Nothing
+ * moves until every file is checked, so the checks share one reading of the
+ * project: read again per file, a large one took a second each.
  */
 export async function deleteMediaBatch(project: string, ids: string[], db: Database.Database, options: { dryRun?: boolean } = {}) {
+  return readOnce(() => deleteBatch(project, ids, db, options));
+}
+
+async function deleteBatch(project: string, ids: string[], db: Database.Database, options: { dryRun?: boolean }) {
   const uniqueIds = [...new Set(ids)];
   // Sort requested ids leaf-first (downstream children before upstream parents) so a full chain
   // succeeds in any order ([1,2,3,4,5] or [5,4,3,2,1]) and a refused leaf blocks its ancestors.
@@ -684,11 +688,15 @@ export async function deleteMediaBatch(project: string, ids: string[], db: Datab
     try {
       editor.trashFiles(all);
     } catch (error) {
-      if (error instanceof TrashRefusedError) told = error.reasons;
+      if (!(error instanceof TrashRefusedError)) throw error;
+      told = error.reasons;
     }
     for (const { result, paths } of accepted) {
       const stuck = paths
-        .flatMap((relative) => [relative, editor.sidecarPath(relative)])
+        // Only media has a sidecar: film.srt's name leads to film.json, which is the film's.
+        .flatMap((relative) =>
+          posix.extname(relative).toLowerCase() in MEDIA_EXTENSIONS ? [relative, editor.sidecarPath(relative)] : [relative],
+        )
         .filter((relative) => existsSync(editor.abs(relative)));
       if (stuck.length) {
         const why = stuck.map((relative) => told.get(relative)).find(Boolean);

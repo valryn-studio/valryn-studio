@@ -19,6 +19,7 @@ import {
   scanComposition,
   type CompositionScan,
 } from "../motion/composition";
+import { lintComposition } from "../motion/lint";
 import { listProjectRoots } from "../project-fs/registry";
 import { enqueueMotionRender } from "../queue/intake";
 import { motionFonts } from "../motion/runtime";
@@ -145,19 +146,13 @@ export const addMotionItemOp = defineOp({
 export const checkMotion = defineOp({
   name: "check_motion",
   description:
-    "Check a composition before rendering: Valryn's own rules (no remote reference, since rendering has no network; nothing read from outside the project) and HyperFrames' lint, with file and line for each problem. Read-only; renders nothing.",
+    "Check a composition before rendering: Valryn's own rules (no remote reference, since rendering has no network; nothing read from outside the project) and HyperFrames' lint, with file and line for each problem. lint_failure says why the lint could not finish, such as at its memory or time limit; the composition is then not linted. Read-only; renders nothing.",
   kind: "read",
   input: { composition },
-  run: async ({ composition: folder }, { project }) => {
+  run: async ({ composition: folder }, { project, signal }) => {
     const scan = await scanComposition(project.root, folder);
-    const { lintProject } = await import("@hyperframes/lint");
     const absolute = await resolveNewProjectPath(project.root, compositionPath(folder));
-    const lint = await lintProject(absolute, undefined, { host: "cli" }).catch((error: Error) => ({
-      results: [],
-      totalErrors: 1,
-      totalWarnings: 0,
-      failure: error.message,
-    }));
+    const lint = await lintComposition(absolute, signal);
     // The lint names a file inside the composition, or by its absolute path: either way, answered project-relative.
     const named = (file: string) =>
       `${compositionPath(folder)}/${(path.isAbsolute(file) ? path.relative(absolute, file) : file).split(path.sep).join("/")}`;
@@ -173,12 +168,11 @@ export const checkMotion = defineOp({
         })),
       )
       .filter((finding) => finding.severity !== "info" && !readsProjectMedia(finding, scan) && !usesValrynFonts(finding));
-    await explainRootNotFirst(findings, project.root);
     return {
-      ok: !scan.problems.length && !findings.some((finding) => finding.severity === "error") && !("failure" in lint),
+      ok: !scan.problems.length && !findings.some((finding) => finding.severity === "error") && !lint.failure,
       problems: scan.problems,
       lint: findings,
-      ...("failure" in lint ? { lint_failure: lint.failure } : {}),
+      ...(lint.failure ? { lint_failure: lint.failure } : {}),
       files: scan.files.length,
       reads_from_project: scan.external.map((file) => file.path),
     };
@@ -207,61 +201,6 @@ function readsProjectMedia(finding: { file: string; code: string; message: strin
         scan.external.some((file) => file.path === path.posix.normalize(path.posix.join(from, entry.trim()))),
     )
   );
-}
-
-type LintFinding = { file: string; line: number | null; severity: string; code: string; message: string; fix: string | null };
-
-/**
- * HyperFrames' lint takes the first element in <body> (past scripts, styles
- * and a plain <svg>) as the composition's root. Markup placed before #root,
- * such as a wrapper for an SVG filter, then reads as a root with no
- * data-composition-id or size, which says nothing of the real cause. When the
- * file does have a root further down, the two findings become one that names
- * the element in the way.
- */
-async function explainRootNotFirst(findings: LintFinding[], root: string): Promise<void> {
-  const files = new Set(findings.filter((finding) => finding.code.startsWith("root_missing_")).map((finding) => finding.file));
-  for (const file of files) {
-    const html = await readFile(await resolveProjectPath(root, file), "utf8").catch(() => null);
-    const first = html ? firstBodyElement(html) : null;
-    const real = html ? /<[a-zA-Z][\w-]*\b[^>]*\sdata-composition-id\s*=/.exec(html) : null;
-    if (!html || !first || !real || real.index <= first.index) continue;
-    const lineOf = (index: number) => html.slice(0, index).split("\n").length;
-    const at = findings.findIndex((finding) => finding.file === file && finding.code.startsWith("root_missing_"));
-    const kept = findings.filter((finding) => !(finding.file === file && finding.code.startsWith("root_missing_")));
-    kept.splice(at, 0, {
-      file,
-      line: lineOf(first.index),
-      severity: "error",
-      code: "markup_before_root",
-      message: `${first.tag} at line ${lineOf(first.index)} comes before the composition root (the element with data-composition-id, line ${lineOf(real.index)}). The lint and the renderer take the first element in <body> as the root, so this one reads as a root with no data-composition-id or size.`,
-      fix: "Move it inside the root (for example as its last child), or put the root first in <body>. A plain <svg> holding filters may stay before it.",
-    });
-    findings.splice(0, findings.length, ...kept);
-  }
-}
-
-/** The first element in <body> the lint would take as the root: past script, style, meta, link and title, and any <svg> that is not itself a root. */
-function firstBodyElement(html: string): { index: number; tag: string } | null {
-  const body = /<body\b[^>]*>/i.exec(html);
-  const tag = /<([a-zA-Z][\w-]*)\b[^>]*>/g;
-  tag.lastIndex = body ? body.index + body[0].length : 0;
-  for (let match = tag.exec(html); match; match = tag.exec(html)) {
-    const name = match[1].toLowerCase();
-    if (name === "body") continue;
-    if (
-      ["script", "style", "meta", "link", "title"].includes(name) ||
-      (name === "svg" && !/\sdata-(composition-id|width|height)\s*=/.test(match[0]))
-    ) {
-      if (name === "meta" || name === "link" || match[0].endsWith("/>")) continue;
-      const close = html.toLowerCase().indexOf(`</${name}`, tag.lastIndex);
-      if (close < 0) return null;
-      tag.lastIndex = close;
-      continue;
-    }
-    return { index: match.index, tag: match[0].length > 80 ? `${match[0].slice(0, 77)}...` : match[0] };
-  }
-  return null;
 }
 
 /**

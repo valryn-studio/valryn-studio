@@ -11,7 +11,6 @@ import {
   resolveGenerationRouting,
   deriveJobOperationalState,
 } from "../src/server/providers/routing";
-import { FAL_ENDPOINTS } from "../src/providers/fixtures";
 
 describe("Provider routing service", () => {
   let db: Database.Database;
@@ -178,21 +177,14 @@ describe("Provider routing service", () => {
       expect(edit.model_id).toBe("openai/gpt-image-2.6/sunburst/edit");
     });
 
-    it("routes FAL video to MiniMax H3", () => {
-      const ref2va = resolveGenerationRouting({ kind: "video", mode: "Ref2VA", provider: "fal" }, db);
-      expect(ref2va.provider).toBe("fal");
-      expect(ref2va.model_id).toBe("minimax/h3/reference-to-video");
-
-      const i2va = resolveGenerationRouting({ kind: "video", mode: "I2VA", provider: "fal" }, db);
-      expect(i2va.provider).toBe("fal");
-      expect(i2va.model_id).toBe(FAL_ENDPOINTS.videoFrames);
-
-      // H3, one endpoint per input kind.
-      expect(FAL_ENDPOINTS.videoFrames).toBe("minimax/h3/image-to-video");
-      for (const mode of ["FL2VA", "L2VA"]) {
-        expect(resolveGenerationRouting({ kind: "video", mode, provider: "fal" }, db).model_id).toBe("minimax/h3/image-to-video");
+    it("routes FAL video to the workflow named, by what conditions it, and refuses a call that names none", () => {
+      const route = (mode: string, workflow?: string) => resolveGenerationRouting({ kind: "video", mode, provider: "fal", workflow }, db);
+      expect(route("Ref2VA", "happywan")).toMatchObject({ model_id: "alibaba/happy-wan/reference-to-video", workflow_id: "happywan" });
+      for (const mode of ["I2VA", "FL2VA"]) expect(route(mode, "kling-4-5").model_id).toBe("kling/v4.5-preview/image-to-video");
+      expect(route("T2VA", "kling-4-5").model_id).toBe("kling/v4.5-preview/text-to-video");
+      for (const mode of ["Ref2VA", "I2VA", "T2VA"]) {
+        expect(() => route(mode)).toThrow(/FAL\.AI renders video only with a workflow.*happywan.*kling-4-5/);
       }
-      expect(resolveGenerationRouting({ kind: "video", mode: "T2VA", provider: "fal" }, db).model_id).toBe("minimax/h3/text-to-video");
     });
 
     it("routes Local and Modal images to Qwen Image 2.1 and video to MiniMax H3", () => {

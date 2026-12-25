@@ -241,30 +241,43 @@ test("a composition that would reach the network or leave the project is refused
   expect((db.prepare("SELECT COUNT(*) AS n FROM jobs").get() as { n: number }).n).toBe(0);
 }, 30_000);
 
-test("markup before the root is named as the cause, not reported as a root with no id or size", async () => {
-  const folder = join(root, "cut", "motion", "before-root");
+test("the lint finishes on large nested loops, and one stopped at its limit says so", async () => {
+  const folder = join(root, "cut", "motion", "particles");
   await mkdir(folder, { recursive: true });
-  const rootDiv =
-    '<div id="root" data-composition-id="main" data-start="0" data-duration="2" data-width="1280" data-height="720"><div id="t">Hi</div></div>';
-  const page = (before: string) =>
+  const step = "const a = i * 0.5 + f; const b = Math.sin(a + k) * 2; path.push([a, b, a * b, i + f + k]);";
+  await writeFile(
+    join(folder, "index.html"),
     [
       '<!doctype html><html lang="en"><head><meta charset="UTF-8" /><script src="/_valryn/gsap.min.js"></script></head><body>',
-      before,
-      rootDiv,
+      '<div id="root" data-composition-id="main" data-start="0" data-duration="8" data-width="1280" data-height="720"><div id="t">Hi</div></div>',
+      `<script>const path = []; for (let i = 0; i < 400; i++) { for (let f = 0; f < 400; f++) { for (let k = 0; k < 400; k++) { ${step} } } }`,
+      'window.__timelines = window.__timelines || {}; const tl = gsap.timeline({ paused: true }); tl.to("#t", { x: 10, duration: 1 }, 0); window.__timelines["main"] = tl;</script>',
+      "</body></html>",
+    ].join("\n"),
+  );
+  const checked = (await op("check_motion", { composition: "cut/motion/particles" })).body;
+  expect(checked).toMatchObject({ ok: true, problems: [], lint: [] });
+  expect(checked.lint_failure).toBeUndefined();
+  const { lintComposition } = await import("../src/server/motion/lint");
+  const stopped = await lintComposition(folder, undefined, { memoryMb: 512, timeMs: 1 });
+  expect(stopped).toMatchObject({ results: [], failure: expect.stringMatching(/stopped at its limit of 0\.001 seconds/) });
+}, 60_000);
+
+test("markup before the root does not hide the root from the lint", async () => {
+  const folder = join(root, "cut", "motion", "before-root");
+  await mkdir(folder, { recursive: true });
+  await writeFile(
+    join(folder, "index.html"),
+    [
+      '<!doctype html><html lang="en"><head><meta charset="UTF-8" /><script src="/_valryn/gsap.min.js"></script></head><body>',
+      '<div class="filters"><svg><filter id="ink"/></svg></div>',
+      '<div id="root" data-composition-id="main" data-start="0" data-duration="2" data-width="1280" data-height="720"><div id="t">Hi</div></div>',
       '<script>window.__timelines = window.__timelines || {}; window.__timelines["main"] = gsap.timeline({ paused: true });</script>',
       "</body></html>",
-    ].join("\n");
-  await writeFile(join(folder, "index.html"), page('<div class="filters"><svg><filter id="ink"/></svg></div>'));
+    ].join("\n"),
+  );
   const checked = (await op("check_motion", { composition: "cut/motion/before-root" })).body;
-  expect(checked.ok).toBe(false);
   expect(checked.lint.filter((finding: any) => finding.code.startsWith("root_missing_"))).toEqual([]);
-  expect(checked.lint).toContainEqual(expect.objectContaining({ code: "markup_before_root", line: 2, severity: "error" }));
-  expect(checked.lint.find((finding: any) => finding.code === "markup_before_root").message).toContain('<div class="filters">');
-  // A plain <svg> of filters before the root is what the lint already allows.
-  await writeFile(join(folder, "index.html"), page('<svg width="0" height="0"><filter id="ink"/></svg>'));
-  expect(
-    (await op("check_motion", { composition: "cut/motion/before-root" })).body.lint.filter((finding: any) => finding.severity === "error"),
-  ).toEqual([]);
 }, 30_000);
 
 test("a card names a shot's current take, and every way of writing a path is staged", async () => {
@@ -500,7 +513,11 @@ test("a missing project photo is still a problem check_motion reports", async ()
 test("a composition cannot reach another server on this machine while it renders", async () => {
   // A stand-in for Valryn or ComfyUI on loopback; the composition builds its address at run time, past the static check.
   const { createServer } = await import("node:http");
+  const { createSocket } = await import("node:dgram");
   let hits = 0;
+  // WebRTC speaks UDP, which a proxy setting alone does not stop.
+  const udp = createSocket("udp4", () => hits++);
+  await new Promise<void>((resolve) => udp.bind(0, "127.0.0.1", () => resolve()));
   const server = createServer((_request, response) => {
     hits++;
     response.end("ok");
@@ -511,6 +528,7 @@ test("a composition cannot reach another server on this machine while it renders
     const html = `<!doctype html><html><head><meta charset="UTF-8"><script src="/_valryn/gsap.min.js"></script><style>html,body{margin:0;width:320px;height:180px;background:#000}</style></head>
 <body><div id="root" data-composition-id="main" data-start="0" data-duration="0.5" data-width="320" data-height="180"></div>
 <script>var host=['127','0','0','1'].join('.');fetch('ht'+'tp://'+host+':'+${port}+'/probe').catch(function(){});new Image().src='ht'+'tp://localhost:'+${port}+'/img';
+var pc=new RTCPeerConnection({iceServers:[{urls:'stun:'+host+':'+${udp.address().port}}]});pc.createDataChannel('x');pc.createOffer().then(function(o){return pc.setLocalDescription(o)});
 window.__timelines=window.__timelines||{};var tl=gsap.timeline({paused:true});tl.to('#root',{opacity:1,duration:0.5});window.__timelines.main=tl;</script></body></html>`;
     await mkdir(join(root, "cut", "motion", "probe"), { recursive: true });
     await writeFile(join(root, "cut", "motion", "probe", "index.html"), html);
@@ -519,6 +537,7 @@ window.__timelines=window.__timelines||{};var tl=gsap.timeline({paused:true});tl
     expect(await settle(queued.body.job_id)).toMatchObject({ status: "done" });
     expect(hits).toBe(0);
   } finally {
+    udp.close();
     server.close();
   }
 }, 180_000);
@@ -772,3 +791,12 @@ test("a three.js item renders offline from the copies vendoring downloaded", asy
   const stats = await sharp(join(root, ...done.output_path!.split("/"))).stats();
   expect(Math.max(...stats.channels.map((channel) => channel.stdev))).toBeGreaterThan(8);
 }, 180_000);
+
+test("a script Valryn serves loses the CDN file's checksum, and one from elsewhere keeps its own", async () => {
+  const { dropLocalIntegrity } = await import("../src/server/motion/runtime");
+  expect(
+    dropLocalIntegrity('<script\n  src="/_valryn/lib/d3/dist/d3.min.js"\n  integrity="sha384-abc"\n  crossorigin="anonymous"\n></script>'),
+  ).toBe('<script\n  src="/_valryn/lib/d3/dist/d3.min.js"\n></script>');
+  const remote = '<script src="https://example.com/a.js" integrity="sha384-abc"></script>';
+  expect(dropLocalIntegrity(remote)).toBe(remote);
+});

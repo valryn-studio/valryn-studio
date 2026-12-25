@@ -1,0 +1,47 @@
+{
+  "id": "kling-4-5",
+  "name": "Kling 4.5",
+  "kind": "video",
+  "duration_s": [3, 45],
+  "runtime": {
+    "type": "fal",
+    "endpoints": {
+      "text": {
+        "endpoint": "kling/v4.5-preview/text-to-video",
+        "input": {
+          "prompt": "{{prompt}}",
+          "duration": "{{duration_s}}",
+          "resolution": "{{resolution}}",
+          "aspect_ratio": "{{aspect_ratio}}"
+        }
+      },
+      "frames": {
+        "endpoint": "kling/v4.5-preview/image-to-video",
+        "input": {
+          "prompt": "{{prompt}}",
+          "start_image_url": "{{start_frame}}",
+          "end_image_url": "{{end_frame}}",
+          "duration": "{{duration_s}}",
+          "resolution": "{{resolution}}"
+        }
+      },
+      "references": {
+        "endpoint": "kling/v4.5-preview/reference-to-video",
+        "input": {
+          "prompt": "{{prompt}}",
+          "image_urls": "{{reference_images}}",
+          "duration": "{{duration_s}}",
+          "resolution": "{{resolution}}",
+          "aspect_ratio": "{{aspect_ratio}}"
+        }
+      }
+    },
+    "max_image_references": 9,
+    "resolutions": { "480p": "480p", "1080p": "1080p" },
+    "pricing": {
+      "per_second_usd": { "480p": 0.066, "1080p": 0.246 },
+      "source": "https://fal.ai/models/kling/v4.5-preview/text-to-video",
+      "retrieved": "2026-12-24"
+    }
+  }
+}

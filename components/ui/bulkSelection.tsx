@@ -232,27 +232,27 @@ export function BulkConfirmModal({
 
 /**
  * One item's Delete, confirmed first like the bulk one (DESIGN.md: delete
- * stays a click with its confirmation). `ask(action)` opens the dialog;
- * render `modal` once in the view.
+ * stays a click with its confirmation). `ask(action, count)` opens the dialog,
+ * which says how many files go; render `modal` once in the view.
  */
 export function useConfirmDelete() {
   const t = useT();
-  const [pending, setPending] = useState<null | (() => unknown)>(null);
+  const [pending, setPending] = useState<null | { action: () => unknown; count: number }>(null);
   const [busy, setBusy] = useState(false);
-  const ask = useCallback((action: () => unknown) => setPending(() => action), []);
+  const ask = useCallback((action: () => unknown, count = 1) => setPending({ action, count }), []);
   const modal = pending ? (
     <BulkConfirmModal
-      title={t("library.confirmDeleteTitle")}
-      body={t("library.confirmDeleteBody")}
+      title={pending.count > 1 ? t("library.deleteStack", { count: pending.count }) : t("library.confirmDeleteTitle")}
+      body={pending.count > 1 ? t("library.bulkBodyVersions", { count: pending.count }) : t("library.confirmDeleteBody")}
       confirmLabel={t("library.delete")}
       busyLabel={t("common.deleting")}
       busy={busy}
-      count={1}
+      count={pending.count}
       onCancel={() => setPending(null)}
       onConfirm={async () => {
         setBusy(true);
         try {
-          await pending();
+          await pending.action();
         } finally {
           setBusy(false);
           setPending(null);

@@ -4,9 +4,9 @@ Running from source, the portable Windows release, environment variables, backup
 
 ## Run from source
 
-Requires Node.js 22+. Run `npm ci` followed by `npm run setup:bundled` to place the pinned third-party executables (`node`, `ffmpeg`, `chrome`, `deep-filter`, `yt-dlp`) into `bundled/`, matching the portable release layout; `npm run doctor` checks them. On-demand packs (`whisper`, `faces`, `comfyui`) download into `packs/`. macOS and Linux run from source with `npm run dev`.
+Requires Node.js 22.19+. Run `npm ci` followed by `npm run setup:bundled` to place the pinned third-party executables (`node`, `ffmpeg`, `chrome`, `deep-filter`, `yt-dlp`) into `bundled/`, matching the portable release layout; `npm run doctor` checks them. On-demand packs (`whisper`, `faces`, `comfyui`) download into `packs/`. macOS and Linux run from source with `npm run dev`.
 
-On Windows, launch with `start.bat` (`npm run prod`). It stops a Valryn already on port 3000 (after asking), installs dependencies, removes build folders nothing uses, and opens the browser; the server migrates the database and trims its caches as it starts. Requests answer in milliseconds. Code edits apply on the next launch, which rebuilds into `.next-prod/` when the source changed (a minute or two). `npm run dev` still serves live edits, but it is slow on this app: every request carries dev-server overhead and each view compiles on its first visit.
+On Windows, launch with `start.bat` (`npm run prod`). It stops a Valryn already on port 3000 (after asking), installs dependencies, removes build folders nothing uses, and opens the browser; the server migrates the database and trims its caches as it starts. Requests answer in milliseconds. Its window stays open when the server stops, and `data/logs/server.log` records each start and stop with the reason and, for an unexpected stop, the last errors. Code edits apply on the next launch, which rebuilds into `.next-prod/` when the source changed (a minute or two). `npm run dev` still serves live edits, but it is slow on this app: every request carries dev-server overhead and each view compiles on its first visit.
 
 ## Portable release (Windows)
 
@@ -29,7 +29,7 @@ The portable zip needs nothing installed first: unzip it anywhere and double-cli
 | `VALRYN_WHISPER`, `VALRYN_WHISPER_MODELS` | Optional paths to a `whisper-cli` executable of your own, used as given, and to a folder holding the Whisper transcripts package's two model files; otherwise `packs/whisper/` in the install, then `PATH` for the executable. |
 | `VALRYN_YTDLP` | Optional path to [yt-dlp](https://github.com/yt-dlp/yt-dlp), which reads video pages for the agent's clip import, used as given; otherwise `bundled/yt-dlp/` in the install (the portable release carries it; `npm run setup:bundled` or `npm run fetch:ytdlp` fetches it in a checkout), then `PATH`. |
 | `VALRYN_FFMPEG`, `VALRYN_FFPROBE` | Optional paths to FFmpeg and FFprobe, used as given; otherwise `bundled/ffmpeg/` in the install, then `PATH`. |
-| `VALRYN_CHROME` | Optional path to the `chrome-headless-shell` motion graphics render in, used as given; otherwise the newest build in `bundled/chrome/` in the install, then HyperFrames' own lookup in `~/.cache/puppeteer`. |
+| `VALRYN_CHROME` | Optional path to the `chrome-headless-shell` motion graphics render in, used as given; otherwise the newest build in `bundled/chrome/` in the install, then the newest in Puppeteer's cache (`~/.cache/puppeteer`, filled by `npm ci`). |
 | `VALRYN_TOPAZ`, `VALRYN_TOPAZ_MODELS` | Optional paths to the Topaz Video install and its models folder; otherwise Topaz's default locations. |
 | `VALRYN_WORKFLOWS_DIR`, `VALRYN_PERSONAL_WORKFLOWS_DIR` | Optional overrides for the shipped workflow plugins (default `config/workflows`) and this installation's personal ones (default `data/workflows`). |
 | `VALRYN_FEEDBACK_DIR` | Optional override for where feedback reports are written (default `data/feedback`). |

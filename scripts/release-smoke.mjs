@@ -45,6 +45,7 @@ const REQUIRED_FILES = [
   "config/models.json",
   "guide/instructions.md",
   "src/server/db/schema.sql",
+  "scripts/motion-lint.mjs",
   "scripts/motion-render.mjs",
   "scripts/motion-fence.mjs",
 ];

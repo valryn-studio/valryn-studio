@@ -14,6 +14,7 @@ import type { ImageEngine, MusicEngine, VideoEngine } from "@/src/providers/fixt
 import { useCreateBarPrices, useOutsidePress, usePromptBoxHeight, useSpeakerVoices } from "./create-bar/hooks";
 import { useAudioComposer } from "./create-bar/useAudioComposer";
 import { useBarDraft, type GeneratorTrigger } from "./create-bar/useBarDraft";
+import { falImageTierOptions } from "./create-bar/video-workflows";
 import { useBarSubmit } from "./create-bar/useBarSubmit";
 import { useModelPicker } from "./create-bar/useModelPicker";
 import { FramePair } from "./create-bar/FrameSlot";
@@ -549,6 +550,7 @@ export function CreateBar({
                     batchCount={batchCount}
                     onBatchCountChange={setBatchCount}
                     workflowDurationS={activeWorkflow?.duration_s ?? null}
+                    falImageTiers={isFal && activeImageWorkflow ? falImageTierOptions(activeImageWorkflow) : null}
                   />
                 )}
               </SettingsPill>

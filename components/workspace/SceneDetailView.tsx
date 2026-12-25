@@ -184,7 +184,7 @@ export function SceneDetailView({
     } catch (err) {
       console.error("Failed to reorder shots:", err);
       setActionError(err instanceof Error ? err.message : t("sceneDetail.reorderFailed"));
-      setLocalShots(shots);
+      setLocalShots(sceneShots);
       onRefresh();
     }
   };

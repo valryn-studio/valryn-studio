@@ -112,3 +112,57 @@ it("lists the whole history with only the params the Jobs table reads, so a long
     expect(jobs.find((job: { id: string }) => job.id === "broken").params_json).toBe("{}");
   }
 });
+
+it("opens the Jobs table with what is active, the newest finished jobs, and older ones whose cost is recent", async () => {
+  const insert = db.prepare(
+    `INSERT INTO jobs (id, project_id, type, status, params_json, created_at) VALUES (?, 'p', 'assemble', ?, '{}', ?)`,
+  );
+  const at = (second: number) => new Date(Date.UTC(2026, 1, 1, 0, 0, second)).toISOString();
+  db.transaction(() => {
+    for (let i = 0; i < 520; i++) insert.run(`new-${i}`, "done", at(i));
+  })();
+  insert.run("old-waiting", "queued", "2025-01-01T00:00:00.000Z");
+  db.prepare(
+    "INSERT INTO activity_events (at, level, source, message, cost_json, project_id, job_id) VALUES (?, 'info', 'cost', 'm', '{}', 'p', 'job-1')",
+  ).run(at(519));
+
+  for (const scope of ["", "&projectId=p"]) {
+    const { jobs, since } = await (await GET(new Request(`http://localhost/api/queue?history=recent${scope}`))).json();
+    const ids = jobs.map((job: { id: string }) => job.id);
+    expect(since).toBe(at(19));
+    expect(ids[0]).toBe("old-waiting");
+    expect(ids).toContain("new-19");
+    expect(ids).not.toContain("new-18");
+    expect(ids).toContain("job-1");
+    expect(ids).not.toContain("job-2");
+  }
+});
+
+it("says a short history is whole", async () => {
+  const { jobs, since } = await (await GET(new Request("http://localhost/api/queue?history=recent&projectId=p"))).json();
+  expect(jobs).toHaveLength(60);
+  expect(since).toBeNull();
+});
+
+it("reads again only the jobs named, and only of the project asked for", async () => {
+  const read = async (query: string) =>
+    (await (await GET(new Request(`http://localhost/api/queue?history=ids&${query}`))).json()).jobs.map((job: { id: string }) => job.id);
+  expect(await read("ids=job-3,job-4,gone")).toEqual(["job-4", "job-3"]);
+  expect(await read("ids=job-3&projectId=other")).toEqual([]);
+  expect(await read("ids=")).toEqual([]);
+});
+
+it("reads costs from a time, or only those after the last one read", async () => {
+  const { GET: getLogs } = await import("../app/api/logs/route");
+  const event = db.prepare("INSERT INTO activity_events (at, level, source, message, cost_json) VALUES (?, 'info', 'cost', 'm', '{}')");
+  const [first, second, third] = ["2026-01-01", "2026-01-02", "2026-01-03"].map((day) =>
+    Number(event.run(`${day}T00:00:00.000Z`).lastInsertRowid),
+  );
+  const read = async (query: string) =>
+    (await (await getLogs(new Request(`http://localhost/api/logs?costs=only${query}`))).json()).entries.map(
+      (entry: { id: number }) => entry.id,
+    );
+  expect(await read("")).toEqual([third, second, first]);
+  expect(await read("&since=2026-01-02T00%3A00%3A00.000Z")).toEqual([third, second]);
+  expect(await read(`&after=${second}`)).toEqual([third]);
+});

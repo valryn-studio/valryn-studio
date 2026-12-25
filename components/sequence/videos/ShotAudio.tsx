@@ -73,7 +73,7 @@ export function ShotAudio({
   const menu = (audio: ProjectAudioGeneration) =>
     mediaMenu(t, {
       url: mediaRequestUrl(audio.file_path),
-      filename: `${audio.name || "audio"}.m4a`,
+      filename: audio.original_filename || audio.file_path.split("/").pop() || audio.name,
       onRemove: () => onRemove(audio.id),
       onDelete: () => onDelete(audio.id),
     });

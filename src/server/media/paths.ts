@@ -102,6 +102,8 @@ function realInside(root: string, candidate: string): boolean {
       const real = fs.realpathSync.native(probe);
       return probe === candidate ? isInside(realRoot, real) : real === realRoot || isInside(realRoot, real);
     } catch {
+      // Something here that resolves to nothing is a dangling link: a write would follow it.
+      if (fs.lstatSync(probe, { throwIfNoEntry: false })) return false;
       const parent = path.dirname(probe);
       if (parent === probe) return false;
       probe = parent;

@@ -100,6 +100,24 @@ describe("createBarPrices", () => {
   it("prices a FAL plugin from its own published rate", () => {
     const plugin = { id: "p", name: "P", runtime: "fal" as const, resolutions: { "480p": "480p" }, per_second_usd: { "480p": 0.1 } };
     expect(createBarPrices({ ...base, provider: "fal", videoWorkflow: plugin }, null, null).generatePrice).toBe("~$1.00 (x2)");
+    // The project's tier is one this workflow does not render: it is refused, not of unknown cost.
+    const other = { ...plugin, resolutions: { "768p": "720p", "1080p": "1080p" } };
+    expect(createBarPrices({ ...base, provider: "fal", videoWorkflow: other }, null, null).generatePrice).toBe("Pick 720p / 1080p");
+  });
+
+  it("prices a FAL still plugin at its own rate for the tier it sends, as a floor, never at GPT Image's", () => {
+    const plugin = {
+      id: "p",
+      name: "P",
+      runtime: "fal" as const,
+      resolutions: { "1080p": "1K" },
+      per_image_usd: { "1K": 0.04 },
+    };
+    const still = { ...base, provider: "fal", isVideoMode: false, imageWorkflow: plugin };
+    const prices = createBarPrices(still, null, null);
+    expect(prices.generatePrice).toBe("≥$0.080 (x2)");
+    expect(prices.settingsPill).toBe("1K");
+    expect(createBarPrices({ ...still, falImageResolution: "2K" }, null, null).generatePrice).not.toMatch(/\$/);
   });
 
   it("treats FAL music as prompt only", () => {
@@ -114,7 +132,8 @@ describe("createBarPrices", () => {
     expect(createBarPrices(base, key, { key: key!, usd: null }).sendPrice).toBe(
       createBarPrices(base, key, { key: key!, usd: null }).generatePrice,
     );
-    expect(createBarPrices({ ...base, provider: "fal" }, null, null).sendPrice).toBe("~$0.50 (x2)");
+    // FAL has no built-in video model, so without a workflow there is nothing to price.
+    expect(createBarPrices({ ...base, provider: "fal" }, null, null).sendPrice).toBe("Estimate unavailable");
     const hub = { ...base, provider: "runninghub" as const };
     const hubKey = measuredEstimateKey(hub);
     expect(createBarPrices(hub, hubKey, { key: hubKey!, usd: 0.015 }).sendPrice).toBe("~$0.030 (x2)");

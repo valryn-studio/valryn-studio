@@ -13,6 +13,7 @@ import {
   type VideoEngine,
 } from "../../providers/fixtures";
 import { storedFolderMediaPath } from "../media/paths";
+import { once } from "./read-once";
 import { voiceName } from "../voices/project";
 import {
   imageNameFor,
@@ -948,6 +949,10 @@ export function projectRootPath(projectId: string, db: Database.Database = getDb
  * is an error to show, never an empty one.
  */
 export function projectModel(projectId: string, db: Database.Database = getDb()): ProjectModel | null {
+  return once(`model:${projectId}`, () => readModel(projectId, db));
+}
+
+function readModel(projectId: string, db: Database.Database): ProjectModel | null {
   const root = projectRootPath(projectId, db);
   if (!root) return null;
   // The watcher's change count says whether the folder moved on since the model was built.

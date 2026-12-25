@@ -243,7 +243,7 @@ export async function runOpRequest(request: Request, name: string, projectKey: s
       const { project, scan } = await resolveProject(projectKey!, db, { folderOptional: op.folderOptional });
       projectId = project.id;
       call = await agentCall(request, op, project, scan, parsed.data, db);
-      result = await op.run(parsed.data as never, { db, signal: request.signal, project });
+      result = await op.run(parsed.data as never, { db, signal: request.signal, project, ...(op.kind === "read" && scan ? { scan } : {}) });
     }
     if (call && projectId) logAgentCall(projectId, { op: op.name, ok: true, ...call });
     timed(true);

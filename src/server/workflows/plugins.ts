@@ -1,7 +1,8 @@
 import fs from "fs";
 import path from "path";
 import { z } from "zod";
-import { VIDEO_QUALITIES } from "../../media/dims";
+import { getProviderDisplayName } from "../../providers/labels";
+import { IMAGE_QUALITIES, VIDEO_QUALITIES } from "../../media/dims";
 
 /*
   Workflow plugins: video or still models beside the built-in ones.
@@ -18,13 +19,13 @@ import { VIDEO_QUALITIES } from "../../media/dims";
     frames, references), each with its own request body, where a value written
     exactly as `{{name}}` is filled from the shot (`{{name|string}}` sends it
     as text, for endpoints that take numbers as strings) and every other value
-    is sent as written.
+    is sent as written. A still has no frames endpoint.
   - `comfyui`: an unmodified ComfyUI API-format export and, for each value
     Valryn fills, the `[node id, input name]` it goes to. Frames must go to a
     LoadImage `image` input, which is how the worker uploads and stages them.
     Image references go to one node's numbered slots (`references`): each
     image gets its own LoadImage wired to `<input_prefix><index>`, counted
-    from `first_index`. Still (`image`) plugins are ComfyUI only.
+    from `first_index`.
 
   Built-in models keep their TypeScript graph builders and fixtures; a plugin
   never replaces them. A queued job copies the plugin it was queued with into
@@ -95,12 +96,19 @@ const falRuntime = z
       })
       .strict()
       .refine((e) => e.text || e.frames || e.references, "Name at least one endpoint."),
-    /** Project video quality -> the value sent as `{{resolution}}`. A quality left out cannot render. */
-    resolutions: z.partialRecord(z.enum(VIDEO_QUALITIES), z.string().min(1)),
-    /** USD per output second by sent resolution, with its source. A resolution without a price, or null pricing, is unknown cost. */
+    /** The most image references the endpoint takes; more are refused, never trimmed. */
+    max_image_references: z.number().int().positive().optional(),
+    /** Project video or image quality -> the value sent as `{{resolution}}`. A quality left out cannot render. */
+    resolutions: z.partialRecord(z.enum([...VIDEO_QUALITIES, "2K"]), z.string().min(1)),
+    /**
+     * USD by sent resolution, with its source: per output second for video, per
+     * image for a still (the image alone, where the model also bills tokens). A
+     * resolution without a price, or null pricing, is unknown cost.
+     */
     pricing: z
       .object({
-        per_second_usd: z.record(z.string(), z.number().nonnegative()),
+        per_second_usd: z.record(z.string(), z.number().nonnegative()).optional(),
+        per_image_usd: z.record(z.string(), z.number().nonnegative()).optional(),
         source: z.string().url(),
         retrieved: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
       })
@@ -128,15 +136,29 @@ export const workflowPluginSchema = z
         ctx.addIssue({ code: "custom", path: ["duration_s"], message: "The shortest take is longer than the longest." });
     } else {
       if (plugin.duration_s) ctx.addIssue({ code: "custom", path: ["duration_s"], message: "A still has no duration." });
-      if (runtime.type !== "comfyui")
-        ctx.addIssue({ code: "custom", path: ["runtime", "type"], message: "Still plugins are ComfyUI workflows." });
-      else
+      if (runtime.type === "fal") {
+        if (runtime.endpoints.frames)
+          ctx.addIssue({ code: "custom", path: ["runtime", "endpoints", "frames"], message: "A still takes no frame anchors." });
+      } else
         for (const key of ["frames", "fps", "start_frame", "end_frame"] as const) {
           if (runtime.inputs[key])
             ctx.addIssue({ code: "custom", path: ["runtime", "inputs", key], message: "A still takes no frames, fps or frame anchors." });
         }
     }
     if (runtime.type === "fal") {
+      const tiers: readonly string[] = plugin.kind === "video" ? VIDEO_QUALITIES : IMAGE_QUALITIES;
+      for (const tier of Object.keys(runtime.resolutions)) {
+        if (!tiers.includes(tier))
+          ctx.addIssue({
+            code: "custom",
+            path: ["runtime", "resolutions", tier],
+            message: `A ${plugin.kind} plugin names ${tiers.join(", ")}.`,
+          });
+      }
+      const [rate, other] =
+        plugin.kind === "video" ? (["per_second_usd", "per_image_usd"] as const) : (["per_image_usd", "per_second_usd"] as const);
+      if (runtime.pricing && (!runtime.pricing[rate] || runtime.pricing[other]))
+        ctx.addIssue({ code: "custom", path: ["runtime", "pricing"], message: `A ${plugin.kind} plugin is priced by ${rate}.` });
       for (const kind of ["text", "frames", "references"] as const) {
         const entry = runtime.endpoints[kind];
         if (!entry) continue;
@@ -197,6 +219,11 @@ const VARIABLE = /^\{\{([a-z_]+)(\|string)?\}\}$/;
 
 function variableName(value: unknown): string | null {
   return typeof value === "string" ? (VARIABLE.exec(value)?.[1] ?? null) : null;
+}
+
+/** Whether a FAL request body sends this value, in any form. */
+export function sendsFalVariable(body: Record<string, string | number | boolean>, name: FalVariable): boolean {
+  return Object.values(body).some((value) => variableName(value) === name);
 }
 
 // Plugin folder ---------------------------------------------------------------
@@ -271,6 +298,44 @@ export function workflowRunsOn(plugin: WorkflowPlugin, provider: "fal" | "local"
   return plugin.runtime.type === "fal" ? provider === "fal" : provider !== "fal";
 }
 
+/** The plugin a call names, or why it cannot render this kind on this provider: never another model instead. */
+export function requireWorkflowPlugin(
+  id: string,
+  kind: WorkflowPlugin["kind"],
+  provider: Parameters<typeof workflowRunsOn>[1],
+): WorkflowPlugin {
+  const plugin = getWorkflowPlugin(id);
+  if (!plugin)
+    throw Object.assign(
+      new Error(`No valid workflow plugin '${id}'; get_studio_status lists them, from config/workflows and data/workflows.`),
+      { status: 404, statusCode: 404 },
+    );
+  const makes = (value: WorkflowPlugin["kind"]) => (value === "image" ? "stills" : "video");
+  if (plugin.kind !== kind)
+    throw Object.assign(new Error(`${plugin.name} renders ${makes(plugin.kind)}, not ${makes(kind)}.`), { status: 400, statusCode: 400 });
+  if (!workflowRunsOn(plugin, provider)) {
+    const where = plugin.runtime.type === "fal" ? "FAL.AI" : "Local, Modal or RunningHub";
+    throw Object.assign(new Error(`${plugin.name} runs on ${where}, not ${getProviderDisplayName(provider)}.`), {
+      status: 409,
+      statusCode: 409,
+    });
+  }
+  return plugin;
+}
+
+/** FAL.AI has no built-in video model: a call that names no workflow is refused with the ones it can name, never given one. */
+export function refuseFalVideoWithoutWorkflow(): never {
+  const names = listWorkflowPlugins()
+    .workflows.filter((plugin) => plugin.kind === "video" && workflowRunsOn(plugin, "fal"))
+    .map((plugin) => `${plugin.name} (${plugin.id})`);
+  throw Object.assign(
+    new Error(
+      `FAL.AI renders video only with a workflow. ${names.length ? `Name one: ${names.join(", ")}` : "None is installed"}; or render MiniMax H3 on Local, Modal or RunningHub.`,
+    ),
+    { status: 409, statusCode: 409 },
+  );
+}
+
 /** What a client may see: no graph, no request body. */
 export function workflowSummary(plugin: WorkflowPlugin) {
   const runtime = plugin.runtime;
@@ -284,7 +349,10 @@ export function workflowSummary(plugin: WorkflowPlugin) {
       ? {
           conditioning: (["text", "frames", "references"] as const).filter((kind) => runtime.endpoints[kind]),
           resolutions: runtime.resolutions,
-          per_second_usd: runtime.pricing?.per_second_usd ?? null,
+          ...(plugin.kind === "video"
+            ? { per_second_usd: runtime.pricing?.per_second_usd ?? null }
+            : { per_image_usd: runtime.pricing?.per_image_usd ?? null }),
+          ...(runtime.max_image_references ? { max_image_references: runtime.max_image_references } : {}),
         }
       : { conditioning: runtime.references ? ["references"] : runtime.inputs.start_frame ? ["text", "frames"] : ["text"] }),
   };
@@ -299,7 +367,7 @@ export function falWorkflowEndpoint(plugin: WorkflowPlugin, mode: string | undef
   const endpoint = plugin.runtime.endpoints[kind];
   if (!endpoint) {
     const what = kind === "references" ? "reference" : kind === "text" ? "text-only" : "start/end frame";
-    throw Object.assign(new Error(`${plugin.name} has no ${what} endpoint, so it cannot render this shot.`), { status: 400 });
+    throw Object.assign(new Error(`${plugin.name} has no ${what} endpoint, so it cannot render this.`), { status: 400 });
   }
   return endpoint;
 }
@@ -327,11 +395,23 @@ export function buildFalWorkflowInput(
   return input;
 }
 
-/** The FAL resolution a project quality sends, or why it cannot. */
-export function falWorkflowResolution(plugin: WorkflowPlugin, videoQuality: string): string {
+/** Refuse more image references than a FAL plugin takes. */
+export function refuseTooManyReferences(plugin: WorkflowPlugin, count: number): void {
+  const max = plugin.runtime.type === "fal" ? plugin.runtime.max_image_references : undefined;
+  if (max !== undefined && count > max)
+    throw Object.assign(new Error(`${plugin.name} takes up to ${max} image references; this has ${count}. Nothing was queued.`), {
+      status: 400,
+    });
+}
+
+/** The FAL resolution a project's video or image quality sends, or why it cannot. */
+export function falWorkflowResolution(plugin: WorkflowPlugin, quality: string): string {
   if (plugin.runtime.type !== "fal") throw new Error(`${plugin.name} is not a FAL workflow.`);
-  const sent = plugin.runtime.resolutions[videoQuality as (typeof VIDEO_QUALITIES)[number]];
-  if (!sent) throw Object.assign(new Error(`${plugin.name} has no resolution for ${videoQuality} projects.`), { status: 400 });
+  const sent = plugin.runtime.resolutions[quality as keyof typeof plugin.runtime.resolutions];
+  if (!sent)
+    throw Object.assign(new Error(`${plugin.name} renders ${Object.keys(plugin.runtime.resolutions).join(" or ")}, not ${quality}.`), {
+      status: 400,
+    });
   return sent;
 }
 
@@ -341,13 +421,30 @@ export function estimateFalWorkflowCost(
   resolution: string,
   durationS: number,
 ): { totalUsd: number | null; breakdown: string } {
-  const rate = pricing?.per_second_usd[resolution];
+  const rate = pricing?.per_second_usd?.[resolution];
   if (rate === undefined || !Number.isFinite(durationS)) {
     return { totalUsd: null, breakdown: `Cost unknown: this workflow publishes no price at ${resolution}` };
   }
   return {
     totalUsd: Number((rate * durationS).toFixed(4)),
     breakdown: `${durationS}s x $${rate}/s @ ${resolution} (rates as of ${pricing!.retrieved})`,
+  };
+}
+
+/**
+ * Published price of one still, or null (unknown) when the plugin has none.
+ * It is a floor: thinking, prompt and reference tokens are billed on top, and
+ * the cost FAL reports with the image replaces it.
+ */
+export function estimateFalStillWorkflowCost(
+  pricing: FalWorkflowRuntime["pricing"],
+  resolution: string,
+): { totalUsd: number | null; breakdown: string } {
+  const usd = pricing?.per_image_usd?.[resolution];
+  if (usd === undefined) return { totalUsd: null, breakdown: `Cost unknown: this workflow publishes no price at ${resolution}` };
+  return {
+    totalUsd: usd,
+    breakdown: `from $${usd} an image @ ${resolution}, plus any tokens it bills (rates as of ${pricing!.retrieved})`,
   };
 }
 

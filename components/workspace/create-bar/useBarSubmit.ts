@@ -184,7 +184,8 @@ export function useBarSubmit({
       batchCount,
       aspectRatio: imageAspect,
       imageQuality,
-      fal: isFal ? { quality: falImageQuality, resolution: falImageResolution } : undefined,
+      // A still plugin has no quality level; GPT Image does.
+      fal: isFal ? { quality: activeImageWorkflow ? undefined : falImageQuality, resolution: falImageResolution } : undefined,
       attachedRefs,
       turbo: effectiveTurbo,
       workflow: activeImageWorkflow?.id ?? null,

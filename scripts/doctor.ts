@@ -65,9 +65,9 @@ async function runDoctor() {
 
   // 1. Check Node
   const nodeVersion = process.version;
-  const major = parseInt(nodeVersion.replace("v", "").split(".")[0], 10);
-  const nodeOk = major >= 22;
-  console.log(`[1] Node.js Version: ${nodeVersion} -> ${nodeOk ? "OK" : "WARN (Node 22+ required: HyperFrames needs it)"}`);
+  const [major, minor] = nodeVersion.replace("v", "").split(".").map(Number);
+  const nodeOk = major > 22 || (major === 22 && minor >= 19);
+  console.log(`[1] Node.js Version: ${nodeVersion} -> ${nodeOk ? "OK" : "WARN (Node 22.19+ required: HyperFrames needs it)"}`);
 
   // 2. Check Database
   try {

@@ -27,9 +27,9 @@ Read `GET /api/ops/<op>` for exact input schemas before calling an op for the fi
 
 - `generate_images`: stills follow `valryn.json` `image_quality` (`quality: 'draft'` for 1080p); `references` are project-relative image paths (`<image1>`, `<image2>`…); `new_view: true` adds another camera angle of the same state beside existing stills.
 - `generate_storyboards`: always 1080p unless `resolution: '2K'`; supports shared `prompt` or per-shot `prompts`, `references`, `extra_reference`, and closing-frame `from: 'start' | 'none' | <image id>`.
-- `generate_videos`: Takes are {{MIN_TAKE_S}} to {{MAX_TAKE_S}} s on Local, Modal and RunningHub; FAL refuses under {{FAL_MIN_TAKE_S}} s. Length is the shot's `duration_s` or its current speech + {{SPEECH_ROOM_S}} s.
+- `generate_videos`: Takes are {{MIN_TAKE_S}} to {{MAX_TAKE_S}} s. On FAL name a `workflow` (it has no H3); a plugin refuses lengths outside its own `duration_s`. Length is the shot's `duration_s` or its current speech + {{SPEECH_ROOM_S}} s.
   - **V2V & references**: `conditioning.references` accepts asset names (favorite still), still paths, video paths (`<Video N>`), and audio paths (`<Audio N>`) up to {{REF_MAX_VIDEOS}} videos, {{REF_MAX_IMAGES}} images, {{REF_MAX_AUDIO}} audio, {{REF_MAX_FILES}} files total. `generate_videos({references})` also accepts project-relative image or video paths (for quick V2V take repair). `<Video N>` audio is never passed to H3 — keep original audio separately.
-  - **`video_quality`** (generation-only — export size is set on `assemble({cut: true, target})`): MiniMax H3 supports `480p`, `768p`, and `1088p` (off FAL; ~3× cost/time of 768p) and refuses `1080p` (deliver larger via `assemble({cut: true, target: "1080p"})` or `upscale`). Workflow plugins map tiers to their own values (Seedance 2.5: 480p, 720p, 1080p).
+  - **`video_quality`** (generation-only — export size is set on `assemble({cut: true, target})`): MiniMax H3 supports `480p`, `768p`, and `1088p` (~3× cost/time of 768p) and refuses `1080p` (deliver larger via `assemble({cut: true, target: "1080p"})` or `upscale`). Workflow plugins map tiers to their own values (HappyWan: 480p, 720p, 1080p; Kling 4.5: 480p, 1080p; Muse Video 2: 720p; Nano Banana 3 stills: 1K for `1080p`, 2K for `2K`) and refuse the rest.
   - **`turbo`**: omit to follow `valryn.json` (`video_engine` / `image_engine`); pass `turbo: true | false` only when asked (Local/Modal/RunningHub only; FAL and workflow plugins refuse Turbo).
   - `guide_speech` overrides which speech clip guides lip sync (`null` disables).
 - `continue_shot` creates the next shot opening on a take's last frame with the same cast (renders nothing).
@@ -62,7 +62,7 @@ Read `GET /api/ops/<op>` for exact input schemas before calling an op for the fi
 ## Inspection, motion, archive & feedback
 
 - **Inspect**: `contact_sheet` (by `scene`, `videos` up to 12, `images` up to 36, or `video_path` + `timestamp_s`, written to `.valryn/previews`), `probe_media`, `extract_frame`, `extract_audio`, `check_sound`, `preview_scene`, `preview_speech_on_take`, `qa_bundle`.
-- **Drafts & notes**: `list_exports`, `get_export_subtitles`, `export_moment`, `list_review_notes`, `add_review_note`, `update_review_note`, `remove_review_note` (only when asked).
+- **Films & notes**: `list_exports`, `get_export_subtitles`, `export_moment`, `list_review_notes`, `add_review_note`, `update_review_note`, `remove_review_note` (only when asked).
 - **Motion graphics** (`motion` guide, free & offline): `search_motion_catalog`, `preview_motion_catalog`, `add_motion_item`, `check_motion`, `snapshot_motion`, `render_motion`, `list_motion`, `delete_motion` (only when asked), `snap_corners`.
 - **Archive** (`archive` guide, free & offline): `import_media`, `probe_url`, `import_clip`, `list_credits`.
 - **Feedback**: `send_feedback` (`bug`, `missing`, `guide`, `friction`, `idea`).

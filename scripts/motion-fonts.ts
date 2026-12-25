@@ -44,9 +44,19 @@ const FONTS: Array<{ id: string; use: string; weights: number[]; italic?: boolea
   { id: "permanent-marker", use: "marker handwriting: bold scrawls", weights: [400] },
 ];
 
-/** The system's Chinese fonts under Valryn's names: Windows first, then macOS and Linux. */
-const SYSTEM_CJK: Array<{ family: string; use: string; local: string[] }> = [
-  { family: "Valryn Hei", use: "Chinese sans (黑体)", local: ["Microsoft YaHei", "PingFang SC", "Noto Sans CJK SC", "Source Han Sans SC"] },
+/**
+ * The system's Chinese fonts under Valryn's names: Windows first, then macOS
+ * and Linux. A bold is a file of its own, named in `bold`, before the regular for
+ * a computer without it. The others have none on Windows, so they declare no
+ * bold and the browser thickens the regular.
+ */
+const SYSTEM_CJK: Array<{ family: string; use: string; local: string[]; bold?: string[] }> = [
+  {
+    family: "Valryn Hei",
+    use: "Chinese sans (黑体)",
+    local: ["Microsoft YaHei", "PingFang SC", "Noto Sans CJK SC", "Source Han Sans SC"],
+    bold: ["Microsoft YaHei Bold", "PingFang SC Semibold", "Noto Sans CJK SC Bold", "Source Han Sans SC Bold"],
+  },
   { family: "Valryn Song", use: "Chinese serif (宋体)", local: ["SimSun", "Songti SC", "Noto Serif CJK SC", "Source Han Serif SC"] },
   { family: "Valryn Kai", use: "Chinese brush script (楷体)", local: ["KaiTi", "Kaiti SC", "AR PL UKai CN"] },
   { family: "Valryn Fangsong", use: "Chinese print serif (仿宋)", local: ["FangSong", "STFangsong"] },
@@ -97,14 +107,14 @@ async function main() {
     process.stdout.write(".");
   }
   for (const font of SYSTEM_CJK) {
-    for (const weight of [400, 700])
+    for (const [weight, names] of [[400, font.local] as const, ...(font.bold ? [[700, [...font.bold, ...font.local]] as const] : [])])
       css.push(
-        `@font-face { font-family: '${font.family}'; src: ${font.local.map((name) => `local('${name}')`).join(", ")}; font-weight: ${weight}; }`,
+        `@font-face { font-family: '${font.family}'; src: ${names.map((name) => `local('${name}')`).join(", ")}; font-weight: ${weight}; }`,
       );
     families.push({
       family: font.family,
       use: `${font.use}, from this computer's own fonts`,
-      weights: [400, 700],
+      weights: font.bold ? [400, 700] : [400],
       styles: ["normal"],
       license: "system",
     });

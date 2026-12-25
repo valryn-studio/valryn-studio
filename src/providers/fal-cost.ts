@@ -1,11 +1,7 @@
-import { clampDuration, DEFAULT_DURATION_S, resolveFalImageDimensions } from "../media/dims";
+import { resolveFalImageDimensions } from "../media/dims";
 import {
   AUDIO_GENERATION,
   FAL_BIREFNET_VIDEO_FIXTURE,
-  FAL_ENDPOINTS,
-  FAL_H3_FRAME_VIDEO_FIXTURE,
-  FAL_H3_REFERENCE_VIDEO_FIXTURE,
-  FAL_H3_TEXT_VIDEO_FIXTURE,
   FAL_QWEN_TTS_FIXTURE,
   FAL_SUNBURST_IMAGE_EDIT_FIXTURE,
   FAL_SUNBURST_TEXT_TO_IMAGE_FIXTURE,
@@ -18,27 +14,6 @@ import { formatRate, formatUsd } from "./money";
   bar with these and the server checks the budget with them, so both say the
   same figure.
 */
-
-/** MiniMax H3 Reference to Video (minimax/h3/reference-to-video). */
-export const FAL_H3_REF2V_RATE_PER_SECOND: Record<"480p" | "768p" | "2K", number> = {
-  "480p": FAL_H3_REFERENCE_VIDEO_FIXTURE.pricing.rates["480p"],
-  "768p": FAL_H3_REFERENCE_VIDEO_FIXTURE.pricing.rates["768p"],
-  "2K": FAL_H3_REFERENCE_VIDEO_FIXTURE.pricing.rates["2K"],
-};
-
-/**
- * The FAL H3 rate tier of a video quality or a job's recorded resolution
- * ("480P", "768P", and "2K" from jobs queued before 2K was dropped).
- */
-export function resolveFalVideoResolution(value?: string | null): "480p" | "768p" | "2K" {
-  const tier = value?.toLowerCase();
-  return tier === "480p" ? "480p" : tier === "2k" ? "2K" : "768p";
-}
-
-/** The value FAL's H3 endpoints take for a recorded tier. */
-export function falH3ResolutionParam(value?: string | null): "480P" | "768P" | "2K" {
-  return ({ "480p": "480P", "768p": "768P", "2K": "2K" } as const)[resolveFalVideoResolution(value)];
-}
 
 /**
  * The resolution tier actually submitted to FAL for a project image quality.
@@ -63,7 +38,6 @@ export interface FalCostEstimate {
   excludedCharges?: string[];
 }
 
-export type FalVideoCostEstimate = FalCostEstimate;
 export type FalImageCostEstimate = FalCostEstimate;
 
 export interface FalImageCostParams {
@@ -123,66 +97,6 @@ export function estimateFalImageCost(params?: FalImageCostParams): FalImageCostE
     breakdown,
     provenance,
     ...(isEdit && refCount === 1 ? { excludedCharges: ["input image tokens"] } : {}),
-  };
-}
-
-export interface FalVideoCostParams {
-  modelId?: string;
-  durationS?: number;
-  resolution?: "480p" | "768p" | "2K" | string;
-  referenceCount?: number;
-}
-
-export function estimateFalVideoCost(params?: FalVideoCostParams): FalVideoCostEstimate {
-  const h3 = [FAL_ENDPOINTS.videoReference, FAL_ENDPOINTS.videoFrames, FAL_ENDPOINTS.videoText] as string[];
-  if (params?.modelId && !h3.includes(params.modelId)) {
-    // Never price another model at MiniMax H3 rates; a workflow plugin carries its own price.
-    return {
-      totalUsd: null,
-      breakdown: `Estimate unavailable: no MiniMax H3 rate applies to ${params.modelId}`,
-      provenance: { rateSource: "", retrievalDate: "", verified: false },
-    };
-  }
-  const isRef2V = params?.modelId ? params.modelId.includes("reference-to-video") : true;
-  const duration = clampDuration(params?.durationS ?? DEFAULT_DURATION_S);
-  const res = resolveFalVideoResolution(params?.resolution);
-  const fixture = isRef2V
-    ? FAL_H3_REFERENCE_VIDEO_FIXTURE
-    : params?.modelId === FAL_ENDPOINTS.videoText
-      ? FAL_H3_TEXT_VIDEO_FIXTURE
-      : FAL_H3_FRAME_VIDEO_FIXTURE;
-  const isVerified = Boolean(fixture.pricing.verifiedRates?.[res]);
-  const provenance: RateProvenance = {
-    rateSource: fixture.docUrl,
-    retrievalDate: fixture.retrievalDate,
-    verified: isVerified,
-  };
-  const refCount = Math.max(0, params?.referenceCount ?? 0);
-  const excludedCharges: string[] = [];
-
-  if (!isVerified) {
-    let breakdown = `Estimate unavailable — unverified rate for ${isRef2V ? "H3 Ref2V" : "H3"} @ ${res} (rates as of ${fixture.retrievalDate})`;
-    return {
-      totalUsd: null,
-      breakdown,
-      provenance,
-      ...(excludedCharges.length > 0 ? { excludedCharges } : {}),
-    };
-  }
-
-  const rate = isRef2V ? FAL_H3_REF2V_RATE_PER_SECOND[res] : Number(fixture.pricing.rates[res]);
-  const includedRefs = Number(fixture.pricing.rates.includedFreeImageRefs || 0);
-  const additionalRefRate = Number(fixture.pricing.rates.additionalImageRefRate || 0);
-  const billableRefs = isRef2V ? Math.max(0, refCount - includedRefs) : 0;
-  const totalUsd = Number((duration * rate + billableRefs * additionalRefRate).toFixed(4));
-  let breakdown = `${duration}s x ${formatRate(rate)} @ ${res} (rates as of ${fixture.retrievalDate})`;
-  if (isRef2V && refCount > 0)
-    breakdown += ` + ${billableRefs} image ref${billableRefs === 1 ? "" : "s"} beyond ${includedRefs} free x ${formatUsd(additionalRefRate)}`;
-  return {
-    totalUsd,
-    breakdown,
-    provenance,
-    ...(excludedCharges.length > 0 ? { excludedCharges } : {}),
   };
 }
 

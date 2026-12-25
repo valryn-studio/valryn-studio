@@ -74,13 +74,11 @@ it("a second server leaves the job another server is running alone, and takes ov
   expect(job("up")).toEqual({ status: "running", error: null });
   expect(readQueueLease(db)?.pid).toBe(otherServer);
 
-  // The other server stopped renewing: this one recovers what it left, and Local is free to queue again.
+  // The other server stopped renewing: this one recovers what it left, and free Local work starts again.
   leaseFor(otherServer, Date.now() - LEASE_STALE_MS - 1);
   await worker.tick();
   expect(readQueueLease(db)?.pid).toBe(process.pid);
-  expect(job("up").status).toBe("failed");
-  expect(job("up").error).toContain("Local work is free: queue it again; an upscale picks up after its finished segments.");
-  expect(job("up").error).not.toContain("paid work");
+  expect(job("up")).toEqual({ status: "queued", error: "Valryn stopped while this job ran; it starts again." });
 });
 
 it("stops acting as the holder once its own lease is old enough for another server to take", () => {

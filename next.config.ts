@@ -18,8 +18,6 @@ const nextConfig: NextConfig = {
   // `server.js` with only the node_modules the server reaches. Every other
   // build stays the ordinary one that `next dev` and `next start` serve.
   output: process.env.VALRYN_STANDALONE === "1" ? "standalone" : undefined,
-  // HyperFrames' linter is loaded from node_modules as it ships, not bundled; its renderer runs in its own Node process.
-  serverExternalPackages: ["@hyperframes/lint"],
   // Upload routes stream multipart bodies directly to disk. Keep the limit
   // above the documented 1 GiB media ceiling for clients that still pass
   // through Next's request-size guard.

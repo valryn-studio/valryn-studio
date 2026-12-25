@@ -235,13 +235,13 @@ export async function queueShotVideo(opts: {
   prompt: string;
   batchCount: number;
   aspectRatio: string;
-  /** The tier on every provider: FAL's MiniMax H3 and FAL plugins take it too. */
+  /** The tier on every provider; a FAL plugin sends its own value for it. */
   videoQuality: string;
   generatorKind: GeneratorKind;
   attachedRefs: AttachedReference[];
   /** A speech clip of this shot to render against. */
   guideAudioId?: string | null;
-  /** A video workflow plugin id; null renders with the built-in model. */
+  /** A video workflow plugin id; null renders with the built-in model, which FAL does not have. */
   workflow?: string | null;
   /** MiniMax H3 with the Turbo LoRAs, or at full steps (false); omitted, the project's video_engine. Not on FAL. */
   turbo?: boolean;
@@ -278,7 +278,7 @@ export async function queueImage(opts: {
   batchCount: number;
   aspectRatio: string;
   imageQuality: string;
-  fal?: { quality: "low" | "medium" | "high"; resolution: "1080p" | "2K" };
+  fal?: { quality?: "low" | "medium" | "high"; resolution: "1080p" | "2K" };
   attachedRefs: AttachedReference[];
   /** Qwen Image 2.1 Turbo, or at full steps (false); omitted, the project's image_engine. Not on FAL. */
   turbo?: boolean;
@@ -302,7 +302,7 @@ export async function queueImage(opts: {
         `fal_quality`.
       */
       image_quality: opts.imageQuality,
-      ...(opts.fal ? { fal_quality: opts.fal.quality, fal_resolution: opts.fal.resolution } : {}),
+      ...(opts.fal ? { ...(opts.fal.quality ? { fal_quality: opts.fal.quality } : {}), fal_resolution: opts.fal.resolution } : {}),
       /*
         A fresh seed every time. A held seed quietly survived into unrelated
         generations, which made "why does this keep coming out the same" a bug

@@ -29,11 +29,6 @@
       "path": "index.html",
       "target": "index.html",
       "type": "hyperframes:composition"
-    },
-    {
-      "path": "assets/remote/natural-paper.png",
-      "target": "assets/remote/natural-paper.png",
-      "type": "hyperframes:asset"
     }
   ],
   "valryn": {

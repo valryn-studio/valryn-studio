@@ -7,36 +7,37 @@ import {
   workflowChoice,
 } from "../components/workspace/create-bar/video-workflows";
 
-const seedance = {
-  id: "seedance-2-5",
-  name: "Seedance 2.5",
+const kling = {
+  id: "kling-4-5",
+  name: "Kling 4.5",
   runtime: "fal" as const,
   conditioning: ["frames", "references"] as Array<"frames" | "references">,
 };
 
 describe("Create bar video workflow menu", () => {
-  it("offers each H3 generator, followed off FAL by its Turbo build", () => {
+  it("offers each H3 generator followed by its Turbo build, and neither on FAL", () => {
     expect(videoWorkflowOptions("local", []).map((o) => [o.name, o.generatorKind, !!o.turbo])).toEqual([
       ["MiniMax H3 Reference to Video", "references", false],
       ["MiniMax H3 Turbo Reference to Video", "references", true],
       ["MiniMax H3 Image to Video", "frames", false],
       ["MiniMax H3 Turbo Image to Video", "frames", true],
     ]);
-    expect(videoWorkflowOptions("fal", []).some((o) => o.turbo)).toBe(false);
+    // FAL has no H3: only its plugins.
+    expect(videoWorkflowOptions("fal", [])).toEqual([]);
   });
 
   it("selects the Turbo entry only for the built-in model", () => {
-    const options = videoWorkflowOptions("local", [{ ...seedance, runtime: "comfyui" as const }]);
+    const options = videoWorkflowOptions("local", [{ ...kling, runtime: "comfyui" as const }]);
     expect(selectedVideoWorkflow(options, { workflowId: null, generatorKind: "frames", turbo: true })?.key).toBe("h3:frames:turbo");
     expect(selectedVideoWorkflow(options, { workflowId: null, generatorKind: "frames", turbo: false })?.key).toBe("h3:frames");
-    expect(selectedVideoWorkflow(options, { workflowId: "seedance-2-5", generatorKind: "frames", turbo: true })?.turbo).toBeFalsy();
+    expect(selectedVideoWorkflow(options, { workflowId: "kling-4-5", generatorKind: "frames", turbo: true })?.turbo).toBeFalsy();
   });
 
   it("offers a plugin once per generator it has", () => {
-    const options = videoWorkflowOptions("fal", [seedance]);
-    expect(options.filter((o) => o.workflowId === "seedance-2-5").map((o) => [o.name, o.generatorKind])).toEqual([
-      ["Seedance 2.5 Reference to Video", "references"],
-      ["Seedance 2.5 Image to Video", "frames"],
+    const options = videoWorkflowOptions("fal", [kling]);
+    expect(options.filter((o) => o.workflowId === "kling-4-5").map((o) => [o.name, o.generatorKind])).toEqual([
+      ["Kling 4.5 Reference to Video", "references"],
+      ["Kling 4.5 Image to Video", "frames"],
     ]);
   });
 
@@ -74,25 +75,28 @@ describe("Create bar workflow choice", () => {
     isImageMode: false,
     provider: "fal",
     modelLabel: "Built-in",
-    videoWorkflows: [seedance],
+    videoWorkflows: [kling],
     imageWorkflows: [still],
     selectedWorkflowId: null,
     selectedImageWorkflowId: null,
     generatorKind: "frames" as const,
   };
 
-  it("renders video with the built-in model until a plugin is picked", () => {
-    const choice = workflowChoice(base);
-    expect(choice.activeWorkflow).toBeNull();
-    expect(choice.showMenu).toBe(true);
-    expect(choice.chipLabel).toBe(choice.selected?.name);
-    expect(choice.selected?.workflowId).toBeNull();
+  it("renders video with the built-in model until a plugin is picked, and on FAL, which has none, with its first plugin", () => {
+    const local = workflowChoice({ ...base, provider: "local", videoWorkflows: [{ ...kling, runtime: "comfyui" }] });
+    expect(local.activeWorkflow).toBeNull();
+    expect(local.chipLabel).toBe("MiniMax H3 Image to Video");
+    const onFal = workflowChoice({ ...base, videoWorkflows: [kling, { ...kling, id: "other", name: "Other" }] });
+    expect(onFal.activeWorkflow?.id).toBe("kling-4-5");
+    expect(onFal.selected?.workflowId).toBe("kling-4-5");
+    expect(onFal.chipLabel).toBe("Kling 4.5 Image to Video");
+    expect(workflowChoice({ ...base, videoWorkflows: [] }).activeWorkflow).toBeNull();
   });
 
   it("names the picked plugin for the generator showing", () => {
-    const choice = workflowChoice({ ...base, selectedWorkflowId: "seedance-2-5", generatorKind: "references" });
-    expect(choice.activeWorkflow?.id).toBe("seedance-2-5");
-    expect(choice.chipLabel).toBe("Seedance 2.5 Reference to Video");
+    const choice = workflowChoice({ ...base, selectedWorkflowId: "kling-4-5", generatorKind: "references" });
+    expect(choice.activeWorkflow?.id).toBe("kling-4-5");
+    expect(choice.chipLabel).toBe("Kling 4.5 Reference to Video");
   });
 
   it("offers stills a menu led by the built-in model, with Turbo off FAL", () => {
@@ -144,9 +148,7 @@ describe("Create bar workflow choice", () => {
   });
 
   it("ignores a plugin picked for another kind or provider", () => {
-    expect(
-      workflowChoice({ ...base, isVideoMode: false, isImageMode: false, selectedWorkflowId: "seedance-2-5" }).activeWorkflow,
-    ).toBeNull();
-    expect(workflowChoice({ ...base, selectedWorkflowId: "gone" }).activeWorkflow).toBeNull();
+    expect(workflowChoice({ ...base, isVideoMode: false, isImageMode: false, selectedWorkflowId: "kling-4-5" }).activeWorkflow).toBeNull();
+    expect(workflowChoice({ ...base, provider: "local", videoWorkflows: [], selectedWorkflowId: "gone" }).activeWorkflow).toBeNull();
   });
 });

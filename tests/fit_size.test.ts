@@ -10,6 +10,7 @@ import { probeVideoAsync } from "../src/server/media/probe";
 /* A delivery copy of an export: real FFmpeg on a disposable film, so the size limit is measured, not assumed. */
 const run = promisify(execFile);
 let root: string;
+const EXPORT_ID = crypto.randomUUID();
 
 beforeEach(async () => {
   root = await mkdtemp(join(tmpdir(), "valryn-fit-"));
@@ -38,7 +39,7 @@ beforeEach(async () => {
     "-shortest",
     join(root, "exports", "film.mp4"),
   ]);
-  await writeFile(join(root, "exports", "film.json"), JSON.stringify({ kind: "video", role: "export" }));
+  await writeFile(join(root, "exports", "film.json"), JSON.stringify({ id: EXPORT_ID, kind: "video", role: "export" }));
 }, 60_000);
 afterEach(() => rm(root, { recursive: true, force: true }));
 
@@ -53,6 +54,10 @@ test("a delivery copy lands under its size, scaled to its height, beside an unto
     role: "export",
     delivery: { source: "exports/film.mp4", target_mb: 1 },
   });
+  // Its own id: with the export's, the id would name neither file.
+  const { id } = JSON.parse(await readFile(join(root, "exports", "film-1MB.json"), "utf8"));
+  expect(id).toMatch(/^[0-9a-f-]{36}$/);
+  expect(id).not.toBe(EXPORT_ID);
   // The same target again never replaces the copy.
   await expect(fitExportToSize(root, "exports/film.mp4", { target_mb: 1 })).rejects.toThrow();
 }, 120_000);

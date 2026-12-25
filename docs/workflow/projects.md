@@ -1,65 +1,37 @@
 # Project folders and media
 
-What a project folder holds, and how Valryn reads and writes it. Index: [WORKFLOW.md](../../WORKFLOW.md).
+What a project folder holds, and how Valryn reads and writes it. The format is `src/server/project-fs/format.ts`, written into each project as JSON Schema in `.valryn/schema/`.
 
-## Registration
+## Folder
 
-- A project is a folder outside the install.
-- `data/valryn.db` keeps only its registration (`project_roots`); every page, the queue and the API read the folder.
-- Remove is `unregister_project`, which keeps the folder and works by id even when the folder is gone; Open project re-registers after validating `valryn.json`.
-- The Projects page's cards read counts and first take through `describe_project`, its list only each `valryn.json`; the workspace records each open with `mark_project_opened`.
+- A project is a folder outside the install. The database keeps only its registration; every page, the queue and the API read the folder. Removing a project unregisters it, even when its folder is gone.
+- Every entity has a UUID `id`. Ids may repeat across projects (a copied folder, an imported asset), so an op looks an id up in its own project only.
+- Paths inside an entity file are relative to its folder. Every write resolves inside the project root and refuses junctions and symlinks that lead out.
+- Problems inside the cut are warnings: the project still opens. Other problems block opening.
 
-## Format
+## Reading and writing
 
-- Format: `src/server/project-fs/format.ts`, written into each project as JSON Schema in `.valryn/schema/`: `valryn.json`, `script.md`, `look.md`, `characters/`, `locations/`, `objects/`, `scenes/NN-<name>/shots/NN-<name>/`, `cut/audio/`, `unassigned/`, `exports/`, `notes/`.
-- Every entity has a UUID `id`.
-- Paths inside an entity file (`favorite`, `conditioning`, `pinned_take`) are relative to its folder.
-- Every write resolves inside the project root and refuses junctions or symlinks leading out.
+- Reads scan the folder and are cached until the watcher or an app write reports a change.
+- The app writes only the fields that were edited. Reordering renumbers folders and rewrites every path into them, in entity files, `cut.json` and its undo history, in the same step.
+- Files are written whole or not at all: an existing file is replaced by rename (`project-fs/atomic-write.ts`, which retries Windows' rename refusals), a new one is linked into place and never replaces another. Remote downloads stream to a temporary file first, with size, timeout and redirect limits.
+- Saving `look.md` is refused (409) when it changed on disk since it was loaded. Valryn never adds the look to a prompt.
 
-## Reading and rewriting
+## Media
 
-- Reads scan the folder (JSON parsed once per change), cached until the watcher or an app write reports a change; open pages refresh.
-- UI writes change only the edited fields, validated; new entities get folders; deletes go to the OS Trash; reordering renumbers folders and rewrites root-relative paths into them, in entity files and in `cut.json` and its undo history.
-- Entity ids may repeat across projects (a copied folder, an imported asset): each op looks an id up in its own project only, and `validate_project` lists them as `shared_ids`, as information, not a problem.
-- Its problems inside the cut (what `resolveCut` reports as issues, the subtitle file's own) carry `severity: "warning"`: `open_project` opens the folder and returns them as `warnings`, and only the others block it.
-- Repeated identical watcher errors are recorded once as diagnostics.
-- Owner-file and sidecar writes go through `project-fs/atomic-write.ts`: a file rewritten in place is written beside itself and renamed over (retrying Windows rename refusals for about half a second); a new sidecar, share copy or export `.srt` is written beside its name and hard-linked into place (`createWholeSync`), so it appears whole or not at all and never replaces a file.
-- Either way the temp file is removed.
-- Remote downloads stream to sibling temp files with size, timeout and redirect limits, then rename.
+- Media belongs to the entity whose folder holds it. Add moves it in from `unassigned/`, Remove moves it back, Delete trashes it with its sidecar. A take the cut plays cannot be removed from its shot.
+- `cut/audio/` holds audio that runs across scenes. Adding unassigned audio to the cut files it there; owned audio stays put.
+- Valryn only adds files, under the next `<role>-NN` name, never reusing a number. Each gets a sidecar: how it was made, the byte-for-byte prompt, settings, seed, references with their hashes, cost and request id. A file without a sidecar is imported.
+- In a shot's `audio/`, a file without a music or effects role is speech.
+- A cutout or upscale is never a current take unless it is pinned. Selections are otherwise the favorite or pinned file, else the newest.
 
-## Media files
+## Archive and imported media
 
-- Media belongs to the entity whose folder holds it.
-- Add moves it in from `unassigned/`, Remove moves it back (`unassign_media` for videos and audio, a batch or none of it; `detach_image` for a still; 409 for a take an edit item plays, since an edit item finds its take in a shot), Delete trashes it with its sidecar.
-- `cut/audio/` (and subfolders) holds audio that runs across scenes; Add to cut, `assign_cut_audio` and adding a cue file unassigned audio there; owned audio stays put.
-- A move rewrites every path `cut.json` and its undo history name (takes, stills, backdrops, cues, layer clips) in the same step, or is refused while `cut.json` does not read.
-- Deleting a scene trashes its shots' takes and its cues; the confirmation counts them.
-- Valryn only adds files: media under the next `<role>-NN` name (one past the highest, never reused), then a sidecar (kind, role, job, provider, model, byte-for-byte prompt, settings (for MiniMax H3 and Qwen Image also the graph's sampler `steps`), seed, references with SHA-256, cost, request id).
-- A file without a sidecar is imported.
-- Archive media (`src/server/ops/archive.ts`, guide topic `archive`):
-  - The film agent downloads into `.valryn/downloads/` with its own tools.
-  - `import_media` (which fetches nothing) files it as `archive-NN` (origin `imported`) in an asset's `images/`/`videos/` or `unassigned/`, its sidecar `source` holding the page `url` and, as the page states them, `title`, `author`, `license`, `credit`, with `retrieved_at`.
-  - TIFF, GIF, BMP, AVIF and HEIC stills become JPEG.
-  - The download is then removed.
-- `probe_url` and `import_clip` (`media/video-page.ts`) read a video page with yt-dlp (`VALRYN_YTDLP`, `bundled/yt-dlp/` in the install, or PATH; the portable release carries it, `npm run setup:bundled` or `npm run fetch:ytdlp` fetches it), run without a shell, config, plugins or cookies: one stretch of at most `MAX_CLIP_S`, re-encoded to H.264/AAC up to `CLIP_HEIGHT`, with `published`, `in_s` and `out_s` in its `source`.
-- An address that is, or resolves to, this computer or a private network is refused before it runs.
-- `list_credits` walks what the film shows (picture items, layer clips, cues, and the files a `hyperframes` render in the cut read, from its sidecar `references`) in order of first appearance and returns each imported file's source, `credit_required` (false for public domain, CC0, "no known restrictions", Pexels, Pixabay, Unsplash; true for CC BY; else null, listed in `license_unknown`) and a credit line; files only a generated take references are `references_only`.
-- `import_asset` (`src/server/ops/lib/import.ts`) copies a character, location or object folder from another registered project, sidecars byte for byte, and a character's designed voice into `voices/` under a free name; the entity and the voice sidecar record `imported_from`, the source is only read, and an asset, name or folder already in the project refuses the copy.
-- A video sidecar's `prompt_mode` (`remove_bg`, `upscale`) keeps it from being a current take.
-- Audio in a shot's `audio/` without a music or SFX role is speech; in a scene's `audio/`, other audio.
+- The film agent downloads archive files with its own tools into `.valryn/downloads/`; `import_media` fetches nothing. It files them as `archive-NN` with their page, author, license and credit, and converts still formats the app cannot show to JPEG.
+- `import_clip` reads a video page with yt-dlp, run without a shell, config, plugins or cookies, for one bounded stretch. An address that is, or resolves to, this computer or a private network is refused first.
+- `list_credits` lists the source of every imported file the film shows, in order of appearance. An unrecognized license is reported as unknown, never as free of credit.
+- `import_asset` copies a character, location or object from another registered project, with its designed voice. The source is only read, and an asset, name or folder already in the project refuses the copy.
 
-## Selections
+## Files for the film agent
 
-- Selections change only by explicit action (UI or the agent editing the file): favorite still (else newest), pinned take (else newest, `currentTake()`), favorite speech (else newest, `currentSpeech()`), conditioning.
-
-## Guide files in the project
-
-- Opening a folder writes what is missing of `AGENTS.md` and the `valryn-film` skill, never overwriting, except a skill identical to a shipped version (hashes in `src/server/project-fs/skill-upgrade.ts`; add old hashes when a shipped file changes), which is replaced by the stub, and removes a `.mcp.json` still exactly as earlier versions wrote it.
-- It rewrites `.claude/settings.json`, `.claude/hooks/guard-valryn.mjs` and `.valryn/schema/` every time.
-- No CLAUDE.md is created.
-
-## Script and look
-
-- Script edits `script.md`; unsaved drafts survive tab switches, not reloads.
-- Saving `look.md` refuses (409) when the file changed on disk since load.
-- Valryn never adds the look to a prompt.
+- Opening a folder writes a missing `AGENTS.md` and `valryn-film` skill, and replaces one only when it is byte-for-byte a version Valryn shipped. When a shipped file changes, add its old hash (`skill-upgrade.ts`, `scaffold.ts`).
+- `.claude/settings.json`, the guard hook and `.valryn/schema/` are rewritten on every open. No CLAUDE.md is created.

@@ -23,7 +23,9 @@
   ],
   "valryn": {
     "offline": true,
-    "poster": null,
-    "remote": []
+    "poster": "poster.jpg",
+    "remote": [],
+    "preview": "preview.mp4",
+    "strip": "strip.jpg"
   }
 }

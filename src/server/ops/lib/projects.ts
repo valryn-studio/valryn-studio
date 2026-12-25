@@ -10,6 +10,7 @@ import {
   unregisterProjectRoot,
 } from "../../project-fs/registry";
 import { resolveProjectPath } from "../../project-fs/paths";
+import { once } from "../../project-fs/read-once";
 import { projectSchema } from "../../project-fs/format";
 import { parseProjectJson } from "../../project-fs/json";
 import { projectRecord, sharedIds } from "../../project-fs/model";
@@ -363,7 +364,7 @@ export async function cutSoundPaths(
 ): Promise<{ paths: Set<string>; timeline: Awaited<ReturnType<typeof resolveCut>> }> {
   let timeline: Awaited<ReturnType<typeof resolveCut>>;
   try {
-    timeline = await resolveCut(root, undefined, { all: true });
+    timeline = await once(`timeline:${root}`, () => resolveCut(root, undefined, { all: true }));
   } catch (error) {
     throw refused(`cut.json must read before ${purpose}: ${(error as Error).message}`);
   }
@@ -420,7 +421,7 @@ export async function takePlayedByEdit(
   for (const [index, item] of (cut.edit ?? []).entries()) {
     if (!("shot" in item && item.shot) && !("take" in item && item.take)) continue;
     const label = `edit item ${index + 1}`;
-    const { shot, take } = findTake(scan, item, label);
+    const { shot, take } = once(item, () => findTake(scan, item, label));
     if ("take" in item && item.take) {
       if (take.path === target) return label;
     } else if (
@@ -479,6 +480,10 @@ type ListedMedia = {
 
 /** Every media file of the project as list_media rows, and what each generated file was made from. */
 export function collectMedia(scan: ScannedProject) {
+  return once(scan, () => gatherMedia(scan));
+}
+
+function gatherMedia(scan: ScannedProject) {
   const rows: ListedMedia[] = [];
   // What each generated file was made from, so the sources of a file in use count as used.
   const sources = new Map<string, string[]>();
@@ -675,8 +680,10 @@ export function assetDependencies(scan: ScannedProject, asset: { path: string; d
 }
 
 /**
- * External dependents of a shot or scene folder (`folderPrefix`):
+ * External dependents of a shot, scene or asset folder (`folderPrefix`):
  * - media files outside `folderPrefix` made from files inside it
+ * - characters outside it whose face_source or voice is a file inside it, and
+ *   valryn.json when the narrator's voice is
  * - shots outside `shotIds` whose conditioning references files inside it
  * - explicit `cut.json` edit items, cues, layers, backdrops, or subtitles
  *   referencing any shot in `shotIds` or any file inside `folderPrefix`
@@ -705,6 +712,13 @@ export async function externalDependencies(
     }
   }
 
+  const voiceInside = (voice: unknown) => inside((voice as { reference_audio?: string } | null | undefined)?.reference_audio);
+  for (const character of scan.characters) {
+    if (character.path === folderPrefix) continue;
+    if (inside(character.data.face_source) || voiceInside(character.data.qwen_voice)) blocked.push(character.path);
+  }
+  if (voiceInside(scan.project?.narrator)) blocked.push("valryn.json");
+
   let cut: Awaited<ReturnType<typeof readCut>>["cut"] | null = null;
   try {
     const read = await readCut(root);
@@ -713,11 +727,20 @@ export async function externalDependencies(
     throw refused(`cut.json must read before ${purpose}: ${(error as Error).message}`);
   }
   if (cut) {
+    // An item names its take by path, id or file name.
+    const playsInside = (item: { shot?: string; take?: string }) => {
+      if ((item.shot && shotIds.has(item.shot)) || inside(item.take)) return true;
+      if (!item.take) return false;
+      try {
+        return inside(findTake(scan, item, "The item").take.path);
+      } catch {
+        return false;
+      }
+    };
     const mentionsCut =
       (cut.edit ?? []).some(
         (item) =>
-          ("shot" in item && item.shot && shotIds.has(item.shot)) ||
-          ("take" in item && inside(item.take)) ||
+          playsInside(item as { shot?: string; take?: string }) ||
           ("image" in item && inside(item.image)) ||
           ("backdrop" in item && item.backdrop && "image" in item.backdrop && inside(item.backdrop.image)),
       ) ||

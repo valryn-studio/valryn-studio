@@ -49,7 +49,7 @@ describe("image destination", () => {
     ).not.toThrow();
     expect(() =>
       validateWorkerDispatch("video_generate", { mode: "Ref2VA", routing: fal("minimax/h3/reference-to-video") }, "fal"),
-    ).not.toThrow();
+    ).toThrow(/only with a workflow plugin/);
     expect(() => validateWorkerDispatch("video_generate", { mode: "Ref2VA" }, "fal")).toThrow(/no routing/);
   });
 

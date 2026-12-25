@@ -133,6 +133,11 @@ async function addReferenceIssues(scan: ScannedProject, issues: ProjectIssue[]):
       issues.push({ path: file, pointer, message: `Missing or unsafe media: ${selected}` });
     }
   };
+  /** A conditioning file is named from the shot's folder or, as intake reads it too, from the project's. */
+  const conditioned = async (shot: string, selected: string, file: string, pointer: string) => {
+    const fromProject = await resolveProjectPath(scan.root, selected).catch(() => null);
+    if (!fromProject) await exists(shot, selected, file, pointer);
+  };
   for (const entity of [...scan.characters, ...scan.locations, ...scan.objects]) {
     if (entity.data.favorite)
       await exists(entity.path, entity.data.favorite, `${entity.path}/${entity.path.split("/")[0].slice(0, -1)}.json`, "/favorite");
@@ -143,8 +148,8 @@ async function addReferenceIssues(scan: ScannedProject, issues: ProjectIssue[]):
       if (shot.data.pinned_take) await exists(shot.path, shot.data.pinned_take, file, "/pinned_take");
       const conditioning = shot.data.conditioning;
       if (conditioning?.mode === "start" || conditioning?.mode === "start_end") {
-        await exists(shot.path, conditioning.start, file, "/conditioning/start");
-        if (conditioning.mode === "start_end") await exists(shot.path, conditioning.end, file, "/conditioning/end");
+        await conditioned(shot.path, conditioning.start, file, "/conditioning/start");
+        if (conditioning.mode === "start_end") await conditioned(shot.path, conditioning.end, file, "/conditioning/end");
       }
       for (const [kind, names] of Object.entries(shot.data.cast ?? {})) {
         for (const name of names) {

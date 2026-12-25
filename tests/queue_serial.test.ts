@@ -13,6 +13,7 @@ const { createScene } = await import("../src/server/project/scenes");
 const { createShot } = await import("../src/server/project/shots");
 const { listProjectVideos } = await import("../src/server/project/media-library");
 const { MEDIA_ROOT } = await import("../src/server/media/paths");
+const { ComfyTimeoutError } = await import("../src/server/comfy/client");
 let worker: any;
 let P: string;
 /** A provider output staged in the app media directory, as the worker leaves it before landing. */
@@ -175,7 +176,43 @@ it("fails a local job once ComfyUI stays unreachable for a minute, but rides out
   up = false;
   await vi.advanceTimersByTimeAsync(70_000);
   expect(outcome).toBeInstanceOf(Error);
-  expect((outcome as Error).message).toMatch(/ComfyUI stopped responding for 60s/);
+  expect((outcome as Error).message).toMatch(/ComfyUI could not be reached for 60s/);
+});
+
+it("waits for a local ComfyUI that is too busy to answer, and collects what it finishes", async () => {
+  vi.useFakeTimers();
+  let busy = true;
+  const outputs = { "70": { images: [{ filename: "clip.mp4" }] } };
+  const client = {
+    openProgressSocket: () => {
+      throw new Error("no socket");
+    },
+    getHistory: async () => {
+      if (busy) throw new ComfyTimeoutError("ComfyUI request to /history/remote-j timed out");
+      return { "remote-j": { status: { status_str: "success", completed: true }, outputs } };
+    },
+    hasQueuedPrompt: async () => true,
+    cancelPrompt: async () => {},
+  };
+  const completion = (worker as any).awaitCompletion(insert("running"), client, "remote-j", "client-j", db);
+  let outcome: unknown = "pending";
+  completion.then(
+    (value: unknown) => {
+      outcome = value;
+    },
+    (error: Error) => {
+      outcome = error;
+    },
+  );
+
+  await vi.advanceTimersByTimeAsync(10 * 60_000);
+  expect(outcome).toBe("pending");
+  expect(worker.getBackendState()).toMatchObject({ available: false, reason: expect.stringMatching(/busy/) });
+
+  busy = false;
+  await vi.advanceTimersByTimeAsync(5_000);
+  expect(outcome).toEqual(outputs);
+  expect(worker.getBackendState().available).toBe(true);
 });
 
 it("keeps the same global worker across module reload during a pending tick", async () => {
@@ -367,12 +404,39 @@ it("collects Modal speech that was running when the app stopped, instead of fail
   expect(stored).toHaveBeenCalledOnce();
   expect(modal.release).toHaveBeenCalledWith("j");
 });
-it("still fails a local utility job interrupted by a restart, which cannot be collected", async () => {
-  insert("running", "video_upscale");
-  const client = vi.spyOn(worker, "getClient");
+it("starts a local utility job again after a restart, once, and fails it at a second one", async () => {
+  insert("running", "assemble");
+  const cancelPrompt = vi.fn(async () => {});
+  vi.spyOn(worker, "getClient").mockReturnValue({ cancelPrompt, hasQueuedPrompt: async () => false, getSystemStats: async () => ({}) });
+  // The process stops again while the second run is going: the row stays running.
+  const dispatch = vi.spyOn(worker, "processAssembleJob").mockImplementation(async () => {
+    db.prepare("UPDATE jobs SET status = 'running', error = NULL WHERE id = 'j'").run();
+  });
+  await worker.tick();
+  expect(db.prepare("SELECT status, remote_id, started_at, progress, finished_at FROM jobs WHERE id='j'").get()).toEqual({
+    status: "queued",
+    remote_id: null,
+    started_at: null,
+    progress: 0,
+    finished_at: null,
+  });
+  expect(cancelPrompt).toHaveBeenCalledWith("remote-j");
+  await worker.tick();
+  expect(dispatch).toHaveBeenCalledOnce();
+  expect(status()).toBe("running");
+  worker.stopPolling();
+  worker = new JobQueueWorker(false);
   await worker.tick();
   expect(status()).toBe("failed");
-  expect(client).not.toHaveBeenCalled();
+  expect((db.prepare("SELECT error FROM jobs WHERE id='j'").get() as any).error).toMatch(/stopped twice/);
+});
+it("never starts an interrupted paid utility job again by itself", async () => {
+  insert("running", "video_upscale");
+  db.prepare("UPDATE backends SET kind='modal', url='https://ws--valryn-studio-job-control.modal.run'").run();
+  const dispatch = vi.spyOn(worker, "processJob").mockResolvedValue(undefined);
+  await worker.tick();
+  expect(status()).toBe("failed");
+  expect(dispatch).not.toHaveBeenCalled();
 });
 it("releases Modal output copies only after a recovered job is stored locally", async () => {
   insert("running");
@@ -683,7 +747,7 @@ it("starts a motion snapshot while the files lane is busy with other work", asyn
   await lanes.whenIdle();
 });
 
-it("leaves another lane's running job alone: only its own lane recovers or fails it", async () => {
+it("leaves another lane's running job alone: only its own lane recovers, starts again or fails it", async () => {
   const lanes = JobQueueWorker.withLanes(false) as any;
   const lane = (name: string) => lanes.lanes.find((entry: any) => entry.lane === name);
   insert("running", "video_upscale");
@@ -691,7 +755,7 @@ it("leaves another lane's running job alone: only its own lane recovers or fails
   for (const name of ["files", "fal", "modal"]) await lane(name).tick();
   expect(status()).toBe("running");
   await lane("local").tick();
-  expect(status()).toBe("failed");
+  expect(status()).toBe("queued");
 });
 
 it("cancels a job through the lane that runs it, and publishes lane events to the server worker's subscribers", async () => {

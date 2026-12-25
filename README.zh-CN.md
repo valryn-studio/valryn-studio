@@ -50,7 +50,7 @@
 
 ## 快速开始
 
-1. **Windows：** 解压[最新发行版](https://github.com/valryn-studio/valryn-studio/releases/latest)，运行 `start.bat`。**从源码运行**（Node.js 22+、FFmpeg）：
+1. **Windows：** 解压[最新发行版](https://github.com/valryn-studio/valryn-studio/releases/latest)，运行 `start.bat`。**从源码运行**（Node.js 22.19+、FFmpeg）：
    ```
    git clone https://github.com/valryn-studio/valryn-studio.git
    cd valryn-studio
@@ -83,11 +83,11 @@
 | 本机 ComfyUI | 你的 NVIDIA 显卡 | **免费** | Qwen Image 2.1 | MiniMax H3 | RTX 30 系及以上，12 GB 显存；[配置要求](docs/LOCAL.md#system-requirements-local-comfyui) |
 | [RunningHub](https://www.runninghub.ai) | 托管 ComfyUI | **约 1¢/秒** | Qwen Image 2.1 | MiniMax H3 | API 密钥；仅限图像、视频和配音 |
 | [Modal](https://modal.com) | 你自己的云端 GPU | **约 3¢/秒** | Qwen Image 2.1 | MiniMax H3 | Modal 账号（每月 $30 免费额度）；[设置](modal/README.md) |
-| [FAL.AI](https://fal.ai) | FAL 云端 | **6¢/秒** | GPT Image 2.6 | MiniMax H3、Seedance 2.5 | API 密钥；无需显卡和下载 |
+| [FAL.AI](https://fal.ai) | FAL 云端 | **8–10¢/秒** | GPT Image 2.6、Nano Banana 3 | HappyWan、Kling 4.5、Muse Video 2 | API 密钥；无需显卡和下载 |
 
 上手最快的是 FAL：不用显卡，不用下载，只要一个密钥。[价格与速度 →](https://valrynstudio.com/zh/open-source/providers/)
 
-> **模型许可。** Valryn 采用 Apache-2.0，但它调用的模型各有各的许可。MiniMax H3 的许可不适用于美国、欧盟、英国和韩国，模型和生成的内容都受此限制（在 FAL.AI 上标为可商用）。Breeze TTS 2 和 YuE2 仅限非商用，默认音乐模型 ACE Music v1 Flash 有自己的社区许可，Qwen Image 2.1 为研究许可。人脸修整所用的模型也仅限非商用。片子用到的每个模型，都请先读它的许可：[模型许可](docs/LOCAL.md#model-licences)。
+> **模型许可。** Valryn 采用 Apache-2.0，但它调用的模型各有各的许可。MiniMax H3 的许可不适用于美国、欧盟、英国和韩国，模型和生成的内容都受此限制。Breeze TTS 2 和 YuE2 仅限非商用，默认音乐模型 ACE Music v1 Flash 有自己的社区许可，Qwen Image 2.1 为研究许可。人脸修整所用的模型也仅限非商用。片子用到的每个模型，都请先读它的许可：[模型许可](docs/LOCAL.md#model-licences)。
 
 ## 文档与社区
 

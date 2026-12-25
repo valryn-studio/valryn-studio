@@ -1,4 +1,5 @@
 import { execFile } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { copyFileSync } from "node:fs";
 import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
 import os from "node:os";
@@ -208,6 +209,8 @@ export async function fitExportToSize(
     .catch(() => ({}));
   createJsonSync(await resolveNewProjectPath(root, sidecarRel), {
     ...original,
+    // Its own id: one shared with the export would name neither file.
+    id: randomUUID(),
     created_at: new Date().toISOString(),
     delivery: {
       source: relative,

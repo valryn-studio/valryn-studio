@@ -120,7 +120,7 @@ export function ExportDialog({
       label: previewFrame ? (
         <span className="block leading-tight">
           {t("export.preview")}
-          <span className="block font-mono text-2xs opacity-70">
+          <span className="block font-mono text-2xs opacity-85">
             {previewFrame.width}×{previewFrame.height}
           </span>
         </span>
@@ -133,7 +133,7 @@ export function ExportDialog({
       label: (
         <span className="block leading-tight">
           {SIZE_LABELS[target.target]}
-          <span className="block font-mono text-2xs opacity-70">
+          <span className="block font-mono text-2xs opacity-85">
             {target.width}×{target.height}
           </span>
         </span>

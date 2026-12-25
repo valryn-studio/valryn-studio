@@ -43,6 +43,12 @@ import { processAssembleJob, processMediaJob } from "./run-local";
 import { cancelModalCall, findInterruptedModalCall, recoverModalRun, retryPendingReleases, runDurableModalJob } from "./run-modal";
 import { cancelRunningHubTask, recoverRunningHubRun, runRunningHubJob } from "./run-runninghub";
 
+/** Whether a restart already started this job again; its result, once it finishes, takes the mark's place. */
+function wasInterrupted(db: Database.Database, id: string): boolean {
+  const row = db.prepare("SELECT result_json FROM jobs WHERE id = ?").get(id) as { result_json: string | null } | undefined;
+  return !!row?.result_json && JSON.parse(row.result_json).interrupted === true;
+}
+
 const JOB_COLUMNS = `id, project_id, backend_id, type, status, params_json,
    remote_id, progress, error, created_at, started_at, finished_at,
    wake_ms, exec_ms`;
@@ -789,18 +795,29 @@ export class JobQueueWorker implements WorkerContext {
 
       /*
         What ComfyUI or a durable Modal call rendered (stills, takes, speech,
-        music, sound) is collected below. An interrupted local tool needs an
-        explicit retry. A canceled job of any type still owes its backend the
+        music, sound) is collected below. Work on this machine is free, so it
+        starts again, once: a job that was running at two stops in a row may be
+        what stops Valryn. A canceled job of any type still owes its backend the
         cancel, so it goes on: left here it would hold its remote id, and the
         queue behind it, for good.
       */
       const collectable = ["image_generate", "video_generate", "audio_tts", "audio_generate"].includes(job.type);
       if (!collectable && job.status !== "canceled") {
+        if (jobProvider === "local" && !wasInterrupted(db, job.id)) {
+          // Its own ComfyUI prompt may still run there; the job queues another.
+          if (backend && job.remote_id)
+            await this.getClient(backend, db)
+              .cancelPrompt(job.remote_id)
+              .catch(() => undefined);
+          db.prepare("UPDATE jobs SET result_json = ? WHERE id = ?").run(JSON.stringify({ interrupted: true }), job.id);
+          this.requeue(db, job, "Valryn stopped while this job ran; it starts again.");
+          continue;
+        }
         this.failJob(
           db,
           job,
           jobProvider === "local"
-            ? `Valryn stopped while this job ran, so its result cannot be collected. Local work is free: queue it again${job.type === "video_upscale" ? "; an upscale picks up after its finished segments" : ""}.`
+            ? `Valryn stopped twice while this job ran, so it was not started a third time. Local work is free: queue it again${job.type === "video_upscale" ? "; an upscale picks up after its finished segments" : ""}.`
             : "The app restarted during this job. Its result cannot be recovered automatically; check the provider before retrying paid work.",
         );
         continue;

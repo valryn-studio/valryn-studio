@@ -1,21 +1,7 @@
 import type Database from "better-sqlite3";
 import { type ImageQuality, isH3VideoQuality, RENDER_PRESETS, resolveImageDimensions, STORYBOARD_IMAGE_QUALITY } from "../../../media/dims";
-import {
-  estimateFalAudioCost,
-  estimateFalImageCost,
-  estimateFalTtsCost,
-  estimateFalVideoCost,
-  resolveFalImageResolution,
-  resolveFalVideoResolution,
-} from "../../../providers/fal-cost";
-import {
-  FAL_ENDPOINTS,
-  HUNYUAN_FOLEY_MODEL,
-  type MusicEngine,
-  musicModelId,
-  type SpeechEngine,
-  speechModelId,
-} from "../../../providers/fixtures";
+import { estimateFalAudioCost, estimateFalImageCost, estimateFalTtsCost, resolveFalImageResolution } from "../../../providers/fal-cost";
+import { HUNYUAN_FOLEY_MODEL, type MusicEngine, musicModelId, type SpeechEngine, speechModelId } from "../../../providers/fixtures";
 import { estimateFromHistory, measuredOn, type MeasuredProvider } from "../../cost";
 import { getDb } from "../../db/connection";
 import {
@@ -23,7 +9,6 @@ import {
   findFolderAsset,
   findFolderShot,
   folderCastStills,
-  folderConditioning,
   folderProjectRecord,
   type FolderShot,
 } from "../../project-fs/folder-inputs";
@@ -31,7 +16,15 @@ import type { CharacterFile, QwenVoice } from "../../project-fs/format";
 import { getRememberedProvider, refuseMusicEngineOn, refuseTurbo, resolveGenerationRouting } from "../../providers/routing";
 import { falSpeechCost, folderGuideSpeech, guidedTakeSeconds } from "../../queue/intake";
 import { resolveVoice } from "../../voices/resolve";
-import { estimateFalWorkflowCost, getWorkflowPlugin, type WorkflowPlugin } from "../../workflows/plugins";
+import {
+  estimateFalStillWorkflowCost,
+  estimateFalWorkflowCost,
+  falWorkflowResolution,
+  getWorkflowPlugin,
+  refuseFalVideoWithoutWorkflow,
+  requireWorkflowPlugin,
+  type WorkflowPlugin,
+} from "../../workflows/plugins";
 import { round } from "./batch";
 import { folderContext, type FolderContext } from "./context";
 import { refuseSpeechEngineOn, turboFor } from "./engines";
@@ -70,12 +63,11 @@ export function priced(provider: string, fal: () => number | null): number | nul
 
 export function videoEstimate(provider: string, ctx: FolderContext, found: FolderShot, count: number, turbo?: boolean): number | null {
   const record = folderProjectRecord(ctx.scan);
-  const conditioning = folderConditioning(ctx.scan, found);
   // H3 refuses a tier above its native canvas, so it has no price.
-  if (!isH3VideoQuality(record.video_quality, provider)) return null;
+  if (!isH3VideoQuality(record.video_quality)) return null;
   if (measuredOn(provider)) {
     // A take its speech guides is priced as intake reserves it: lengthened to the speech, for `count` takes.
-    const guide = folderGuideSpeech(ctx.scan, found, ctx.db, { provider });
+    const guide = folderGuideSpeech(ctx.scan, found, ctx.db);
     const duration_s = guide?.duration_s ? guidedTakeSeconds(found.shot.data.duration_s, guide.duration_s) : undefined;
     const { inputs } = buildFolderShotInputs(ctx.scan, found, duration_s ? { duration_s } : {}, ctx.db);
     const routing = resolveGenerationRouting({ kind: "video", provider, turbo }, ctx.db);
@@ -88,20 +80,25 @@ export function videoEstimate(provider: string, ctx: FolderContext, found: Folde
     }).totalUsd;
     return one === null ? null : round(one * count);
   }
-  const modelId =
-    conditioning.mode === "Ref2VA"
-      ? FAL_ENDPOINTS.videoReference
-      : conditioning.mode === "T2VA"
-        ? FAL_ENDPOINTS.videoText
-        : FAL_ENDPOINTS.videoFrames;
+  // Local is free. FAL has no built-in video model, so it is refused before it is priced.
+  return provider === "local" ? 0 : null;
+}
+
+/** What `count` stills cost: a FAL plugin's own price, else GPT Image's on FAL; $0 on Local, unknown elsewhere until measured. */
+export function stillEstimate(
+  provider: string,
+  plugin: WorkflowPlugin | null,
+  request: { resolution: string; quality: string; aspectRatio: string; referenceCount: number },
+  count: number,
+): number | null {
   return priced(provider, () => {
-    const one = estimateFalVideoCost({
-      modelId,
-      durationS: found.shot.data.duration_s,
-      resolution: resolveFalVideoResolution(record.video_quality),
-      referenceCount: conditioning.assets.length + conditioning.files.filter((file) => file.kind === "image").length,
-    }).totalUsd;
-    return one === null ? null : round(one * count);
+    if (plugin) {
+      if (plugin.runtime.type !== "fal") return null;
+      const one = estimateFalStillWorkflowCost(plugin.runtime.pricing, falWorkflowResolution(plugin, request.resolution)).totalUsd;
+      return one === null ? null : round(one * count);
+    }
+    const one = estimateFalImageCost(request).totalUsd;
+    return one === null ? null : one * count;
   });
 }
 
@@ -151,7 +148,7 @@ export async function estimateWork(
     videos?: string[];
     /** The videos' tier for this estimate; omitted uses quality's preset or valryn.json's. */
     video_quality?: string;
-    /** A video workflow plugin id: price the videos as it renders them. */
+    /** A workflow plugin id: a video one prices the videos, a still one the images and storyboards. */
     workflow?: string;
     /** Price the videos as MiniMax H3 Turbo and the stills as Qwen Image Turbo render them. */
     turbo?: boolean;
@@ -175,6 +172,12 @@ export async function estimateWork(
   const record = folderProjectRecord(ctx.scan);
   const count = Math.max(1, Math.min(4, Math.trunc(input.count ?? 1)));
   const items: Array<{ kind: string; target: string; estimate_usd: number | null; provider?: string }> = [];
+  const kind = input.workflow ? (getWorkflowPlugin(input.workflow)?.kind ?? "video") : null;
+  const plugin = input.workflow ? requireWorkflowPlugin(input.workflow, kind!, provider) : null;
+  const videoPlugin = plugin?.kind === "video" ? plugin : null;
+  const stillPlugin = plugin?.kind === "image" ? plugin : null;
+  refuseTurbo(input.turbo, provider, plugin?.id);
+  if (input.videos?.length && provider === "fal" && !videoPlugin) refuseFalVideoWithoutWorkflow();
   const musicEngine = input.music_engine ?? ctx.scan.project?.music_engine;
   if (input.music_duration_s !== undefined) refuseMusicEngineOn(provider, musicEngine, !input.music_engine);
   for (const kind of ["music", "sfx"] as const) {
@@ -197,20 +200,26 @@ export async function estimateWork(
     items.push({
       kind: "image",
       target,
-      estimate_usd: priced(provider, () => {
-        const one = estimateFalImageCost({
+      estimate_usd: stillEstimate(
+        provider,
+        stillPlugin,
+        {
           resolution: resolveFalImageResolution(record.image_quality),
           quality: preset?.fal_image_quality ?? "low",
           aspectRatio,
-        }).totalUsd;
-        return one === null ? null : one * count;
-      }),
+          referenceCount: 0,
+        },
+        count,
+      ),
     });
     if (measuredOn(provider)) {
       const dims = resolveImageDimensions(aspectRatio, record.image_quality);
       const one = estimateFromHistory(db, provider, "image_generate", {
         ...dims,
-        routing: resolveGenerationRouting({ kind: "image", provider, turbo: turboFor(ctx, "image", input.turbo, provider) }, db),
+        routing: resolveGenerationRouting(
+          { kind: "image", provider, workflow: stillPlugin?.id, turbo: turboFor(ctx, "image", input.turbo, provider, stillPlugin?.id) },
+          db,
+        ),
         reference_images: [],
       }).totalUsd;
       items[items.length - 1].estimate_usd = one === null ? null : round(one * count);
@@ -223,21 +232,26 @@ export async function estimateWork(
     items.push({
       kind: "storyboard",
       target,
-      estimate_usd: priced(provider, () => {
-        const one = estimateFalImageCost({
+      estimate_usd: stillEstimate(
+        provider,
+        stillPlugin,
+        {
           resolution: resolveFalImageResolution(resolution),
           quality: "medium",
           aspectRatio: record.aspect_ratio,
           referenceCount: refCount,
-        }).totalUsd;
-        return one === null ? null : one * count;
-      }),
+        },
+        count,
+      ),
     });
     if (measuredOn(provider)) {
       const dims = resolveImageDimensions(record.aspect_ratio, resolution);
       const one = estimateFromHistory(db, provider, "image_generate", {
         ...dims,
-        routing: resolveGenerationRouting({ kind: "image", provider, turbo: turboFor(ctx, "image", input.turbo, provider) }, db),
+        routing: resolveGenerationRouting(
+          { kind: "image", provider, workflow: stillPlugin?.id, turbo: turboFor(ctx, "image", input.turbo, provider, stillPlugin?.id) },
+          db,
+        ),
         reference_images: Array(refCount).fill(null),
       }).totalUsd;
       items[items.length - 1].estimate_usd = one === null ? null : round(one * count);
@@ -260,11 +274,7 @@ export async function estimateWork(
         : priced(provider, () => falLinePrice(ctx.projectId, text, voice)),
     });
   }
-  const plugin = input.workflow ? getWorkflowPlugin(input.workflow) : null;
-  if (input.workflow && !plugin)
-    throw Object.assign(new Error(`No valid workflow plugin '${input.workflow}'; get_studio_status lists them.`), { status: 404 });
-  refuseTurbo(input.turbo, provider, plugin?.id);
-  const videoTurbo = input.videos?.length ? turboFor(ctx, "video", input.turbo, provider, plugin?.id) : false;
+  const videoTurbo = input.videos?.length ? turboFor(ctx, "video", input.turbo, provider, videoPlugin?.id) : false;
   for (const target of input.videos ?? []) {
     const found = findFolderShot(ctx.scan, target);
     // A shot that is not there has no price; a null would read as a price unknown.
@@ -275,7 +285,9 @@ export async function estimateWork(
     items.push({
       kind: "video",
       target,
-      estimate_usd: plugin ? workflowEstimate(plugin, provider, ctx, found, count) : videoEstimate(provider, ctx, found, count, videoTurbo),
+      estimate_usd: videoPlugin
+        ? workflowEstimate(videoPlugin, provider, ctx, found, count)
+        : videoEstimate(provider, ctx, found, count, videoTurbo),
     });
   }
   const unknown = items.some((item) => item.estimate_usd === null);

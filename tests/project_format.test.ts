@@ -3,7 +3,7 @@ import { mkdtemp, mkdir, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { projectJsonSchemas, projectSchema, shotSchema, sidecarSchema } from "../src/server/project-fs/format";
-import { resolveNewProjectPath, resolveProjectPath } from "../src/server/project-fs/paths";
+import { projectPathResolver, resolveNewProjectPath, resolveNewProjectPathSync, resolveProjectPath } from "../src/server/project-fs/paths";
 
 const roots: string[] = [];
 afterEach(async () => {
@@ -64,6 +64,17 @@ test.skipIf(process.platform !== "win32")("path resolver refuses junction escape
 
   await expect(resolveProjectPath(root, "scenes/escape/secret.json")).rejects.toThrow("leaves project");
   await expect(resolveNewProjectPath(root, "scenes/escape/new.json")).rejects.toThrow("leaves project");
+  // A link whose target is gone would be followed the moment something is written there.
+  const gone = join(outside, "gone");
+  await mkdir(gone);
+  await symlink(gone, join(root, "scenes", "dangling"), "junction");
+  await rm(gone, { recursive: true });
+  await expect(resolveNewProjectPath(root, "scenes/dangling/new.json")).rejects.toThrow("leaves project");
+  expect(() => resolveNewProjectPathSync(root, "scenes/dangling/new.json")).toThrow("leaves project");
+  expect(await resolveNewProjectPath(root, "scenes/not-yet/new.json")).toContain("not-yet");
+  const many = projectPathResolver(root);
+  await expect(many("scenes/escape/secret.json")).rejects.toThrow("leaves project");
+  await expect(many("../outside/secret.json")).rejects.toThrow("traversal");
   await expect(resolveProjectPath(root, "../outside/secret.json")).rejects.toThrow("traversal");
 });
 
@@ -78,6 +89,7 @@ test("path resolver refuses a root path replaced by a junction", async () => {
   await rm(root, { recursive: true });
   await symlink(outside, root, "junction");
   await expect(resolveProjectPath(root, "secret.json")).rejects.toThrow("moved or changed");
+  await expect(projectPathResolver(root)("secret.json")).rejects.toThrow("moved or changed");
   await expect(resolveNewProjectPath(root, "new.json")).rejects.toThrow("moved or changed");
 });
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { execFileSync } from "child_process";
+import { execFileSync, spawnSync } from "child_process";
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync, readFileSync, existsSync } from "fs";
 import os from "os";
 import path from "path";
@@ -92,7 +92,32 @@ describe("the production launcher's freshness check", () => {
   });
 });
 
+describe("the server's log", () => {
+  it("keeps the exit code and the last errors of a server that stopped by itself", () => {
+    const dir = fakeInstall();
+    try {
+      const bin = path.join(dir, "node_modules", "next", "dist", "bin");
+      mkdirSync(bin, { recursive: true });
+      writeFileSync(path.join(bin, "next"), "console.error('FATAL: out of memory'); process.exitCode = 3;\n");
+      const run = spawnSync(process.execPath, [path.join(dir, "scripts", "prod.mjs"), "start"], { cwd: dir, encoding: "utf8" });
+      expect(run.status).toBe(3);
+      expect(run.stderr).toContain("FATAL: out of memory");
+      const log = readFileSync(path.join(dir, "data", "logs", "server.log"), "utf8");
+      expect(log).toMatch(/started, process \d+/);
+      expect(log).toMatch(/stopped by itself or by another program \(exit code 3\); last errors:\nFATAL: out of memory/);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
 describe("the launchers", () => {
+  it("hold the window open once the server stops, so its last lines can be read", () => {
+    // Source assertion: a console window cannot be observed from a test.
+    for (const file of ["start.bat", "scripts/release/start.bat"])
+      expect(readFileSync(path.join(ROOT, file), "utf8").trimEnd()).toMatch(/\r?\npause$/);
+  });
+
   /*
     Source assertions: both failures are invisible on a development machine,
     which has `tsx` installed and git present. They only appear on a user's
@@ -129,6 +154,7 @@ describe("the launchers", () => {
     const files = [
       "start.bat",
       "release.bat",
+      "backup.bat",
       "scripts/launch-prepare.bat",
       "scripts/open-when-ready.bat",
       "scripts/release/start.bat",

@@ -4,7 +4,7 @@ import type Database from "better-sqlite3";
 import type { WeightNeed } from "../models/required";
 import { getSetting, setSetting } from "../db/accessors/settings";
 import { estimateFromHistory, measuredOn } from "../cost";
-import { estimateFalImageCost, estimateFalVideoCost, resolveFalImageResolution, resolveFalVideoResolution } from "../../providers/fal-cost";
+import { estimateFalImageCost, resolveFalImageResolution } from "../../providers/fal-cost";
 
 /*
   Each project's budget: a cap on the known spend of that project's work since
@@ -57,13 +57,6 @@ export function jobEstimate(type: string, params: any, db?: Database.Database): 
       resolution: params.resolution ?? resolveFalImageResolution(params.quality),
       quality: params.fal_quality ?? "low",
       aspectRatio: params.aspect_ratio,
-      referenceCount: params.reference_images?.length ?? 0,
-    }).totalUsd;
-  if (type === "video_generate")
-    return estimateFalVideoCost({
-      modelId: params.routing.model_id,
-      durationS: params.duration_s,
-      resolution: params.resolution ?? resolveFalVideoResolution(params.quality),
       referenceCount: params.reference_images?.length ?? 0,
     }).totalUsd;
   return null;

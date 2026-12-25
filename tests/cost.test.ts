@@ -36,13 +36,7 @@ import {
   SCALEDOWN_WINDOW_S,
 } from "../src/server/cost";
 import { formatUsd } from "../src/providers/money";
-import {
-  estimateFalImageCost,
-  estimateFalVideoCost,
-  resolveFalVideoResolution,
-  falH3ResolutionParam,
-  resolveFalImageResolution,
-} from "../src/providers/fal-cost";
+import { estimateFalImageCost, resolveFalImageResolution } from "../src/providers/fal-cost";
 
 /**
  * Cost is three log lines, not a screen.
@@ -289,7 +283,7 @@ describe("cost lines", () => {
       worker.currentJobBilled = false;
       worker.currentJobFalCost = {
         usd: 0.3,
-        details: "minimax/h3/reference-to-video (5.0s @ $0.060/s (768P))",
+        details: "alibaba/happy-wan/image-to-video (5s x $0.06/s)",
       };
       const falJob = { id: "fal-job-1", type: "video_generate", project_id: "p1", params_json: JSON.stringify({ duration_s: 4.8 }) } as any;
       const db = new Database(":memory:");
@@ -307,7 +301,7 @@ describe("cost lines", () => {
       // FAL bills whole seconds: a 4.8s clip is billed as 5.
       expect(entry.cost).toMatchObject({ system: "fal", kind: "video", status: "done", usd: 0.3, job_id: "fal-job-1" });
       expect(entry.message).toBe("Video · $0.300 · 5s clip · $0.060/s");
-      expect(entry.detail).toMatch(/^FAL\.AI minimax\/h3\/reference-to-video.* · fal-job-1$/);
+      expect(entry.detail).toMatch(/^FAL\.AI alibaba\/happy-wan\/image-to-video.* · fal-job-1$/);
     });
   });
 
@@ -343,78 +337,12 @@ describe("cost lines", () => {
       expect(multiRef.provenance.verified).toBe(false);
     });
 
-    it("prices MiniMax H3 Reference-to-Video at verified 768p and 2K duration rates, with free and additional reference accounting", () => {
-      const ref768 = estimateFalVideoCost({
-        modelId: "minimax/h3/reference-to-video",
-        durationS: 5,
-        resolution: "768P",
-        referenceCount: 4,
-      });
-      expect(ref768.totalUsd).toBe(0.3);
-      expect(ref768.breakdown).toBe("5s x $0.060000/s @ 768p (rates as of 2026-10-11) + 0 image refs beyond 5 free x $0.080");
-      expect(ref768.provenance.retrievalDate).toBe("2026-10-11");
-      expect(ref768.provenance.verified).toBe(true);
-
-      const ref2k = estimateFalVideoCost({
-        modelId: "minimax/h3/reference-to-video",
-        durationS: 5,
-        resolution: "2K",
-        referenceCount: 5,
-      });
-      expect(ref2k.totalUsd).toBe(0.65);
-      expect(ref2k.breakdown).toBe("5s x $0.130000/s @ 2K (rates as of 2026-10-11) + 0 image refs beyond 5 free x $0.080");
-      expect(ref2k.provenance.verified).toBe(true);
-
-      // 7 references: 5 free + 2 extra @ $0.08 = $0.16 + $0.30 = $0.46
-      const refExtra = estimateFalVideoCost({
-        modelId: "minimax/h3/reference-to-video",
-        durationS: 5,
-        resolution: "768P",
-        referenceCount: 7,
-      });
-      expect(refExtra.totalUsd).toBe(0.46);
-      expect(refExtra.breakdown).toBe("5s x $0.060000/s @ 768p (rates as of 2026-10-11) + 2 image refs beyond 5 free x $0.080");
-    });
-
-    it("prices MiniMax H3 image-to-video and text-to-video at their published 768p and 2K rates", () => {
-      const i2v768 = estimateFalVideoCost({ modelId: "minimax/h3/image-to-video", durationS: 5, resolution: "768P" });
-      expect(i2v768.totalUsd).toBe(0.3);
-      expect(i2v768.breakdown).toBe("5s x $0.060000/s @ 768p (rates as of 2026-10-11)");
-      expect(i2v768.provenance.verified).toBe(true);
-
-      const i2v2k = estimateFalVideoCost({ modelId: "minimax/h3/image-to-video", durationS: 5, resolution: "2K" });
-      expect(i2v2k.totalUsd).toBe(0.65);
-
-      const t2v768 = estimateFalVideoCost({ modelId: "minimax/h3/text-to-video", durationS: 5, resolution: "768P" });
-      expect(t2v768.totalUsd).toBe(0.3);
-      expect(t2v768.provenance.rateSource).toBe("https://fal.ai/models/minimax/h3/text-to-video");
-    });
-
     it("resolves the same FAL tier that gets billed, from a project's quality setting", () => {
-      // FAL's H3 bills 480p and 768p natively; "2K" survives only on jobs queued before it was dropped.
-      expect(resolveFalVideoResolution("480p")).toBe("480p");
-      expect(resolveFalVideoResolution("480P")).toBe("480p");
-      expect(resolveFalVideoResolution("768p")).toBe("768p");
-      expect(resolveFalVideoResolution("2K")).toBe("2K");
-      expect(resolveFalVideoResolution(undefined)).toBe("768p");
-      expect(falH3ResolutionParam("480p")).toBe("480P");
-      expect(falH3ResolutionParam("768p")).toBe("768P");
-      expect(falH3ResolutionParam("2K")).toBe("2K");
-
       // dims.ts IMAGE_QUALITIES has no distinct FAL tier for 720p — it bills at 1080p.
       expect(resolveFalImageResolution("720p")).toBe("1080p");
       expect(resolveFalImageResolution("1080p")).toBe("1080p");
       expect(resolveFalImageResolution("2K")).toBe("2K");
       expect(resolveFalImageResolution(undefined)).toBe("1080p");
-
-      const at480p = estimateFalVideoCost({
-        modelId: "minimax/h3/reference-to-video",
-        durationS: 5,
-        resolution: resolveFalVideoResolution("480p"),
-        referenceCount: 0,
-      });
-      expect(at480p.totalUsd).toBe(0.25);
-      expect(at480p.breakdown).toContain("@ 480p");
 
       const at720p = estimateFalImageCost({
         resolution: resolveFalImageResolution("720p"),

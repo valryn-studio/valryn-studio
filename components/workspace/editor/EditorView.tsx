@@ -4,13 +4,16 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { Icon, ICON_STROKE } from "../../ui/icons";
 import { mediaRequestUrl } from "@/src/media/media-url";
 import { callOp, waitForJob } from "../../ui/ops";
+import { FilterTabs } from "../../ui/FilterTabs";
+import { FilmVideo } from "../../ui/FilmVideo";
+import { dropDrawings, holdDrawings } from "../../ui/peaks";
 import { PlayClock } from "./clock";
 import { Player } from "./Player";
 import { TimelinePanel, type DraggedMedia, type Row, type TimelineEdit } from "./TimelinePanel";
 import { Inspector, type InspectorTab, type MatchSummary } from "./Inspector";
 import { MediaBin } from "./MediaBin";
 import { CaptionsBin } from "./CaptionsBin";
-import { DraftsView, type CutMoment } from "./DraftsView";
+import { DraftsView } from "./DraftsView";
 import { ExportDialog, type ExportChoice } from "./ExportDialog";
 import {
   clock as formatClock,
@@ -100,8 +103,22 @@ export function EditorView({
   const [busy, setBusy] = useState(false);
   const [rendering, setRendering] = useState<ExportChoice | null>(null);
   const [exporting, setExporting] = useState(false);
-  /** The films in exports/ in place of the editor. */
-  const [drafts, setDrafts] = useState(false);
+  /** The films in exports/ in place of the editor: what Assembly opens on, since a film is mostly watched and noted here. */
+  const [drafts, setDrafts] = useState(true);
+  /** Until the films are first listed or the user picks a view: with no whole film to watch, the cut opens instead. */
+  const undecided = useRef(true);
+  const filmsListed = useCallback((hasFilm: boolean) => {
+    if (undecided.current && !hasFilm) setDrafts(false);
+    undecided.current = false;
+  }, []);
+  // The timeline's drawings wait while the drafts cover it, and are forgotten when Assembly is left.
+  useEffect(() => holdDrawings(drafts), [drafts]);
+  useEffect(() => dropDrawings, []);
+  /** The editor is built the first time it is shown, so opening the drafts at once loads nothing of the cut's. */
+  const [shown, setShown] = useState(false);
+  useEffect(() => {
+    if (data && !drafts) setShown(true);
+  }, [data, drafts]);
   const [tab, setTab] = useState<InspectorTab>("video");
   const [view, setView] = useState<"edit" | "render">("edit");
   const [compare, setCompare] = useState(false);
@@ -146,7 +163,7 @@ export function EditorView({
     if (zoom !== null || !data || !timelineArea.current) return;
     const available = timelineArea.current.clientWidth - 140;
     setZoom(Math.max(2, Math.min(200, available / Math.max(1, data.timeline.total_s))));
-  }, [data, zoom]);
+  }, [data, zoom, shown]);
 
   // A selection whose item the agent removed is dropped.
   useEffect(() => {
@@ -503,15 +520,6 @@ export function EditorView({
     }
   };
 
-  /** A moment of a draft, in the editor: its item selected and the playhead on it. */
-  const openInCut = (moment: CutMoment) => {
-    setDrafts(false);
-    setView("edit");
-    setSelection(fromParts({ items: [moment.item_id], cues: [], clips: [] }));
-    clock.pause();
-    clock.seek(moment.at_s);
-  };
-
   const uploadSubtitles = async (file: File) => {
     const form = new FormData();
     form.append("file", file);
@@ -522,23 +530,9 @@ export function EditorView({
     await load();
   };
 
-  if (!timeline) {
-    return (
-      <div className="p-4 text-xs text-ink-faint">
-        {error ? (
-          <span role="alert" className="text-fail">
-            {error}
-          </span>
-        ) : (
-          t("editor.reading")
-        )}
-      </div>
-    );
-  }
-
   // A cut that returns to a scene has a block for each visit; the header counts scenes.
-  const total = new Set(timeline.scenes.map((scene) => scene.scene_id)).size;
-  const kept = new Set(timeline.scenes.filter((scene) => !scene.skipped).map((scene) => scene.scene_id)).size;
+  const total = new Set(timeline?.scenes.map((scene) => scene.scene_id)).size;
+  const kept = new Set(timeline?.scenes.filter((scene) => !scene.skipped).map((scene) => scene.scene_id)).size;
   const tool =
     "inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-ink-dim hover:bg-surface-2 hover:text-ink disabled:opacity-30 cursor-pointer";
   const marked = marks.in !== null && marks.out !== null && marks.out > marks.in;
@@ -547,27 +541,29 @@ export function EditorView({
       <header className="flex flex-none flex-wrap items-center gap-2">
         <h1 className="text-lg text-ink">{t("editor.title")}</h1>
         {/* Minutes and seconds, as the ruler counts; the frame count is in the title. */}
-        <span className="text-xs font-mono text-ink-faint" title={t("editor.lengthTitle", { time: formatClock(timeline.total_s, fps) })}>
-          {formatLength(timeline.total_s)} · {t("editor.scenesKept", { kept, total })}
-        </span>
+        {timeline && (
+          <span className="text-xs font-mono text-ink-faint" title={t("editor.lengthTitle", { time: formatClock(timeline.total_s, fps) })}>
+            {formatLength(timeline.total_s)} · {t("editor.scenesKept", { kept, total })}
+          </span>
+        )}
         <div className="flex-1" />
-        <button
-          type="button"
-          aria-pressed={drafts}
-          title={t("drafts.buttonTitle")}
-          onClick={() => {
+        <FilterTabs
+          label={t("editor.view")}
+          tabs={[
+            { value: "review", label: t("drafts.button") },
+            { value: "cut", label: t("drafts.backToCut") },
+          ]}
+          value={drafts ? "review" : "cut"}
+          onChange={(next) => {
             clock.pause();
-            setDrafts((current) => !current);
+            undecided.current = false;
+            setDrafts(next === "review");
           }}
-          className={`inline-flex items-center gap-1.5 rounded-full border border-hairline px-3 py-1.5 text-xs hover:bg-surface-2 cursor-pointer ${drafts ? "bg-surface-2 text-ink" : "text-ink-dim hover:text-ink"}`}
-        >
-          <Icon.film size={13} strokeWidth={ICON_STROKE} />
-          {drafts ? t("drafts.backToCut") : t("drafts.button")}
-        </button>
+        />
         <button
           type="button"
           onClick={() => setExporting(true)}
-          disabled={!!rendering}
+          disabled={!!rendering || !timeline}
           className="inline-flex items-center gap-1.5 rounded-full bg-accent px-3 py-1.5 text-xs font-medium text-bg hover:bg-accent-hover disabled:opacity-40 cursor-pointer"
         >
           {rendering ? <Icon.spinner size={13} className="animate-spin" /> : <Icon.download size={13} strokeWidth={ICON_STROKE} />}
@@ -582,7 +578,7 @@ export function EditorView({
                   : t("editor.rendering")}
         </button>
       </header>
-      {exporting && (
+      {exporting && timeline && (
         <ExportDialog
           projectId={projectId}
           languages={timeline.languages}
@@ -606,299 +602,311 @@ export function EditorView({
         </p>
       )}
 
-      {drafts && <DraftsView projectId={projectId} refreshTrigger={refreshTrigger} onOpenInCut={openInCut} />}
+      {/* Opened without waiting for the cut, which a long film takes a while to read. */}
+      {drafts && <DraftsView projectId={projectId} refreshTrigger={refreshTrigger} onListed={filmsListed} onDeleted={load} />}
+      {!timeline && !drafts && !error && <p className="text-xs text-ink-faint">{t("editor.reading")}</p>}
       {/* Kept mounted and hidden under the drafts, so its zoom, selection and playhead are as they were. */}
-      <div ref={body} className={drafts ? "hidden" : "flex min-h-0 flex-1 flex-col"}>
-        <div
-          className="relative grid min-h-0 grid-cols-1 gap-3 lg:grid-cols-[240px_minmax(0,1fr)_280px]"
-          style={{ flex: `0 0 ${Math.round(playerShare * 100)}%` }}
-        >
+      {data && timeline && shown && (
+        <div ref={body} className={drafts ? "hidden" : "flex min-h-0 flex-1 flex-col"}>
           <div
-            className={`${drawer === "bin" ? "absolute inset-y-0 left-0 z-20 w-60 shadow-lg" : "hidden"} min-h-0 overflow-hidden rounded-block border border-hairline bg-surface-1 lg:static lg:z-auto lg:block lg:w-auto lg:shadow-none`}
+            className="relative grid min-h-0 grid-cols-1 gap-3 lg:grid-cols-[240px_minmax(0,1fr)_280px]"
+            style={{ flex: `0 0 ${Math.round(playerShare * 100)}%` }}
           >
-            <MediaBin
-              projectId={projectId}
-              onMotion={addMotion}
-              onAdd={(media) =>
-                void place(
-                  media,
-                  media.kind === "audio"
-                    ? { kind: "cue", cue_kind: media.audio_kind === "music" ? "music" : "narration" }
-                    : { kind: "main" },
-                  clock.time,
-                )
-              }
-              captions={
-                <CaptionsBin
-                  timeline={timeline}
-                  runOp={runOp}
-                  playhead={() => clock.time}
-                  listFiles={async () => (await callOp<{ files: string[] }>(projectId, "list_subtitle_files")).files}
-                  upload={uploadSubtitles}
-                />
-              }
-            />
-          </div>
-          <div className="flex min-h-[220px] min-w-0 flex-col gap-1.5">
-            <div className="flex flex-none flex-wrap items-center gap-x-2 gap-y-1">
-              <button
-                type="button"
-                aria-pressed={drawer === "bin"}
-                onClick={() => setDrawer((open) => (open === "bin" ? null : "bin"))}
-                className={`whitespace-nowrap rounded-full px-2.5 py-0.5 text-xs cursor-pointer lg:hidden ${drawer === "bin" ? "bg-surface-2 text-ink" : "text-ink-dim hover:text-ink"}`}
-              >
-                {t("editor.binDrawer")}
-              </button>
-              <div className="flex flex-none rounded-full bg-surface-1 p-0.5 text-xs">
-                {(["edit", "render"] as const).map((name) => (
-                  <button
-                    key={name}
-                    type="button"
-                    aria-pressed={view === name}
-                    onClick={() => {
-                      clock.pause();
-                      setView(name);
-                    }}
-                    className={`whitespace-nowrap rounded-full px-2.5 py-0.5 cursor-pointer ${view === name ? "bg-surface-2 text-ink font-medium" : "text-ink-dim hover:text-ink"}`}
-                  >
-                    {name === "edit" ? t("editor.preview") : t("editor.lastRender")}
-                  </button>
-                ))}
-              </div>
-              {view === "edit" && hasVersions(timeline) && (
-                <select
-                  aria-label={t("editor.version")}
-                  title={t("editor.version")}
-                  value={timeline.language ?? ""}
-                  onChange={(event) => {
-                    setLanguage(event.target.value === timeline.languages[0] ? null : event.target.value);
-                    setSelection((current) => (current?.kind === "subtitle" ? null : current));
-                  }}
-                  className="rounded-md border border-hairline bg-surface-2 px-2 py-0.5 text-xs text-ink"
-                >
-                  {timeline.languages.map((tag) => (
-                    <option key={tag} value={tag}>
-                      {languageLabel(tag)}
-                    </option>
-                  ))}
-                </select>
-              )}
-              <div className="flex-1" />
-              {view === "edit" && timeline.items.some((item) => item.lut) && (
+            <div
+              className={`${drawer === "bin" ? "absolute inset-y-0 left-0 z-20 w-60 shadow-lg" : "hidden"} min-h-0 overflow-hidden rounded-block border border-hairline bg-surface-1 lg:static lg:z-auto lg:block lg:w-auto lg:shadow-none`}
+            >
+              <MediaBin
+                projectId={projectId}
+                onMotion={addMotion}
+                onAdd={(media) =>
+                  void place(
+                    media,
+                    media.kind === "audio"
+                      ? { kind: "cue", cue_kind: media.audio_kind === "music" ? "music" : "narration" }
+                      : { kind: "main" },
+                    clock.time,
+                  )
+                }
+                captions={
+                  <CaptionsBin
+                    timeline={timeline}
+                    runOp={runOp}
+                    playhead={() => clock.time}
+                    listFiles={async () => (await callOp<{ files: string[] }>(projectId, "list_subtitle_files")).files}
+                    upload={uploadSubtitles}
+                  />
+                }
+              />
+            </div>
+            <div className="flex min-h-[220px] min-w-0 flex-col gap-1.5">
+              <div className="flex flex-none flex-wrap items-center gap-x-2 gap-y-1">
                 <button
                   type="button"
-                  aria-pressed={compare}
-                  onClick={() => setCompare((current) => !current)}
-                  title={t("editor.compareTitle")}
-                  className={`whitespace-nowrap rounded-full px-2.5 py-0.5 text-xs cursor-pointer ${compare ? "bg-surface-2 text-ink" : "text-ink-faint hover:text-ink"}`}
+                  aria-pressed={drawer === "bin"}
+                  onClick={() => setDrawer((open) => (open === "bin" ? null : "bin"))}
+                  className={`whitespace-nowrap rounded-full px-2.5 py-0.5 text-xs cursor-pointer lg:hidden ${drawer === "bin" ? "bg-surface-2 text-ink" : "text-ink-dim hover:text-ink"}`}
                 >
-                  {t("editor.compare")}
+                  {t("editor.binDrawer")}
                 </button>
-              )}
-              {view === "edit" && <Transport clock={clock} fps={fps} />}
+                <div className="flex flex-none rounded-full bg-surface-1 p-0.5 text-xs">
+                  {(["edit", "render"] as const).map((name) => (
+                    <button
+                      key={name}
+                      type="button"
+                      aria-pressed={view === name}
+                      onClick={() => {
+                        clock.pause();
+                        setView(name);
+                      }}
+                      className={`whitespace-nowrap rounded-full px-2.5 py-0.5 cursor-pointer ${view === name ? "bg-surface-2 text-ink font-medium" : "text-ink-dim hover:text-ink"}`}
+                    >
+                      {name === "edit" ? t("editor.preview") : t("editor.lastRender")}
+                    </button>
+                  ))}
+                </div>
+                {view === "edit" && hasVersions(timeline) && (
+                  <select
+                    aria-label={t("editor.version")}
+                    title={t("editor.version")}
+                    value={timeline.language ?? ""}
+                    onChange={(event) => {
+                      setLanguage(event.target.value === timeline.languages[0] ? null : event.target.value);
+                      setSelection((current) => (current?.kind === "subtitle" ? null : current));
+                    }}
+                    className="rounded-md border border-hairline bg-surface-2 px-2 py-0.5 text-xs text-ink"
+                  >
+                    {timeline.languages.map((tag) => (
+                      <option key={tag} value={tag}>
+                        {languageLabel(tag)}
+                      </option>
+                    ))}
+                  </select>
+                )}
+                <div className="flex-1" />
+                {view === "edit" && timeline.items.some((item) => item.lut) && (
+                  <button
+                    type="button"
+                    aria-pressed={compare}
+                    onClick={() => setCompare((current) => !current)}
+                    title={t("editor.compareTitle")}
+                    className={`whitespace-nowrap rounded-full px-2.5 py-0.5 text-xs cursor-pointer ${compare ? "bg-surface-2 text-ink" : "text-ink-faint hover:text-ink"}`}
+                  >
+                    {t("editor.compare")}
+                  </button>
+                )}
+                {view === "edit" && <Transport clock={clock} fps={fps} />}
+                <button
+                  type="button"
+                  aria-pressed={drawer === "inspector"}
+                  onClick={() => setDrawer((open) => (open === "inspector" ? null : "inspector"))}
+                  className={`whitespace-nowrap rounded-full px-2.5 py-0.5 text-xs cursor-pointer lg:hidden ${drawer === "inspector" ? "bg-surface-2 text-ink" : "text-ink-dim hover:text-ink"}`}
+                >
+                  {t("editor.inspectorDrawer")}
+                </button>
+              </div>
+              <div className="min-h-0 flex-1">
+                {view === "edit" ? (
+                  <Player
+                    projectId={projectId}
+                    timeline={timeline}
+                    clock={clock}
+                    aspectRatio={aspectRatio}
+                    compare={compare}
+                    hidden={drafts}
+                  />
+                ) : (
+                  <div className="flex h-full flex-col gap-1">
+                    <div className="flex min-h-0 flex-1 items-center justify-center overflow-hidden rounded-block bg-black">
+                      {/* Not under the drafts, where the film may be deleted: the Trash refuses a file still being read. */}
+                      {data.render && !drafts ? (
+                        <FilmVideo
+                          src={mediaRequestUrl(`/project-media/${projectId}/${data.render.path}`)}
+                          controls
+                          preload="metadata"
+                          className="h-full w-full object-contain"
+                        />
+                      ) : (
+                        <p className="p-4 text-xs text-ink-faint">{t("editor.notRendered")}</p>
+                      )}
+                    </div>
+                    <p className="truncate text-2xs font-mono text-ink-faint">
+                      {data.render
+                        ? t("editor.lastRenderFile", { name: data.render.path.replace("exports/", "") })
+                        : t("editor.lastRenderNone")}
+                    </p>
+                  </div>
+                )}
+              </div>
+            </div>
+            <div
+              className={`${drawer === "inspector" ? "absolute inset-y-0 right-0 z-20 w-72 shadow-lg" : "hidden"} min-h-0 overflow-hidden rounded-block border border-hairline bg-surface-1 lg:static lg:z-auto lg:block lg:w-auto lg:shadow-none`}
+            >
+              <Inspector
+                projectId={projectId}
+                timeline={timeline}
+                selection={selection}
+                runOp={runOp}
+                fps={fps}
+                onMatchClips={() => editOp<MatchSummary>("match_clips", {})}
+                tab={tab}
+                onTab={setTab}
+                onEnhance={(path) => runJob("enhance_voice", path, t("editor.separateVoiceFailed"))}
+                onRemoveBackground={(path) => runJob("remove_background", path, t("editor.removeBackgroundFailed"))}
+              />
+            </div>
+          </div>
+
+          <div
+            role="separator"
+            aria-orientation="horizontal"
+            aria-label={t("editor.resizeSplit")}
+            title={t("editor.resizeSplit")}
+            aria-valuenow={Math.round(playerShare * 100)}
+            aria-valuemin={SPLIT_MIN * 100}
+            aria-valuemax={SPLIT_MAX * 100}
+            tabIndex={0}
+            onPointerDown={startSplitDrag}
+            onKeyDown={(event) => {
+              if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
+              event.preventDefault();
+              event.stopPropagation();
+              const next = clampSplit(playerShare + (event.key === "ArrowUp" ? -0.05 : 0.05));
+              setPlayerShare(next);
+              try {
+                window.localStorage.setItem(SPLIT_KEY, String(next));
+              } catch {}
+            }}
+            className="group flex h-3 flex-none cursor-row-resize items-center justify-center focus-visible:outline-none"
+          >
+            <span className="h-1 w-10 rounded-full bg-hairline transition-colors group-hover:bg-ink-faint group-focus-visible:bg-accent" />
+          </div>
+
+          <div ref={timelineArea} className="flex min-h-[160px] flex-1 flex-col gap-1.5">
+            <div className="flex flex-none items-center gap-1 text-2xs text-ink-faint">
+              <Timecode clock={clock} fps={fps} />
               <button
                 type="button"
-                aria-pressed={drawer === "inspector"}
-                onClick={() => setDrawer((open) => (open === "inspector" ? null : "inspector"))}
-                className={`whitespace-nowrap rounded-full px-2.5 py-0.5 text-xs cursor-pointer lg:hidden ${drawer === "inspector" ? "bg-surface-2 text-ink" : "text-ink-dim hover:text-ink"}`}
+                aria-label={t("editor.undo")}
+                title={t("editor.undoTitle")}
+                disabled={busy || !data.history.undo}
+                onClick={() => void runOp("undo", {})}
+                className={tool}
               >
-                {t("editor.inspectorDrawer")}
+                <Icon.undo size={13} strokeWidth={ICON_STROKE} />
               </button>
-            </div>
-            <div className="min-h-0 flex-1">
-              {view === "edit" ? (
-                <Player projectId={projectId} timeline={timeline} clock={clock} aspectRatio={aspectRatio} compare={compare} />
-              ) : (
-                <div className="flex h-full flex-col gap-1">
-                  <div className="flex min-h-0 flex-1 items-center justify-center overflow-hidden rounded-block bg-black">
-                    {data.render ? (
-                      <video
-                        src={mediaRequestUrl(`/project-media/${projectId}/${data.render.path}`)}
-                        controls
-                        preload="metadata"
-                        className="h-full w-full object-contain"
-                      />
-                    ) : (
-                      <p className="p-4 text-xs text-ink-faint">{t("editor.notRendered")}</p>
-                    )}
-                  </div>
-                  <p className="truncate text-2xs font-mono text-ink-faint">
-                    {data.render
-                      ? t("editor.lastRenderFile", { name: data.render.path.replace("exports/", "") })
-                      : t("editor.lastRenderNone")}
-                  </p>
-                </div>
-              )}
-            </div>
-          </div>
-          <div
-            className={`${drawer === "inspector" ? "absolute inset-y-0 right-0 z-20 w-72 shadow-lg" : "hidden"} min-h-0 overflow-hidden rounded-block border border-hairline bg-surface-1 lg:static lg:z-auto lg:block lg:w-auto lg:shadow-none`}
-          >
-            <Inspector
-              projectId={projectId}
-              timeline={timeline}
-              selection={selection}
-              runOp={runOp}
-              fps={fps}
-              onMatchClips={() => editOp<MatchSummary>("match_clips", {})}
-              tab={tab}
-              onTab={setTab}
-              onEnhance={(path) => runJob("enhance_voice", path, t("editor.separateVoiceFailed"))}
-              onRemoveBackground={(path) => runJob("remove_background", path, t("editor.removeBackgroundFailed"))}
-            />
-          </div>
-        </div>
-
-        <div
-          role="separator"
-          aria-orientation="horizontal"
-          aria-label={t("editor.resizeSplit")}
-          title={t("editor.resizeSplit")}
-          aria-valuenow={Math.round(playerShare * 100)}
-          aria-valuemin={SPLIT_MIN * 100}
-          aria-valuemax={SPLIT_MAX * 100}
-          tabIndex={0}
-          onPointerDown={startSplitDrag}
-          onKeyDown={(event) => {
-            if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
-            event.preventDefault();
-            event.stopPropagation();
-            const next = clampSplit(playerShare + (event.key === "ArrowUp" ? -0.05 : 0.05));
-            setPlayerShare(next);
-            try {
-              window.localStorage.setItem(SPLIT_KEY, String(next));
-            } catch {}
-          }}
-          className="group flex h-3 flex-none cursor-row-resize items-center justify-center focus-visible:outline-none"
-        >
-          <span className="h-1 w-10 rounded-full bg-hairline transition-colors group-hover:bg-ink-faint group-focus-visible:bg-accent" />
-        </div>
-
-        <div ref={timelineArea} className="flex min-h-[160px] flex-1 flex-col gap-1.5">
-          <div className="flex flex-none items-center gap-1 text-2xs text-ink-faint">
-            <Timecode clock={clock} fps={fps} />
-            <button
-              type="button"
-              aria-label={t("editor.undo")}
-              title={t("editor.undoTitle")}
-              disabled={busy || !data.history.undo}
-              onClick={() => void runOp("undo", {})}
-              className={tool}
-            >
-              <Icon.undo size={13} strokeWidth={ICON_STROKE} />
-            </button>
-            <button
-              type="button"
-              aria-label={t("editor.redo")}
-              title={t("editor.redoTitle")}
-              disabled={busy || !data.history.redo}
-              onClick={() => void runOp("redo", {})}
-              className={tool}
-            >
-              <Icon.redo size={13} strokeWidth={ICON_STROKE} />
-            </button>
-            <span className="mx-1 h-3 w-px bg-hairline" aria-hidden />
-            <button type="button" onClick={() => void split()} className={tool} title={t("editor.splitTitle")}>
-              <Icon.scissors size={12} strokeWidth={ICON_STROKE} />
-              {t("editor.split")}
-            </button>
-            <button
-              type="button"
-              onClick={removeSelection}
-              disabled={!selection || selection.kind === "scene"}
-              title={t("editor.deleteTitle")}
-              className={tool}
-            >
-              <Icon.delete size={12} strokeWidth={ICON_STROKE} />
-              {t("editor.delete")}
-            </button>
-            {(marks.in !== null || marks.out !== null) && (
-              <>
-                <span className="ml-2 font-mono">
-                  {marks.in !== null ? t("editor.markIn", { time: formatClock(marks.in, fps) }) : t("editor.markInNone")} ·{" "}
-                  {marks.out !== null ? t("editor.markOut", { time: formatClock(marks.out, fps) }) : t("editor.markOutNone")}
-                </span>
-                {marked && (
-                  <button
-                    type="button"
-                    aria-pressed={loopMarks}
-                    title={t("editor.loopMarksTitle")}
-                    onClick={() => {
-                      setLoopMarks((current) => !current);
-                      if (!loopMarks && marks.in !== null) {
-                        clock.seek(marks.in);
-                        clock.play();
+              <button
+                type="button"
+                aria-label={t("editor.redo")}
+                title={t("editor.redoTitle")}
+                disabled={busy || !data.history.redo}
+                onClick={() => void runOp("redo", {})}
+                className={tool}
+              >
+                <Icon.redo size={13} strokeWidth={ICON_STROKE} />
+              </button>
+              <span className="mx-1 h-3 w-px bg-hairline" aria-hidden />
+              <button type="button" onClick={() => void split()} className={tool} title={t("editor.splitTitle")}>
+                <Icon.scissors size={12} strokeWidth={ICON_STROKE} />
+                {t("editor.split")}
+              </button>
+              <button
+                type="button"
+                onClick={removeSelection}
+                disabled={!selection || selection.kind === "scene"}
+                title={t("editor.deleteTitle")}
+                className={tool}
+              >
+                <Icon.delete size={12} strokeWidth={ICON_STROKE} />
+                {t("editor.delete")}
+              </button>
+              {(marks.in !== null || marks.out !== null) && (
+                <>
+                  <span className="ml-2 font-mono">
+                    {marks.in !== null ? t("editor.markIn", { time: formatClock(marks.in, fps) }) : t("editor.markInNone")} ·{" "}
+                    {marks.out !== null ? t("editor.markOut", { time: formatClock(marks.out, fps) }) : t("editor.markOutNone")}
+                  </span>
+                  {marked && (
+                    <button
+                      type="button"
+                      aria-pressed={loopMarks}
+                      title={t("editor.loopMarksTitle")}
+                      onClick={() => {
+                        setLoopMarks((current) => !current);
+                        if (!loopMarks && marks.in !== null) {
+                          clock.seek(marks.in);
+                          clock.play();
+                        }
+                      }}
+                      className={`${tool} ${loopMarks ? "bg-surface-2 text-ink" : ""}`}
+                    >
+                      <Icon.loop size={12} strokeWidth={ICON_STROKE} />
+                      {t("editor.loopMarks")}
+                    </button>
+                  )}
+                  {marked && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void runOp("ripple_delete", { from_s: marks.in, to_s: marks.out }).then(
+                          (ok) => ok && setMarks({ in: null, out: null }),
+                        )
                       }
-                    }}
-                    className={`${tool} ${loopMarks ? "bg-surface-2 text-ink" : ""}`}
-                  >
-                    <Icon.loop size={12} strokeWidth={ICON_STROKE} />
-                    {t("editor.loopMarks")}
+                      className={tool}
+                    >
+                      {t("editor.deleteMarked")}
+                    </button>
+                  )}
+                  <button type="button" onClick={() => setMarks({ in: null, out: null })} className={tool}>
+                    {t("editor.clearMarks")}
                   </button>
-                )}
-                {marked && (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      void runOp("ripple_delete", { from_s: marks.in, to_s: marks.out }).then(
-                        (ok) => ok && setMarks({ in: null, out: null }),
-                      )
-                    }
-                    className={tool}
-                  >
-                    {t("editor.deleteMarked")}
-                  </button>
-                )}
-                <button type="button" onClick={() => setMarks({ in: null, out: null })} className={tool}>
-                  {t("editor.clearMarks")}
-                </button>
-              </>
-            )}
-            <div className="flex-1" />
-            <button
-              type="button"
-              aria-pressed={snapping}
-              aria-label={t("editor.snap")}
-              onClick={() => setSnapping((current) => !current)}
-              title={t("editor.snapTitle")}
-              className={`rounded-full p-1.5 cursor-pointer ${snapping ? "bg-surface-2 text-ink" : "text-ink-faint hover:text-ink"}`}
-            >
-              <Icon.snap size={13} strokeWidth={ICON_STROKE} />
-            </button>
-            <label className="flex items-center gap-1.5">
-              <Icon.zoom size={12} strokeWidth={ICON_STROKE} />
-              <input
-                type="range"
-                min={0}
-                max={100}
-                step={1}
-                aria-label={t("editor.zoom")}
-                title={t("editor.zoomTitle")}
-                value={Math.round((Math.log((zoom ?? 20) / 2) / Math.log(200)) * 100)}
-                onChange={(event) => zoomAround(2 * Math.pow(200, Number(event.target.value) / 100))}
-                className="w-24 accent-[var(--text)]"
+                </>
+              )}
+              <div className="flex-1" />
+              <button
+                type="button"
+                aria-pressed={snapping}
+                aria-label={t("editor.snap")}
+                onClick={() => setSnapping((current) => !current)}
+                title={t("editor.snapTitle")}
+                className={`rounded-full p-1.5 cursor-pointer ${snapping ? "bg-surface-2 text-ink" : "text-ink-faint hover:text-ink"}`}
+              >
+                <Icon.snap size={13} strokeWidth={ICON_STROKE} />
+              </button>
+              <label className="flex items-center gap-1.5">
+                <Icon.zoom size={12} strokeWidth={ICON_STROKE} />
+                <input
+                  type="range"
+                  min={0}
+                  max={100}
+                  step={1}
+                  aria-label={t("editor.zoom")}
+                  title={t("editor.zoomTitle")}
+                  value={Math.round((Math.log((zoom ?? 20) / 2) / Math.log(200)) * 100)}
+                  onChange={(event) => zoomAround(2 * Math.pow(200, Number(event.target.value) / 100))}
+                  className="w-24 accent-[var(--text)]"
+                />
+              </label>
+            </div>
+            {zoom !== null && (
+              <TimelinePanel
+                projectId={projectId}
+                timeline={timeline}
+                clock={clock}
+                zoom={zoom}
+                selection={selection}
+                snapping={snapping}
+                marks={marks}
+                onSelect={(next, additive, opens) => {
+                  setSelection((current) => (additive ? toggleSelection(current, next) : next));
+                  if (opens) setTab(opens);
+                }}
+                onEdit={onEdit}
+                onZoom={(next) => zoomAround(next)}
               />
-            </label>
+            )}
           </div>
-          {zoom !== null && (
-            <TimelinePanel
-              projectId={projectId}
-              timeline={timeline}
-              clock={clock}
-              zoom={zoom}
-              selection={selection}
-              snapping={snapping}
-              marks={marks}
-              onSelect={(next, additive, opens) => {
-                setSelection((current) => (additive ? toggleSelection(current, next) : next));
-                if (opens) setTab(opens);
-              }}
-              onEdit={onEdit}
-              onZoom={(next) => zoomAround(next)}
-            />
-          )}
         </div>
-      </div>
+      )}
     </div>
   );
 }

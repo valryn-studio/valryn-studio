@@ -81,7 +81,9 @@ export async function compositionUsage(root: string, folder: string): Promise<{ 
   const files = new Set(names);
   const catalog_items = catalog().filter((item) => {
     const primary = primaryFile(item);
-    return primary !== null && files.has(`${folder}/${primary.target}`);
+    if (primary === null || !files.has(`${folder}/${primary.target}`)) return false;
+    // Every composition has an index.html: an item that is one is known by the rest of its files.
+    return primary.target !== 'index.html' || (item.files.length > 1 && item.files.every((file) => files.has(`${folder}/${file.target}`)));
   }).map((item) => item.name);
   const declared: string[] = [];
   for (const name of names.filter((file) => /\.(html?|css)$/i.test(file))) {

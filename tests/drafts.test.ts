@@ -14,6 +14,18 @@ import { getSchemaSql } from "../src/server/db/migrate";
 */
 let db: Database.Database;
 vi.mock("../src/server/db/connection", () => ({ getDb: () => db }));
+/** Every read of the whole folder. */
+const scans = vi.fn();
+vi.mock("../src/server/project-fs/scan", async (original) => {
+  const actual = await original<typeof import("../src/server/project-fs/scan")>();
+  return {
+    ...actual,
+    scanProject: (folder: string) => {
+      scans(folder);
+      return actual.scanProject(folder);
+    },
+  };
+});
 const { registerProjectRoot } = await import("../src/server/project-fs/registry");
 const { assembleCut, resolveCut } = await import("../src/server/project-fs/cut");
 const { validateProject } = await import("../src/server/project-fs/validate");
@@ -155,6 +167,127 @@ test("a note stays on its shot when the cut is reordered, trimmed and retaken", 
   expect(await now()).toBeNull();
 }, 60_000);
 
+test("a scene render is listed by its scene and takes notes that find the cut", async () => {
+  const film = await exported();
+  const scene = JSON.parse(await readFile(join(root, "scenes", "01-intro", "scene.json"), "utf8"));
+  const made = await assembleCut(root, undefined, {}, [scene.id]);
+  const path = `exports/scenes/${made.path.replace(/\\/g, "/").split("/").pop()}`;
+  const drafts = (await op("list_exports")).exports;
+  expect(drafts.find((draft: { path: string }) => draft.path === path).scenes).toEqual([{ id: scene.id, number: 1, name: "Intro" }]);
+  expect(drafts.find((draft: { path: string }) => draft.path === film).scenes).toBeNull();
+  const items = (await resolveCut(root)).items;
+  expect(await op("add_review_note", { export: path, at_s: 4, text: "Too green" })).toMatchObject({
+    export: path,
+    item: { item_id: items[1].item_id, source_s: 1 },
+    cut: { item_id: items[1].item_id, at_s: 4 },
+  });
+  expect(await refused("add_review_note", { export: "exports/other/film.mp4", at_s: 0, text: "x" })).toBe(400);
+}, 60_000);
+
+test("a note not yet accepted is carried onto the newest render, where its shot plays there", async () => {
+  const first = await exported();
+  const items = (await resolveCut(root)).items;
+  const note = await op("add_review_note", { export: first, at_s: 4, text: "Too green" });
+  const lost = await op("add_review_note", { export: first, at_s: 1, text: "Too blue" });
+  const on = async (film: string) => (await op("list_review_notes", { export: film })).notes;
+  expect(await on(first)).toMatchObject([
+    { id: lost.id, carried: false, state: "open" },
+    { id: note.id, carried: false, state: "open", at: { at_s: 4 } },
+  ]);
+
+  // The green shot now opens the film, on a new take, and the blue one is gone.
+  await op("ripple_delete", { item_ids: [items[0].item_id] });
+  await clip(join(shot("02-b"), "takes", "take-02.mp4"), "red");
+  await op("update_review_note", { note_id: note.id, done: true, reply: "New take." });
+  const second = `exports/${(await assembleCut(root)).path.replace(/\\/g, "/").split("/").pop()}`;
+  expect(second).not.toBe(first);
+  expect(await on(second)).toMatchObject([
+    { id: note.id, carried: true, state: "fixed", at: { at_s: 1, same_take: false }, fixed_after: false, before: { path: first, at_s: 4 } },
+    { id: lost.id, carried: true, state: "open", at: null },
+  ]);
+  const listed = async (film: string) => (await op("list_exports")).exports.find((draft: { path: string }) => draft.path === film);
+  expect(await listed(second)).toMatchObject({ newest: true, notes: 2, open_notes: 1, fixed_notes: 1 });
+  expect(await listed(first)).toMatchObject({ newest: false, notes: 2 });
+  // A note on the newer film never goes back onto the older one.
+  const late = await op("add_review_note", { export: second, at_s: 2, text: "Late" });
+  expect((await on(first)).map((entry: { id: string }) => entry.id)).not.toContain(late.id);
+
+  // With the old film in the Trash the note stays, beside the take it was written about.
+  await rm(join(root, first));
+  expect((await on(second))[0]).toMatchObject({
+    id: note.id,
+    export_exists: false,
+    before: { path: "scenes/01-intro/shots/02-b/takes/take-01.mp4", at_s: 1 },
+  });
+
+  // Accepted, it is finished with and no longer follows the film.
+  await op("update_review_note", { note_id: note.id, accepted: true });
+  expect((await on(second)).map((entry: { id: string }) => entry.id)).toEqual([late.id, lost.id]);
+}, 60_000);
+
+test("a fix goes open, fixed, accepted, and a follow-up keeps what was said", async () => {
+  const film = await exported();
+  const { id } = await op("add_review_note", { export: film, at_s: 1, text: "Too dark" });
+  const now = async () => (await op("list_review_notes", { export: film })).notes[0];
+  await op("update_review_note", { note_id: id, done: true, reply: "Brighter." });
+  expect(await now()).toMatchObject({ state: "fixed", accepted: false });
+  await op("update_review_note", { note_id: id, follow_up: "Still too dark" });
+  const back = await now();
+  expect(back).toMatchObject({ state: "open", text: "Too dark", follow_ups: [{ text: "Still too dark", reply: "Brighter." }] });
+  expect(back.reply).toBeUndefined();
+  expect((await op("list_review_notes", { open: true })).notes).toHaveLength(1);
+
+  // Fixed in a cut saved after this film: the film does not show it yet.
+  await new Promise((resolve) => setTimeout(resolve, 1100));
+  await op("move_items", { item_ids: [(await resolveCut(root)).items[1].item_id], to_index: 0 });
+  await op("update_review_note", { note_id: id, done: true, reply: "Lifted again." });
+  expect(await now()).toMatchObject({ state: "fixed", fixed_after: true });
+  await op("update_review_note", { note_id: id, accepted: true });
+  expect((await now()).state).toBe("accepted");
+  // Opening it again takes the acceptance back.
+  await op("update_review_note", { note_id: id, done: false });
+  expect(await now()).toMatchObject({ state: "open", accepted: false });
+  expect(await refused("update_review_note", { note_id: id, follow_up: "x", done: true })).toBe(400);
+  expect(await refused("update_review_note", { note_id: id, accepted: true, done: false })).toBe(400);
+}, 60_000);
+
+test("several fixes are accepted in one call, and taken back, all or none", async () => {
+  const film = await exported();
+  const ids: string[] = [];
+  for (const text of ["One", "Two", "Three"]) ids.push((await op("add_review_note", { export: film, at_s: 1, text })).id);
+  const states = async () => (await op("list_review_notes", {})).notes.map((note: any) => note.state).sort();
+  for (const note_id of ids.slice(0, 2)) await op("update_review_note", { note_id, done: true });
+
+  // One still open, or gone, and none of them changes.
+  expect(await refused("update_review_note", { note_ids: ids, accepted: true })).toBe(409);
+  expect(await refused("update_review_note", { note_ids: [ids[0], "gone"], accepted: true })).toBe(404);
+  expect(await states()).toEqual(["fixed", "fixed", "open"]);
+
+  await op("update_review_note", { note_ids: ids.slice(0, 2), accepted: true });
+  expect(await states()).toEqual(["accepted", "accepted", "open"]);
+  await op("update_review_note", { note_ids: ids.slice(0, 2), accepted: false });
+  expect(await states()).toEqual(["fixed", "fixed", "open"]);
+
+  expect(await refused("update_review_note", { note_ids: ids, note_id: ids[0], accepted: true })).toBe(400);
+  expect(await refused("update_review_note", { accepted: true })).toBe(400);
+  expect(await refused("update_review_note", { note_ids: ids.slice(0, 2), accepted: true, reply: "x" })).toBe(400);
+}, 60_000);
+
+// Only Windows refuses to replace a file that is open, so only there can this fail.
+test("a note is changed while the notes are being read", async () => {
+  const film = await exported();
+  const { id } = await op("add_review_note", { export: film, at_s: 1, text: "Too dark" });
+  const { readNotes, updateReviewNote } = await import("../src/server/project-fs/drafts");
+  for (let turn = 0; turn < 12; turn++) {
+    const reads = Array.from({ length: 6 }, async (_, late) => {
+      for (let wait = 0; wait < late; wait++) await new Promise((resolve) => setImmediate(resolve));
+      return readNotes(root);
+    });
+    await updateReviewNote(root, projectId, { note_id: id, done: turn % 2 === 0 });
+    await Promise.all(reads);
+  }
+}, 60_000);
+
 test("notes are answered, counted and kept in the project folder", async () => {
   const film = await exported();
   const first = await op("add_review_note", { export: film, at_s: 5, text: "Later" });
@@ -186,6 +319,25 @@ test("notes are answered, counted and kept in the project folder", async () => {
   expect(await readFile(join(root, "review-notes.json"), "utf8")).toBe('{ "notes": [{}] }');
 }, 60_000);
 
+test("the same note at the same moment is refused, even sent twice at once, until the first is accepted", async () => {
+  const film = await exported();
+  const add = (at_s: number, text: string, path = film) => op("add_review_note", { export: path, at_s, text });
+  const sent = await Promise.allSettled([add(4, "Too green"), add(4, " Too green "), add(4.4, "Too green")]);
+  expect(sent.filter((result) => result.status === "fulfilled")).toHaveLength(1);
+  expect(await refused("add_review_note", { export: film, at_s: 4, text: "Too green" })).toBe(409);
+  // Other words there, or the same words elsewhere, are other notes.
+  await add(4, "Too long");
+  await add(1, "Too green");
+  // Carried onto a newer render, it is still the same note.
+  const second = `exports/${(await assembleCut(root)).path.replace(/\\/g, "/").split("/").pop()}`;
+  expect(await refused("add_review_note", { export: second, at_s: 4, text: "Too green" })).toBe(409);
+  const { notes } = await op("list_review_notes", { export: second });
+  expect(notes).toHaveLength(3);
+  const first = notes.find((note: { at_s: number; text: string }) => note.at_s >= 4 && note.text === "Too green");
+  await op("update_review_note", { note_id: first.id, accepted: true });
+  await add(4, "Too green", second);
+}, 60_000);
+
 test("a film that records no placements is read on the cut as it is now", async () => {
   await mkdir(join(root, "exports"), { recursive: true });
   await clip(join(root, "exports", "old.mp4"), "black");
@@ -195,3 +347,18 @@ test("a film that records no placements is read on the cut as it is now", async 
     item: { path: items[1].path },
   });
 }, 60_000);
+
+test("reading the drafts, a moment, the notes or the cut reads the folder once", async () => {
+  const film = (await assembleCut(root)).path;
+  await projectOp(projectId, "add_review_note", { export: film, at_s: 1, text: "Too bright" });
+  for (const [op, input] of [
+    ["list_exports", {}],
+    ["export_moment", { export: film, at_s: 1 }],
+    ["list_review_notes", { export: film }],
+    ["get_cut", {}],
+  ] as const) {
+    scans.mockClear();
+    await projectOp(projectId, op, input);
+    expect(scans, op).toHaveBeenCalledTimes(1);
+  }
+});

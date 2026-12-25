@@ -5,11 +5,12 @@ import { findFolderShot, folderConditioning, folderProjectRecord } from "../../p
 import { currentTake, SHOT_NOT_FOUND } from "../../project-fs/scan";
 import { getRememberedProvider } from "../../providers/routing";
 import { enqueueFolderShotVideo } from "../../queue/intake";
-import { getWorkflowPlugin, workflowRunsOn } from "../../workflows/plugins";
+import { refuseFalVideoWithoutWorkflow, requireWorkflowPlugin } from "../../workflows/plugins";
 import {
   type GenerationBatchResult,
   type GenerationItemResult,
   onePerProject,
+  NAMED_TWICE,
   QUEUE_BEHIND_HINT,
   RERENDER_HINT,
   run,
@@ -40,15 +41,8 @@ async function generateVideosNow(
 ): Promise<GenerationBatchResult> {
   const ctx = await folderContext(project, db);
   const provider = getRememberedProvider(db).provider;
-  const plugin = input.workflow ? getWorkflowPlugin(input.workflow) : null;
-  if (input.workflow && !plugin)
-    throw Object.assign(new Error(`No valid workflow plugin '${input.workflow}'; get_studio_status lists them.`), { status: 404 });
-  if (plugin && !workflowRunsOn(plugin, provider)) {
-    throw Object.assign(
-      new Error(`${plugin.name} runs on ${plugin.runtime.type === "fal" ? "FAL" : "Local, Modal or RunningHub"}, not ${provider}.`),
-      { status: 409 },
-    );
-  }
+  const plugin = input.workflow ? requireWorkflowPlugin(input.workflow, "video", provider) : null;
+  if (!plugin && provider === "fal") refuseFalVideoWithoutWorkflow();
   const turbo = turboFor(ctx, "video", input.turbo, provider, plugin?.id);
   const preset = input.quality ? RENDER_PRESETS[input.quality] : null;
   const videoQuality = input.video_quality ?? preset?.video_quality;
@@ -66,12 +60,18 @@ async function generateVideosNow(
   const plan: GenerationItemResult[] = [];
   const enqueue = new Map<GenerationItemResult, () => Promise<{ job_ids: string[]; prompt?: string; notes?: string[] }>>();
 
+  const named = new Set<string>();
   for (const target of input.shots) {
     const found = findFolderShot(ctx.scan, target);
     if (!found) {
       plan.push({ target, status: "failed", reason: SHOT_NOT_FOUND });
       continue;
     }
+    if (named.has(found.shot.data.id)) {
+      plan.push({ target, status: "skipped", reason: NAMED_TWICE });
+      continue;
+    }
+    named.add(found.shot.data.id);
     if (!input.queue_behind && pending.has(`${found.shot.data.id}:take`)) {
       plan.push({ target, status: "skipped", reason: "A take for this shot is already queued.", hint: QUEUE_BEHIND_HINT });
       continue;
@@ -80,8 +80,8 @@ async function generateVideosNow(
       plan.push({ target, status: "skipped", reason: "This shot already has a take.", hint: RERENDER_HINT });
       continue;
     }
-    if (!plugin && !isH3VideoQuality(quality, provider)) {
-      plan.push({ target, status: "failed", reason: h3QualityRefusal(quality, provider) });
+    if (!plugin && !isH3VideoQuality(quality)) {
+      plan.push({ target, status: "failed", reason: h3QualityRefusal(quality) });
       continue;
     }
     const waiting = folderConditioning(ctx.scan, found).waiting;

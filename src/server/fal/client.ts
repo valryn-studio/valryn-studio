@@ -1,13 +1,13 @@
-import { downloadToFile } from "../media/download";
+import { downloadStatusOf, downloadToFile } from "../media/download";
 import fs from "fs";
 import path from "path";
 import Database from "better-sqlite3";
 import { fal } from "@fal-ai/client";
 import { getSetting } from "../db/accessors/settings";
 import { resolveFalImageDimensions } from "../../media/dims";
-import { FAL_ENDPOINTS, FAL_H3_REFERENCE_VIDEO_FIXTURE } from "../../providers/fixtures";
+import { FAL_ENDPOINTS } from "../../providers/fixtures";
+import { falErrorMessage } from "./error-message";
 import { buildFalWorkflowInput } from "../workflows/plugins";
-import { falH3ResolutionParam } from "../../providers/fal-cost";
 
 /**
  * Retrieve the FAL_KEY from the database settings or process environment.
@@ -63,6 +63,17 @@ function resultVideoUrl(data: any): string | undefined {
   return Array.isArray(video) ? video[0]?.url : video?.url;
 }
 
+/** The image URL a FAL result carries, as a list or a single object. */
+function resultImageUrl(data: any): string | undefined {
+  return data?.images?.[0]?.url ?? data?.image?.url;
+}
+
+/** What FAL says a request cost, for the models that report it (`usage.cost`, USD); null when it does not. */
+export function reportedFalCost(data: any): number | null {
+  const cost = data?.usage?.cost;
+  return typeof cost === "number" && Number.isFinite(cost) && cost >= 0 ? cost : null;
+}
+
 /** The prompt FAL actually rendered, when it expanded the one it was sent. */
 function expandedPromptOf(data: any, sent?: string): string | undefined {
   return (
@@ -86,6 +97,7 @@ export async function generateAudioWithFal(options: {
   seed: number;
   sourceVideoPath?: string;
   falKey: string;
+  /** The last look before FAL is asked, after any upload: it throws for a job canceled meanwhile. */
   beforeSubmit?: () => void;
   onRequestEnqueued?: (id: string) => void;
   onProgress?: FalProgressCallback;
@@ -149,10 +161,12 @@ export async function cloneVoiceWithFal(options: {
   samplePath: string;
   transcript: string;
   falKey: string;
+  beforeSubmit?: () => void;
   onRequestEnqueued?: (requestId: string) => void;
 }): Promise<string> {
   fal.config({ credentials: options.falKey });
   const audio_url = await uploadToFal(options.samplePath, "voice");
+  options.beforeSubmit?.();
   const result = await fal.subscribe(FAL_ENDPOINTS.voiceClone, {
     input: { audio_url, reference_text: options.transcript },
     ...queueOptions(options, "Cloning voice…"),
@@ -169,12 +183,14 @@ export async function generateSpeechWithFal(options: {
   transcript: string;
   languageCode?: string | null;
   falKey: string;
+  beforeSubmit?: () => void;
   onRequestEnqueued?: (requestId: string) => void;
   onProgress?: FalProgressCallback;
 }): Promise<string> {
   fal.config({ credentials: options.falKey });
   const embedding = await uploadToFal(options.embeddingPath, "speaker");
   const language = fallbackLanguage(options.languageCode);
+  options.beforeSubmit?.();
   const result = await fal.subscribe(FAL_ENDPOINTS.audioTts, {
     input: {
       text: options.text,
@@ -196,11 +212,13 @@ export async function designVoiceWithFal(options: {
   description: string;
   languageCode?: string | null;
   falKey: string;
+  beforeSubmit?: () => void;
   onRequestEnqueued?: (requestId: string) => void;
   onProgress?: FalProgressCallback;
 }): Promise<string> {
   fal.config({ credentials: options.falKey });
   const language = fallbackLanguage(options.languageCode);
+  options.beforeSubmit?.();
   const result = await fal.subscribe(FAL_ENDPOINTS.voiceDesign, {
     input: { text: options.text, prompt: options.description, max_new_tokens: QWEN_MAX_NEW_TOKENS, ...(language ? { language } : {}) },
     ...queueOptions(options, "Designing voice…"),
@@ -209,6 +227,9 @@ export async function designVoiceWithFal(options: {
   if (!audioUrl) throw new Error("FAL.AI did not return an audio URL.");
   return audioUrl;
 }
+
+/** How long an account read (the key check, the balance) may take: Settings waits for it. */
+const FAL_ACCOUNT_TIMEOUT_MS = 10_000;
 
 /**
  * Test if a FAL.ai API key is valid by reading the pricing endpoint.
@@ -223,6 +244,7 @@ export async function testFalApiKey(falKey: string): Promise<{ valid: boolean; e
       headers: {
         Authorization: `Key ${falKey}`,
       },
+      signal: AbortSignal.timeout(FAL_ACCOUNT_TIMEOUT_MS),
     });
     if (res.ok) {
       return { valid: true };
@@ -253,6 +275,7 @@ export interface FalImageGenerateOptions {
   resolution?: "1080p" | "2K" | string;
   quality?: "low" | "medium" | "high" | string;
   falKey: string;
+  beforeSubmit?: () => void;
   onProgress?: FalProgressCallback;
   onRequestEnqueued?: (requestId: string) => void | Promise<void>;
 }
@@ -308,6 +331,7 @@ export async function generateImageWithFal(options: FalImageGenerateOptions): Pr
 
   onProgress?.("Starting GPT Image 2.6 Sunburst generation on FAL.ai...", 0.25);
 
+  options.beforeSubmit?.();
   const result = await fal.subscribe(endpoint, {
     input,
     logs: true,
@@ -326,14 +350,7 @@ export async function generateImageWithFal(options: FalImageGenerateOptions): Pr
     },
   });
 
-  const images = (result.data as any)?.images;
-  let imageUrl: string | undefined;
-  if (Array.isArray(images) && images[0]?.url) {
-    imageUrl = images[0].url;
-  } else if ((result.data as any)?.image?.url) {
-    imageUrl = (result.data as any).image.url;
-  }
-
+  const imageUrl = resultImageUrl(result.data);
   if (!imageUrl) {
     throw new Error(`FAL.ai did not return an image URL. Response: ${JSON.stringify(result.data)}`);
   }
@@ -346,230 +363,6 @@ export interface FalVideoResult {
   expandedPrompt?: string;
   requestId?: string;
   rawResponse?: any;
-}
-
-export interface FalReferenceVideoGenerateOptions {
-  prompt: string;
-  duration?: number;
-  seed?: number;
-  resolution?: "480P" | "768P" | "2K" | string;
-  aspectRatio?: string;
-  referenceImagePaths?: string[];
-  referenceVideoPaths?: string[];
-  referenceAudioPaths?: string[];
-  promptExpansionMode?: "fast" | "balanced" | "quality";
-  falKey: string;
-  onProgress?: FalProgressCallback;
-  onRequestEnqueued?: (requestId: string) => void | Promise<void>;
-}
-
-/**
- * Generate a video using MiniMax H3 Reference-to-Video on FAL.ai:
- * minimax/h3/reference-to-video
- */
-export async function generateReferenceVideoWithFal(options: FalReferenceVideoGenerateOptions): Promise<string & FalVideoResult> {
-  const {
-    prompt,
-    duration = 5,
-    seed,
-    resolution = "768P",
-    aspectRatio = "16:9",
-    referenceImagePaths = [],
-    referenceVideoPaths = [],
-    referenceAudioPaths = [],
-    promptExpansionMode = "balanced",
-    falKey,
-    onProgress,
-    onRequestEnqueued,
-  } = options;
-
-  fal.config({
-    credentials: falKey,
-  });
-
-  const clampedDuration = Math.max(5, Math.min(15, Math.round(duration)));
-
-  if (referenceImagePaths.length > 0) onProgress?.("Uploading reference images to FAL.ai storage...", 0.1);
-  const refImageUrls = await uploadAll(referenceImagePaths, "ref_image");
-  const refVideoUrls = await uploadAll(referenceVideoPaths, "ref_video");
-  const refAudioUrls = await uploadAll(referenceAudioPaths, "ref_audio");
-
-  const validAspectRatios = FAL_H3_REFERENCE_VIDEO_FIXTURE.supportedParams.aspectRatios ?? [];
-  const aspect_ratio = validAspectRatios.includes(aspectRatio) ? aspectRatio : "16:9";
-
-  const input: Record<string, any> = {
-    prompt,
-    duration: clampedDuration,
-    resolution: falH3ResolutionParam(resolution),
-    aspect_ratio,
-    prompt_expansion_mode: promptExpansionMode,
-    enable_safety_checker: true,
-  };
-
-  if (refImageUrls.length > 0) {
-    input.reference_image_urls = refImageUrls;
-  }
-  if (refVideoUrls.length > 0) {
-    input.reference_video_urls = refVideoUrls;
-  }
-  if (refAudioUrls.length > 0) {
-    input.reference_audio_urls = refAudioUrls;
-  }
-  if (seed !== undefined && seed !== null) {
-    input.seed = seed;
-  }
-
-  onProgress?.("Starting MiniMax H3 Reference-to-Video generation on FAL.ai...", 0.25);
-
-  let capturedRequestId: string | undefined;
-  const result = await fal.subscribe(FAL_ENDPOINTS.videoReference, {
-    input,
-    logs: true,
-    onEnqueue: (requestId) => {
-      capturedRequestId = requestId;
-      onRequestEnqueued?.(requestId);
-    },
-    onQueueUpdate: (update) => {
-      if (update.status === "IN_PROGRESS") {
-        const lastLog = update.logs?.[update.logs.length - 1]?.message;
-        if (lastLog) {
-          onProgress?.(`FAL.ai: ${lastLog}`, 0.5);
-        } else {
-          onProgress?.("FAL.ai: Rendering video from references...", 0.5);
-        }
-      }
-    },
-  });
-
-  const videoUrl = resultVideoUrl(result.data);
-  if (!videoUrl) {
-    throw new Error(`FAL.ai did not return a video URL. Response: ${JSON.stringify(result.data)}`);
-  }
-  const expandedPrompt = expandedPromptOf(result.data, prompt);
-
-  return Object.assign(new String(videoUrl), {
-    videoUrl,
-    expandedPrompt,
-    requestId: capturedRequestId,
-    rawResponse: result.data,
-  }) as unknown as string & FalVideoResult;
-}
-
-export interface FalVideoGenerateOptions {
-  modelId?: string;
-  prompt: string;
-  duration?: number;
-  seed?: number;
-  startFramePath?: string;
-  endFramePath?: string;
-  resolution?: "480P" | "768P" | "2K" | string;
-  /** Text-to-video only; the image endpoint takes its canvas from the frames. */
-  aspectRatio?: string;
-  /** Image-to-video only: text-to-video is always sent with expansion disabled. */
-  promptExpansionMode?: "balanced" | "quality";
-  falKey: string;
-  onProgress?: FalProgressCallback;
-  onRequestEnqueued?: (requestId: string) => void | Promise<void>;
-  referenceVideoPaths?: string[];
-  referenceAudioPaths?: string[];
-}
-
-/**
- * Generate a MiniMax H3 video from frames (image-to-video) or from text alone
- * (text-to-video), whichever endpoint the routing snapshot captured.
- */
-export async function generateVideoWithFal(options: FalVideoGenerateOptions): Promise<string & FalVideoResult> {
-  if (options.referenceVideoPaths?.length || options.referenceAudioPaths?.length) {
-    throw new Error("Frame-based video generation on FAL does not support video or audio references.");
-  }
-
-  const {
-    modelId = FAL_ENDPOINTS.videoFrames,
-    prompt,
-    duration = 5,
-    seed,
-    startFramePath,
-    endFramePath,
-    resolution = "768P",
-    promptExpansionMode = "balanced",
-    falKey,
-    onProgress,
-    onRequestEnqueued,
-  } = options;
-
-  fal.config({
-    credentials: falKey,
-  });
-
-  const clampedDuration = Math.max(5, Math.min(15, Math.round(duration)));
-
-  const endpoint = modelId === FAL_ENDPOINTS.videoText ? FAL_ENDPOINTS.videoText : FAL_ENDPOINTS.videoFrames;
-  if (endpoint === FAL_ENDPOINTS.videoText && (startFramePath || endFramePath)) {
-    throw new Error("Text-to-video on FAL takes no frames; route framed shots to image-to-video.");
-  }
-  const input: Record<string, any> = {
-    prompt,
-    duration: clampedDuration,
-    resolution: falH3ResolutionParam(resolution),
-    /*
-      The prompt is sent byte-for-byte. Text-to-video can switch FAL's own
-      rewriting off, so it does; image-to-video and reference-to-video cannot,
-      and keep the expanded prompt FAL returns as the take's provenance.
-    */
-    prompt_expansion_mode: endpoint === FAL_ENDPOINTS.videoText ? "disabled" : promptExpansionMode,
-    enable_safety_checker: true,
-  };
-
-  if (seed !== undefined && seed !== null) {
-    input.seed = seed;
-  }
-  if (endpoint === FAL_ENDPOINTS.videoText) {
-    input.aspect_ratio = options.aspectRatio || "16:9";
-  }
-
-  if (startFramePath) {
-    onProgress?.("Uploading start frame to FAL.ai storage...", 0.1);
-    input.image_url = await uploadToFal(startFramePath, "start_frame");
-  }
-  if (endFramePath) {
-    onProgress?.("Uploading end frame to FAL.ai storage...", 0.15);
-    input.end_image_url = await uploadToFal(endFramePath, "end_frame");
-  }
-
-  onProgress?.("Starting MiniMax H3 generation on FAL.ai...", 0.25);
-
-  let capturedRequestId: string | undefined;
-  const result = await fal.subscribe(endpoint, {
-    input,
-    logs: true,
-    onEnqueue: (requestId) => {
-      capturedRequestId = requestId;
-      onRequestEnqueued?.(requestId);
-    },
-    onQueueUpdate: (update) => {
-      if (update.status === "IN_PROGRESS") {
-        const lastLog = update.logs?.[update.logs.length - 1]?.message;
-        if (lastLog) {
-          onProgress?.(`FAL.ai: ${lastLog}`, 0.5);
-        } else {
-          onProgress?.("FAL.ai: Rendering video frames...", 0.5);
-        }
-      }
-    },
-  });
-
-  const videoUrl = resultVideoUrl(result.data);
-  if (!videoUrl) {
-    throw new Error(`FAL.ai did not return a video URL. Response: ${JSON.stringify(result.data)}`);
-  }
-  const expandedPrompt = expandedPromptOf(result.data, prompt);
-
-  return Object.assign(new String(videoUrl), {
-    videoUrl,
-    expandedPrompt,
-    requestId: capturedRequestId,
-    rawResponse: result.data,
-  }) as unknown as string & FalVideoResult;
 }
 
 /**
@@ -586,6 +379,7 @@ export async function generateVideoWithFalWorkflow(options: {
   referenceImagePaths?: string[];
   referenceAudioPaths?: string[];
   falKey: string;
+  beforeSubmit?: () => void;
   onProgress?: FalProgressCallback;
   onRequestEnqueued?: (requestId: string) => void;
 }): Promise<string & FalVideoResult> {
@@ -600,6 +394,7 @@ export async function generateVideoWithFalWorkflow(options: {
   });
   options.onProgress?.("Starting generation on FAL.ai...", 0.25);
   let capturedRequestId: string | undefined;
+  options.beforeSubmit?.();
   const result = await fal.subscribe(options.endpoint, {
     input,
     logs: true,
@@ -621,6 +416,29 @@ export async function generateVideoWithFalWorkflow(options: {
   }) as unknown as string & FalVideoResult;
 }
 
+/** A still from a FAL workflow plugin: the queued body with its values filled and its references uploaded, and the cost FAL reports. */
+export async function generateImageWithFalWorkflow(options: {
+  endpoint: string;
+  body: Record<string, string | number | boolean>;
+  values: { prompt: string; seed?: number; resolution: string; aspect_ratio?: string | null };
+  referenceImagePaths: string[];
+  falKey: string;
+  beforeSubmit?: () => void;
+  onProgress?: FalProgressCallback;
+  onRequestEnqueued?: (requestId: string) => void;
+}): Promise<{ imageUrl: string; costUsd: number | null }> {
+  fal.config({ credentials: options.falKey });
+  const input = buildFalWorkflowInput(options.body, {
+    ...options.values,
+    reference_images: await uploadAll(options.referenceImagePaths, "reference"),
+  });
+  options.beforeSubmit?.();
+  const result = await fal.subscribe(options.endpoint, { input, ...queueOptions(options, "FAL.ai: Rendering image...") });
+  const imageUrl = resultImageUrl(result.data);
+  if (!imageUrl) throw new Error(`FAL.ai did not return an image URL. Response: ${JSON.stringify(result.data)}`);
+  return { imageUrl, costUsd: reportedFalCost(result.data) };
+}
+
 export interface FalRecoverResult {
   status: "IN_QUEUE" | "IN_PROGRESS" | "COMPLETED" | "FAILED";
   videoUrl?: string;
@@ -637,7 +455,8 @@ export interface FalRecoverResult {
  * (e.g. HTTP 401 Unauthorized, HTTP 403 Forbidden, invalid or revoked API key).
  */
 export function isAuthFalError(error: any): boolean {
-  if (!error) return false;
+  // A file's own server answered, not FAL: it says nothing about the key.
+  if (!error || downloadStatusOf(error) !== undefined) return false;
 
   const status = error.status ?? error.statusCode ?? error.response?.status;
   if (status === 401 || status === 403) {
@@ -666,7 +485,8 @@ export function isAuthFalError(error: any): boolean {
  * are also not terminal.
  */
 export function isTerminalFalError(error: any): boolean {
-  if (!error) return false;
+  // Nor about the request, which finished: recovery collects the file, and `outputIsGone` decides when it never will.
+  if (!error || downloadStatusOf(error) !== undefined) return false;
 
   // Authentication or authorization errors must never be treated as terminal execution failures
   if (isAuthFalError(error)) {
@@ -729,7 +549,7 @@ export async function recoverFalJob(endpoint: string, requestId: string, falKey:
     if (isTerminalFalError(err)) {
       return {
         status: "FAILED",
-        error: `Remote FAL status check failed with terminal error: ${err.message}`,
+        error: `Remote FAL status check failed with terminal error: ${falErrorMessage(err)}`,
       };
     }
     throw err;
@@ -745,7 +565,7 @@ export async function recoverFalJob(endpoint: string, requestId: string, falKey:
       if (isTerminalFalError(err)) {
         return {
           status: "FAILED",
-          error: `Remote FAL execution failed with terminal error: ${err.message}`,
+          error: `Remote FAL execution failed with terminal error: ${falErrorMessage(err)}`,
         };
       }
       throw err;
@@ -753,13 +573,7 @@ export async function recoverFalJob(endpoint: string, requestId: string, falKey:
 
     const videoUrl = resultVideoUrl(result.data);
 
-    const images = (result.data as any)?.images;
-    let imageUrl: string | undefined;
-    if (Array.isArray(images) && images[0]?.url) {
-      imageUrl = images[0].url;
-    } else if ((result.data as any)?.image?.url) {
-      imageUrl = (result.data as any).image.url;
-    }
+    const imageUrl = resultImageUrl(result.data);
     const audioUrl = (result.data as any)?.audio?.url as string | undefined;
 
     const expandedPrompt = expandedPromptOf(result.data);
@@ -840,6 +654,7 @@ export async function getFalBilling(falKey: string, forceRefresh = false): Promi
       headers: {
         Authorization: `Key ${falKey}`,
       },
+      signal: AbortSignal.timeout(FAL_ACCOUNT_TIMEOUT_MS),
     });
 
     if (res.status === 401 || res.status === 403) {

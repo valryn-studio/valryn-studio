@@ -272,6 +272,14 @@ export function AssetsView({ projectId, heading, assets, kindFilter, aspectRatio
             <div className="flex items-center justify-end gap-3 pt-3 border-t border-hairline text-xs">
               <button
                 type="button"
+                onClick={handleDeleteAsset}
+                className="px-3.5 py-1.5 rounded-full bg-fail text-bg font-medium hover:bg-fail/90"
+              >
+                {t("assets.deleteAsset")}
+              </button>
+              <button
+                type="button"
+                autoFocus
                 onClick={() => {
                   setDeleteError(null);
                   setShowDeleteConfirm(false);
@@ -280,13 +288,6 @@ export function AssetsView({ projectId, heading, assets, kindFilter, aspectRatio
                 className="px-3.5 py-1.5 rounded-full border border-hairline text-ink-dim hover:text-ink"
               >
                 {t("common.cancel")}
-              </button>
-              <button
-                type="button"
-                onClick={handleDeleteAsset}
-                className="px-3.5 py-1.5 rounded-full bg-fail text-bg font-medium hover:bg-fail/90"
-              >
-                {t("assets.deleteAsset")}
               </button>
             </div>
           </Dialog>

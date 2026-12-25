@@ -1,10 +1,11 @@
-import { lstatSync, readFileSync, readdirSync, realpathSync, statSync, type Dirent } from "node:fs";
+import { readFileSync, readdirSync, realpathSync, statSync, type Dirent } from "node:fs";
 import path from "node:path";
 import type { z } from "zod";
 import { setBounded } from "../bounded-map";
 import { derivedId } from "./ids";
 import { parseProjectJson } from "./json";
 import { pathWithin } from "./paths";
+import { once } from "./read-once";
 import {
   characterSchema,
   locationSchema,
@@ -145,28 +146,28 @@ class Walker {
 /*
   Opening a file is the slow part of a scan on Windows (a few hundred small
   JSON files take a noticeable fraction of a second), and stat is cheap. So the
-  parsed content of each file is kept by path, modified time and size, and a
+  text of each file that parsed is kept by path, modified time and size, and a
   rescan reads only what changed. Writers replace files by rename, which always
   gives the file a new modified time.
 */
 /** Far more files than any set of projects holds, so only files long gone are dropped. */
 const JSON_CACHE_MAX = 50_000;
-const jsonCache = new Map<string, { mtimeMs: number; size: number; value: unknown }>();
+const jsonCache = new Map<string, { mtimeMs: number; size: number; text: string }>();
 
+/** The file's value, parsed anew for each caller: a schema or a caller may change it, and parsing small JSON costs less than cloning it. */
 function readJsonCached(absolute: string): unknown {
   const metadata = statSync(absolute);
   const cached = jsonCache.get(absolute);
-  if (cached && cached.mtimeMs === metadata.mtimeMs && cached.size === metadata.size) return cached.value;
-  const value = parseProjectJson(readFileSync(absolute, "utf8"));
-  setBounded(jsonCache, absolute, { mtimeMs: metadata.mtimeMs, size: metadata.size, value }, JSON_CACHE_MAX);
+  if (cached && cached.mtimeMs === metadata.mtimeMs && cached.size === metadata.size) return parseProjectJson(cached.text);
+  const text = readFileSync(absolute, "utf8");
+  const value = parseProjectJson(text);
+  setBounded(jsonCache, absolute, { mtimeMs: metadata.mtimeMs, size: metadata.size, text }, JSON_CACHE_MAX);
   return value;
 }
 
 function parseJson<T extends z.ZodType>(absolute: string, relative: string, schema: T, issues: ProjectIssue[]): z.output<T> | null {
   try {
-    // A parse may transform its input; the cached value is never handed out.
-    const value = structuredClone(readJsonCached(absolute));
-    const parsed = schema.safeParse(value);
+    const parsed = schema.safeParse(readJsonCached(absolute));
     if (parsed.success) return parsed.data;
     for (const issue of parsed.error.issues) {
       issues.push({ path: relative, pointer: `/${issue.path.join("/")}`, message: issue.message });
@@ -199,7 +200,7 @@ function jsonIn<T extends z.ZodType>(walker: Walker, listing: Listing, relative:
 
 function mediaIn(walker: Walker, listing: Listing | null, relative: string): ProjectMedia[] {
   if (!listing) return [];
-  const names = new Set(listing.entries.map((entry) => entry.name));
+  const names = new Map(listing.entries.map((entry) => [entry.name, entry]));
   const media: ProjectMedia[] = [];
   for (const entry of listing.entries) {
     if (!entry.isFile() && !entry.isSymbolicLink()) continue;
@@ -217,7 +218,7 @@ function mediaIn(walker: Walker, listing: Listing | null, relative: string): Pro
       // A missing sidecar is an ordinary imported file; an invalid one is reported.
       const sidecarPath = path.join(listing.absolute, sidecarName);
       // A linked sidecar must also stay inside the project, like the media it describes.
-      if (names.has(sidecarName) && lstatSync(sidecarPath).isSymbolicLink() && !inside(walker.realRoot, realpathSync.native(sidecarPath))) {
+      if (names.get(sidecarName)?.isSymbolicLink() && !inside(walker.realRoot, realpathSync.native(sidecarPath))) {
         throw new Error("Sidecar leaves project folder.");
       }
       const sidecar = names.has(sidecarName)
@@ -365,7 +366,6 @@ function separateSharedIds(scan: ScannedProject): void {
     if (files.length < 2) continue;
     for (const media of files) {
       media.sharedId = id;
-      // The parsed sidecar is cached between scans, so it is copied, never changed.
       media.sidecar = { ...media.sidecar!, id: derivedId(scan.project?.id ?? scan.root, `media:${media.path}`) };
     }
   }
@@ -461,5 +461,5 @@ export function scanProjectSync(root: string): ScannedProject {
 }
 
 export async function scanProject(root: string): Promise<ScannedProject> {
-  return scanProjectSync(root);
+  return once(`scan:${root}`, () => scanProjectSync(root));
 }

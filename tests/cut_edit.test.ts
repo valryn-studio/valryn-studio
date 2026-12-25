@@ -866,3 +866,14 @@ test("a speed outside atempo's 0.5 to 2 chains steps that multiply to it", async
   expect(atempo(0.25)).toBe(",atempo=0.5,atempo=0.5");
   expect(atempo(3)).toBe(",atempo=2,atempo=1.5");
 });
+
+test("a dissolve and a speed given together move the film after the item once each", async () => {
+  const [, second] = (await resolveCut(root)).items.map((item) => item.item_id!);
+  await picture.splitItem(root, projectId, 6);
+  // At the start of the last item, which the edit below moves with the picture.
+  const cue = await addCue(root, projectId, { kind: "music", path: "unassigned/audio/music-01.wav", start_s: 6 });
+  await picture.updateItem(root, projectId, { item_ids: [second], dissolve_s: 0.5, speed: 2 });
+  const last = (await resolveCut(root)).items.at(-1)!;
+  expect(last.start_s).toBeCloseTo(4.5, 5);
+  expect((await cutFile()).cues.find((entry: { id: string }) => entry.id === cue.id).start_s).toBeCloseTo(last.start_s, 5);
+}, 60_000);

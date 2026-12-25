@@ -46,9 +46,7 @@ export function turboFor(
   const fromProject = engine === "qwen-turbo" || engine === "h3-turbo";
   if (fromProject && provider === "fal") {
     throw refused(
-      kind === "image"
-        ? "This project draws stills with Qwen Image 2.1 Turbo (image_engine in valryn.json), which runs on Local, Modal or RunningHub, not on FAL.AI. Select one of them, or pass turbo: false for this call."
-        : "This project renders video with MiniMax H3 Turbo (video_engine in valryn.json), which runs on Local, Modal or RunningHub, not on FAL.AI. Select one of them, or pass turbo: false for this call.",
+      "This project draws stills with Qwen Image 2.1 Turbo (image_engine in valryn.json), which runs on Local, Modal or RunningHub, not on FAL.AI. Select one of them, or pass turbo: false for this call.",
     );
   }
   return fromProject;

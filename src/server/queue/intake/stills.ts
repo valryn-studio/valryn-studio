@@ -19,7 +19,14 @@ import type { ScannedProject } from "../../project-fs/scan";
 import { getAsset } from "../../project/assets";
 import { computeFileFingerprint } from "../../prompt/snapshot";
 import { resolveGenerationRouting, type RoutingSnapshot } from "../../providers/routing";
-import { buildComfyWorkflowGraph, getWorkflowPlugin } from "../../workflows/plugins";
+import {
+  buildComfyWorkflowGraph,
+  estimateFalStillWorkflowCost,
+  falWorkflowEndpoint,
+  falWorkflowResolution,
+  getWorkflowPlugin,
+  refuseTooManyReferences,
+} from "../../workflows/plugins";
 import { clampCount, queueBatch, queueJob } from "./reserve";
 
 /* Reference stills and storyboards. */
@@ -57,6 +64,28 @@ function buildStillsGraph(
     return { graph: buildQwenImageGraph({ ...input, turbo: true }), checkpoint: QWEN_IMAGE_TURBO_MODEL };
   }
   throw new Error(`No ComfyUI stills graph for model '${modelId}'.`);
+}
+
+/**
+ * What a job keeps of the FAL plugin routing fixed: its endpoint, body,
+ * resolution and price, so a later edit to the file changes no queued work.
+ * Empty for any other still. More references than it takes are refused.
+ */
+function falStillWorkflow(routing: RoutingSnapshot, quality: string, referenceCount: number) {
+  if (routing.provider !== "fal" || !routing.workflow_id) return {};
+  const plugin = getWorkflowPlugin(routing.workflow_id);
+  if (!plugin || plugin.kind !== "image" || plugin.runtime.type !== "fal") {
+    throw Object.assign(new Error(`The workflow plugin '${routing.workflow_id}' is no longer a valid still workflow.`), { status: 404 });
+  }
+  refuseTooManyReferences(plugin, referenceCount);
+  const entry = falWorkflowEndpoint(plugin, referenceCount > 0 ? "Ref2VA" : "T2VA");
+  const resolution = falWorkflowResolution(plugin, quality);
+  const cost = estimateFalStillWorkflowCost(plugin.runtime.pricing, resolution);
+  return {
+    resolution,
+    workflow: { id: plugin.id, name: plugin.name, runtime: "fal", endpoint: entry.endpoint, input: entry.input, resolution },
+    cost: { estimated_usd: cost.totalUsd, details: `${plugin.name}: ${cost.breakdown}` },
+  };
 }
 
 /** Another take of a stills graph: a plugin's is rebuilt, since its seed may sit on any input. */
@@ -145,6 +174,7 @@ export function enqueueAssetImage(opts: EnqueueAssetImageOptions): EnqueueAssetI
     db,
   );
   const isFalImage = routing.provider === "fal";
+  const falWorkflow = falStillWorkflow(routing, opts.resolution ?? opts.imageQuality, referenceImages.length);
   const dims = resolveImageDimensions(opts.aspectRatio, opts.imageQuality);
   const firstSeed = opts.seed ?? Math.floor(Math.random() * 1000000000);
 
@@ -219,7 +249,8 @@ export function enqueueAssetImage(opts: EnqueueAssetImageOptions): EnqueueAssetI
             aspect_ratio: opts.aspectRatio,
             quality: opts.imageQuality,
             render_preset: opts.renderPreset,
-            fal_quality: opts.falQuality,
+            ...(falWorkflow.workflow ? {} : { fal_quality: opts.falQuality }),
+            ...falWorkflow,
             model_id: modelId,
             checkpoint,
             promptGraph: take.graph,
@@ -364,6 +395,7 @@ export function enqueueFolderShotStoryboard(opts: {
   // A storyboard is drawn at its own size, not the project's image quality; the take scales it down.
   const quality = opts.resolution ?? STORYBOARD_IMAGE_QUALITY;
   const frame = resolveImageDimensions(project.aspect_ratio, quality);
+  const falWorkflow = falStillWorkflow(routing, quality, referenceImages.length);
   const firstSeed = opts.seed ?? Math.floor(Math.random() * 1000000000);
   let baseGraph: Record<string, any> | undefined;
   let checkpoint: string | undefined;
@@ -421,7 +453,8 @@ export function enqueueFolderShotStoryboard(opts: {
             height: frame.height,
             aspect_ratio: project.aspect_ratio,
             quality,
-            fal_quality: "medium",
+            ...(falWorkflow.workflow ? {} : { fal_quality: "medium" }),
+            ...falWorkflow,
             model_id: routing.model_id,
             checkpoint,
             promptGraph: take.graph,

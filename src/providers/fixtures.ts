@@ -64,51 +64,6 @@ export interface EndpointFixture {
   };
 }
 
-export const FAL_H3_REFERENCE_VIDEO_FIXTURE: EndpointFixture = {
-  endpointId: "minimax/h3/reference-to-video",
-  provider: "fal",
-  purpose: "reference_video",
-  retrievalDate: "2026-10-11",
-  docUrl: "https://fal.ai/models/minimax/h3/reference-to-video",
-  pricing: {
-    unit: "output_second",
-    rates: {
-      "480p": 0.05,
-      "768p": 0.06,
-      "2K": 0.13,
-      additionalImageRefRate: 0.08,
-      includedFreeImageRefs: 5,
-    },
-    verifiedRates: {
-      "480p": true,
-      "768p": true,
-      "2K": true,
-      additionalImageRefRate: true,
-      includedFreeImageRefs: true,
-    },
-    notes:
-      "$0.05/s at 480p, $0.06/s at 768p and $0.13/s at 2K ($0.16/s at 4K, unused; 2K and 4K upscale a 768p render). The first five image references are free; each additional image is $0.08.",
-    verified: true,
-  },
-  supportedParams: {
-    resolutions: ["480P", "768P", "2K", "4K"],
-    aspectRatios: ["adaptive", "21:9", "16:9", "4:3", "1:1", "3:4", "9:16"],
-    durationRangeS: [5, 15],
-    promptExpansionModes: ["fast", "balanced", "quality"],
-    frameModes: ["Ref2VA", "FL2VA", "I2VA", "L2VA"],
-    maxInputReferences: 10,
-  },
-  behavioralNotes: {
-    promptExpansion:
-      "Prompt expansion is active upstream by default (balanced). No documented 'none' or 'off' bypass exists. Visible authored prompt remains byte-for-byte in Valryn database; any expanded prompt returned in output payload is stored separately as take provenance.",
-    audio: "Native H3 audio generated with speech and sound effects. 32 kHz stereo. Non-diegetic music off by default.",
-    knownUnknowns: [
-      "Billing rates for video/audio reference inputs not separately published by FAL.",
-      "Exact reference image rejection behavior when zero valid images are provided.",
-    ],
-  },
-};
-
 export const FAL_SUNBURST_IMAGE_EDIT_FIXTURE: EndpointFixture = {
   endpointId: "openai/gpt-image-2.6/sunburst/edit",
   provider: "fal",
@@ -203,57 +158,6 @@ export const FAL_SUNBURST_TEXT_TO_IMAGE_FIXTURE: EndpointFixture = {
     promptExpansion: "No internal prompt expansion mechanism.",
     audio: "N/A (Still image generation)",
     knownUnknowns: ["Exact token consumption depends on prompt length, complexity, and output dimensions."],
-  },
-};
-
-export const FAL_H3_FRAME_VIDEO_FIXTURE: EndpointFixture = {
-  endpointId: "minimax/h3/image-to-video",
-  provider: "fal",
-  purpose: "frame_video",
-  retrievalDate: "2026-10-11",
-  docUrl: "https://fal.ai/models/minimax/h3/image-to-video",
-  pricing: {
-    unit: "output_second",
-    rates: { "480p": 0.05, "768p": 0.06, "2K": 0.13 },
-    verifiedRates: { "480p": true, "768p": true, "2K": true },
-    notes: "$0.05/s at 480p, $0.06/s at 768p and $0.13/s at 2K ($0.16/s at 4K, unused; 2K and 4K upscale a 768p render).",
-    verified: true,
-  },
-  supportedParams: {
-    resolutions: ["480P", "768P", "2K", "4K"],
-    durationRangeS: [5, 15],
-    promptExpansionModes: ["fast", "balanced", "quality"],
-  },
-  behavioralNotes: {
-    promptExpansion: "Balanced expansion mode default.",
-    audio: "Native audio supported.",
-    knownUnknowns: ["Exact behavior of an omitted opening image is provider-defined."],
-  },
-};
-
-export const FAL_H3_TEXT_VIDEO_FIXTURE: EndpointFixture = {
-  endpointId: "minimax/h3/text-to-video",
-  provider: "fal",
-  purpose: "frame_video",
-  retrievalDate: "2026-09-23",
-  docUrl: "https://fal.ai/models/minimax/h3/text-to-video",
-  pricing: {
-    unit: "output_second",
-    rates: { "480p": 0.05, "768p": 0.06, "2K": 0.13 },
-    verifiedRates: { "480p": true, "768p": true, "2K": true },
-    notes: "$0.05/s at 480p, $0.06/s at 768p and $0.13/s at 2K ($0.16/s at 4K, unused; 2K and 4K upscale a 768p render).",
-    verified: true,
-  },
-  supportedParams: {
-    resolutions: ["480P", "768P", "2K", "4K"],
-    aspectRatios: ["21:9", "16:9", "4:3", "1:1", "3:4", "9:16"],
-    durationRangeS: [5, 15],
-    promptExpansionModes: ["disabled", "fast", "balanced", "quality"],
-  },
-  behavioralNotes: {
-    promptExpansion: "Balanced expansion mode default.",
-    audio: "Native audio supported.",
-    knownUnknowns: ["Valryn does not send target_audio_url; driving speech from a supplied clip is untested."],
   },
 };
 
@@ -402,11 +306,8 @@ export const ENDPOINT_FIXTURES: Record<string, EndpointFixture> = {
   [FAL_MUSIC_FIXTURE.endpointId]: FAL_MUSIC_FIXTURE,
   [FAL_SFX_FIXTURE.endpointId]: FAL_SFX_FIXTURE,
   [FAL_SYNC_SFX_FIXTURE.endpointId]: FAL_SYNC_SFX_FIXTURE,
-  "minimax/h3/reference-to-video": FAL_H3_REFERENCE_VIDEO_FIXTURE,
   "openai/gpt-image-2.6/sunburst/edit": FAL_SUNBURST_IMAGE_EDIT_FIXTURE,
   "openai/gpt-image-2.6/sunburst/text-to-image": FAL_SUNBURST_TEXT_TO_IMAGE_FIXTURE,
-  "minimax/h3/text-to-video": FAL_H3_TEXT_VIDEO_FIXTURE,
-  "minimax/h3/image-to-video": FAL_H3_FRAME_VIDEO_FIXTURE,
   [FAL_QWEN_TTS_FIXTURE.endpointId]: FAL_QWEN_TTS_FIXTURE,
   [FAL_QWEN_VOICE_CLONE_FIXTURE.endpointId]: FAL_QWEN_VOICE_CLONE_FIXTURE,
   [FAL_QWEN_VOICE_DESIGN_FIXTURE.endpointId]: FAL_QWEN_VOICE_DESIGN_FIXTURE,
@@ -420,9 +321,6 @@ export const ENDPOINT_FIXTURES: Record<string, EndpointFixture> = {
 export const FAL_ENDPOINTS = {
   imageEdit: FAL_SUNBURST_IMAGE_EDIT_FIXTURE.endpointId,
   imageTextToImage: FAL_SUNBURST_TEXT_TO_IMAGE_FIXTURE.endpointId,
-  videoReference: FAL_H3_REFERENCE_VIDEO_FIXTURE.endpointId,
-  videoFrames: FAL_H3_FRAME_VIDEO_FIXTURE.endpointId,
-  videoText: FAL_H3_TEXT_VIDEO_FIXTURE.endpointId,
   backgroundRemoval: FAL_BIREFNET_VIDEO_FIXTURE.endpointId,
   audioTts: FAL_QWEN_TTS_FIXTURE.endpointId,
   voiceClone: FAL_QWEN_VOICE_CLONE_FIXTURE.endpointId,

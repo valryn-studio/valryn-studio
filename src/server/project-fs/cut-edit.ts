@@ -22,19 +22,22 @@ import {
   readCut,
   readSrt,
   resolveCut,
+  settleCut,
   spokenItems,
+  srtLanguages,
   subtitlePaths,
   subtitlesOf,
   versionSubtitles,
   type Timeline,
 } from "./cut";
-import { writeTextAtomicSync } from "./atomic-write";
+import { readTextSync, writeTextAtomicSync } from "./atomic-write";
 import type { CutCamera, CutGrade, CutMix, SubtitleStyle } from "./format";
 import { findCamera } from "../media/cameras";
 import { parseCube } from "../media/grade";
 import { writeUnderFreeName } from "./export-name";
 import { FILM_FPS } from "./film-fps";
 import { parseSrt, srtText, type Cue } from "./media-helpers";
+import { keepTakeLengths, type TakeLengths } from "./cut-follow";
 import { followEdit, whenSaid } from "./subtitle-follow";
 import { SHORTEST_SUBTITLE_S } from "./subtitle-lines";
 
@@ -59,7 +62,7 @@ export const cutHash = (text: string | null) => (text === null ? "none" : create
 
 async function readCutText(root: string): Promise<string | null> {
   try {
-    return await readFile(path.join(root, CUT_FILE), "utf8");
+    return readTextSync(path.join(root, CUT_FILE));
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
     throw error;
@@ -78,6 +81,8 @@ interface SrtState {
 }
 interface CutState {
   text: string | null;
+  /** In a snapshot: the lengths of the current takes its times were placed against (cut-follow.ts). */
+  lengths?: TakeLengths;
   srt?: SrtState;
   more?: SrtState[];
 }
@@ -93,7 +98,7 @@ async function readState(root: string): Promise<CutState> {
   }
   const read = async (relative: string): Promise<SrtState | null> => {
     try {
-      return { path: relative, text: await readFile(await resolveProjectPath(root, relative), "utf8") };
+      return { path: relative, text: readTextSync(await resolveProjectPath(root, relative)) };
     } catch {
       return null;
     }
@@ -225,6 +230,31 @@ async function serially<T>(root: string, work: () => Promise<T>): Promise<T> {
   }
 }
 
+/** The takes' lengths this cut stands on, kept so a later take of another length moves what comes after it. */
+async function keepLengths(root: string): Promise<TakeLengths> {
+  const { cut } = await readCut(root);
+  const { lengths, fingerprint } = await settleCut(root, cut, await scanProject(root));
+  await keepTakeLengths(root, fingerprint, lengths).catch(() => undefined);
+  return lengths;
+}
+
+/**
+ * The cut as an edit starts from it: when a current take's length changed
+ * since the last one, the times that moved with the picture are written
+ * first. Not an undo step: what the film shows does not change.
+ */
+async function settledState(root: string, projectId: string, state: CutState): Promise<CutState> {
+  if (state.text === null) return state;
+  const { cut, lines, lengths } = await settleCut(root, parse(state.text), await scanProject(root));
+  if (!lines) return { ...state, lengths };
+  for (const srt of srtsOf(state)) {
+    const moved = lines.get(srt.path);
+    if (moved) writeTextAtomicSync(await resolveProjectPath(root, srt.path), srtText(moved));
+  }
+  write(projectId, cut);
+  return { ...(await readState(root)), lengths: await keepLengths(root) };
+}
+
 export interface CutEditContext {
   /** The cut as resolved before this edit, ids in place, for edits made in film time; its cues are every version's. */
   timeline: () => Promise<Timeline>;
@@ -255,16 +285,16 @@ async function editCutNow<T>(
   options: { base?: string; needsEdit?: boolean; layersOnly?: boolean },
   change: (cut: CutFile, ctx: CutEditContext) => Promise<T> | T,
 ): Promise<{ result: T; base: string }> {
-  const state = await readState(root);
-  const before = state.text;
-  const current = stateHash(state);
+  const found = await readState(root);
+  const current = stateHash(found);
   if (options.base !== undefined && options.base !== current) {
     throw Object.assign(new Error(`cut.json changed since it was read (now ${current}). Read the cut again and redo the edit on it.`), {
       status: 409,
       base: current,
     });
   }
-  let cut = withIds(parse(before));
+  const state = await settledState(root, projectId, found);
+  let cut = withIds(parse(state.text));
   if (options.needsEdit && !cut.edit) cut = { ...cut, edit: await explicitEdit(root) };
   const working = cut;
   const read: SrtLines[] = [];
@@ -276,7 +306,7 @@ async function editCutNow<T>(
       /* get_cut reports it */
     }
   }
-  const resolved = () => resolveCut(root, { cut: working, exists: true }, { all: true });
+  const resolved = () => resolveCut(root, { cut: working, exists: true }, { all: true, settled: true });
   const ctx: CutEditContext = {
     root,
     timeline: resolved,
@@ -316,6 +346,7 @@ async function editCutNow<T>(
     if (text !== srtText(parseSrt(srt.text))) writeTextAtomicSync(await resolveProjectPath(root, srt.path), text);
   }
   write(projectId, cut);
+  await keepLengths(root);
   await push(root, "undo", state);
   await clear(root, "redo");
   return { result, base: await cutBase(root) };
@@ -324,17 +355,6 @@ async function editCutNow<T>(
 interface SrtLines {
   srt: SrtState;
   lines: Cue[];
-}
-
-/** The languages each .srt is the subtitles of; null is a film without languages. */
-function srtLanguages(cut: CutFile): Map<string, Array<string | null>> {
-  const found = new Map<string, Array<string | null>>();
-  const languages = cutLanguages(cut);
-  for (const language of languages.length ? languages : [null]) {
-    const relative = subtitlesOf(versionSubtitles(cut, language))?.path;
-    if (relative) found.set(relative, [...(found.get(relative) ?? []), language]);
-  }
-  return found;
 }
 
 /** Move every version's lines with what an edit moved, in place; the lines that went with removed picture. */
@@ -372,7 +392,7 @@ export async function retimeSubtitles(root: string, projectId: string, language:
         status: 400,
       });
     const lines = ctx.srt(entry.path);
-    const timeline = await resolveCut(root, { cut, exists: true }, { language: tag });
+    const timeline = await resolveCut(root, { cut, exists: true }, { language: tag, settled: true });
     const said = whenSaid(lines, await cutSpokenUnits(root, await scanProject(root), timeline));
     if (!said)
       throw Object.assign(
@@ -427,14 +447,15 @@ export async function editSubtitleLines<T>(
   language?: string,
 ): Promise<{ result: T; base: string }> {
   return serially(root, async () => {
-    const state = await readState(root);
-    const current = stateHash(state);
+    const found = await readState(root);
+    const current = stateHash(found);
     if (base !== undefined && base !== current) {
       throw Object.assign(
         new Error(`cut.json or its subtitles changed since they were read (now ${current}). Read the cut again and redo the edit on it.`),
         { status: 409, base: current },
       );
     }
+    const state = await settledState(root, projectId, found);
     const cut = parse(state.text);
     const named = subtitlesOf(versionSubtitles(cut, cutLanguage(cut, language)))?.path;
     const srt = srtsOf(state).find((entry) => entry.path === named);
@@ -460,6 +481,7 @@ export async function editSubtitleLines<T>(
     lines.sort((a, b) => a.start - b.start || a.end - b.end);
     writeTextAtomicSync(await resolveProjectPath(root, srt.path), srtText(lines));
     editProject(projectId).changed();
+    await keepLengths(root);
     await push(root, "undo", state);
     await clear(root, "redo");
     return { result, base: await cutBase(root) };
@@ -476,11 +498,11 @@ export async function stepCut(root: string, projectId: string, direction: "undo"
 }
 
 async function stepCutNow(root: string, projectId: string, direction: "undo" | "redo", base?: string) {
-  const now = await readState(root);
-  if (base !== undefined && base !== stateHash(now)) {
-    throw Object.assign(new Error(`cut.json changed since it was read (now ${stateHash(now)}). Read the cut again first.`), {
+  const found = await readState(root);
+  if (base !== undefined && base !== stateHash(found)) {
+    throw Object.assign(new Error(`cut.json changed since it was read (now ${stateHash(found)}). Read the cut again first.`), {
       status: 409,
-      base: stateHash(now),
+      base: stateHash(found),
     });
   }
   const step = await peek(root, direction);
@@ -489,7 +511,7 @@ async function stepCutNow(root: string, projectId: string, direction: "undo" | "
   const cut = parse(snapshot.text);
   // A snapshot may play a take deleted since. A cut that does not read stops every other edit, so it is refused and kept.
   try {
-    await resolveCut(root, { cut, exists: snapshot.text !== null }, { all: true });
+    await resolveCut(root, { cut, exists: snapshot.text !== null }, { all: true, settled: true });
   } catch (error) {
     throw Object.assign(
       new Error(
@@ -498,16 +520,20 @@ async function stepCutNow(root: string, projectId: string, direction: "undo" | "
       { status: 409 },
     );
   }
+  const now = await settledState(root, projectId, found);
   // What is there now goes on the other stack, every subtitle file the snapshot restores included.
   const restored = srtsOf(snapshot);
   const held = srtsOf(now);
   for (const { path: relative } of restored) {
     if (held.some((entry) => entry.path === relative)) continue;
-    const text = await readFile(await resolveProjectPath(root, relative), "utf8").catch(() => null);
+    const text = await resolveProjectPath(root, relative)
+      .then(readTextSync)
+      .catch(() => null);
     if (text !== null) held.push({ path: relative, text });
   }
   const current: CutState = {
     text: now.text,
+    ...(now.lengths ? { lengths: now.lengths } : {}),
     ...(held.length ? { srt: held[0] } : {}),
     ...(held.length > 1 ? { more: held.slice(1) } : {}),
   };
@@ -515,6 +541,10 @@ async function stepCutNow(root: string, projectId: string, direction: "undo" | "
   write(projectId, cut);
   await rm(file, { force: true });
   for (const srt of restored) writeTextAtomicSync(await resolveProjectPath(root, srt.path), srt.text);
+  // The step's times stand on the takes it was made with: a take that changed length since still moves what comes after it.
+  const { cut: back } = await readCut(root);
+  const { fingerprint, lengths } = await settleCut(root, back, await scanProject(root));
+  await keepTakeLengths(root, fingerprint, { ...lengths, ...snapshot.lengths }).catch(() => undefined);
   await push(root, direction === "undo" ? "redo" : "undo", current);
   return { base: await cutBase(root) };
 }

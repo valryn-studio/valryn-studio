@@ -98,6 +98,9 @@ export function modalControlPlaneOrigin(backendUrl: string): string | null {
   return url.origin;
 }
 
+/** A request ComfyUI did not answer in time. Unlike a refused connection, it does not mean ComfyUI is gone: one loading or rendering a large model can stay silent for minutes. */
+export class ComfyTimeoutError extends Error {}
+
 export class ComfyClient {
   private url: string;
   private options: ComfyClientOptions;
@@ -200,7 +203,7 @@ export class ComfyClient {
         req.on("error", (err) => reject(err));
         req.on("timeout", () => {
           req.destroy();
-          reject(new Error(`ComfyUI request to ${path} timed out`));
+          reject(new ComfyTimeoutError(`ComfyUI request to ${path} timed out`));
         });
 
         if (payload) {

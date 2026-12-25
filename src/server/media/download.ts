@@ -28,6 +28,12 @@ function closeWritable(sink: Writable): Promise<void> {
   });
 }
 
+/** The HTTP status a file's own server answered a failed download with, also when that failure was wrapped; undefined for any other error. */
+export function downloadStatusOf(error: unknown): number | undefined {
+  const { downloadStatus, cause } = (error ?? {}) as { downloadStatus?: number; cause?: { downloadStatus?: number } };
+  return downloadStatus ?? cause?.downloadStatus;
+}
+
 /** Enforce bounds across headers, redirects and body; never leak auth across origins. */
 async function transfer(url: string, sink: Writable, options: DownloadOptions = {}): Promise<void> {
   const controller = new AbortController();

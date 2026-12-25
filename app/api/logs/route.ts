@@ -10,7 +10,10 @@ export async function GET(request: Request) {
 
   // SQLite is the durable source. readLog collapses repeated diagnostics for display.
   const recent = url.searchParams.get("costs") === "only" ? [] : readLog({ level, limit });
-  const allCosts = level && level !== "info" ? [] : readCostEvents();
+  // The Jobs table reads costs from a time, then only those after the last it has.
+  const since = url.searchParams.get("since") || undefined;
+  const after = Number(url.searchParams.get("after")) || undefined;
+  const allCosts = level && level !== "info" ? [] : readCostEvents({ since, after });
   const entries = [...new Map([...recent, ...allCosts].map((entry) => [entry.id, entry])).values()].sort((a, b) => b.id - a.id);
   const missing = [...new Set(entries.flatMap((entry) => (entry.cost?.job_id && !entry.cost.request_id ? [entry.cost.job_id] : [])))];
   const requests = new Map<string, string>();

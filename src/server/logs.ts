@@ -146,21 +146,15 @@ export function readLog(options: { level?: LogLevel; limit?: number } = {}): Log
   return entries.reverse();
 }
 
-/** Cost history is not bounded by the diagnostic display window; `since` (an ISO time) keeps only events at or after it. */
-export function readCostEvents(options: { since?: string } = {}): LogEntry[] {
-  const rows = (
-    options.since
-      ? getDb()
-          .prepare(
-            "SELECT id, at, level, source, message, detail, cost_json FROM activity_events WHERE cost_json IS NOT NULL AND at >= ? ORDER BY id DESC",
-          )
-          .all(options.since)
-      : getDb()
-          .prepare(
-            "SELECT id, at, level, source, message, detail, cost_json FROM activity_events WHERE cost_json IS NOT NULL ORDER BY id DESC",
-          )
-          .all()
-  ) as EventRow[];
+/** Cost history is not bounded by the diagnostic display window; `since` (an ISO time) keeps only events at or after it, `after` only those with a later id. */
+export function readCostEvents(options: { since?: string; after?: number } = {}): LogEntry[] {
+  const rows = getDb()
+    .prepare(
+      `SELECT id, at, level, source, message, detail, cost_json FROM activity_events WHERE cost_json IS NOT NULL${
+        options.since ? " AND at >= @since" : ""
+      }${options.after ? " AND id > @after" : ""} ORDER BY id DESC`,
+    )
+    .all({ since: options.since, after: options.after }) as EventRow[];
   return rows.map(decode);
 }
 

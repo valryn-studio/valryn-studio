@@ -575,4 +575,65 @@ describe("Strict reverse-order delete chains (5 -> 4 -> 3 -> 2 -> 1)", () => {
     // The sidecar on disk is untouched.
     expect(JSON.parse(await readFile(join(root, views[2].replace(".png", ".json")), "utf8")).id).toBe(shared);
   });
+
+  const blocked = (action: Promise<unknown>) =>
+    action.then(
+      () => null,
+      (error) => error.data?.blocked_by ?? error.message,
+    );
+
+  test("an asset the cut or the narrator uses is kept, and goes once neither does", async () => {
+    const still = "locations/alley/images/view-01.png";
+    await writeMedia(still, { role: "view" });
+    await writeFile(join(root, "scenes", "01-open", "scene.json"), JSON.stringify({ id: ids.scene1, name: "Open" }));
+    await writeFile(join(root, "cut.json"), JSON.stringify({ edit: [{ image: still, duration_s: 2 }] }));
+    expect(await blocked(deleteAssetFolder(projectId, ids.alley, db))).toEqual(["cut.json"]);
+    await rm(join(root, "cut.json"));
+    const project = JSON.parse(await readFile(join(root, "valryn.json"), "utf8"));
+    const voice = { reference_audio: "locations/alley/audio/voice.wav", reference_text: "Hello." };
+    await writeFile(join(root, "valryn.json"), JSON.stringify({ ...project, narrator: voice }));
+    expect(await blocked(deleteAssetFolder(projectId, ids.alley, db))).toEqual(["valryn.json"]);
+    await writeFile(join(root, "valryn.json"), JSON.stringify(project));
+    await deleteAssetFolder(projectId, ids.alley, db);
+    expect(fs.existsSync(join(root, still))).toBe(false);
+  });
+
+  test("a shot whose take the cut names by id alone is kept", async () => {
+    const id = crypto.randomUUID();
+    await writeMedia("scenes/02-next/shots/01-turn/takes/take-01.mp4", { id });
+    await writeFile(join(root, "cut.json"), JSON.stringify({ edit: [{ take: id }] }));
+    expect(await blocked(deleteShotFolder(projectId, ids.shot2, db))).toEqual(["cut.json"]);
+  });
+
+  test("a take or a sound another shot is conditioned on is kept", async () => {
+    const take = "scenes/01-open/shots/01-walk/takes/take-01.mp4";
+    const sound = "scenes/01-open/shots/01-walk/audio/line-01.wav";
+    await mkdir(join(root, "scenes", "01-open", "shots", "01-walk", "audio"), { recursive: true });
+    await writeMedia(take, {});
+    await writeMedia(sound, { kind: "audio", role: "speech" });
+    const file = join(root, "scenes", "02-next", "shots", "01-turn", "shot.json");
+    const shot = JSON.parse(await readFile(file, "utf8"));
+    await writeFile(file, JSON.stringify({ ...shot, conditioning: { mode: "references", references: [take, sound] } }));
+    for (const path of [take, sound])
+      expect(await blocked(deleteMedia(projectId, path, db)), path).toContain("in the conditioning of scenes/02-next/shots/01-turn");
+  });
+
+  test("subtitles beside a film are reported deleted though the film's own sidecar stays", async () => {
+    await mkdir(join(root, "exports"), { recursive: true });
+    await writeMedia("exports/film-01.mp4", { role: "export" });
+    await writeFile(join(root, "exports", "film-01.srt"), "1");
+    expect(await deleteMediaBatch(projectId, ["exports/film-01.srt"], db)).toMatchObject({ deleted: 1, refused: 0 });
+    expect(fs.existsSync(join(root, "exports", "film-01.json"))).toBe(true);
+  });
+
+  test("a failure that is not the Trash's own refusal is reported as itself", async () => {
+    const still = "characters/hero/images/view-01.png";
+    await writeMedia(still, { role: "view" });
+    // The per-file check only collects, so the first call is the real one.
+    vi.mocked(moveManyToSystemTrash).mockImplementationOnce(() => {
+      throw new Error("disk failed");
+    });
+    await expect(deleteMediaBatch(projectId, [still], db)).rejects.toThrow("disk failed");
+    expect(fs.existsSync(join(root, still))).toBe(true);
+  });
 });

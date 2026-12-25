@@ -71,7 +71,7 @@ function AssetForm({ projectId, asset, onSaved, onNavigateAssociated }: AssetEdi
                     key={`${ref.kind}:${ref.id}`}
                     type="button"
                     onClick={() => onNavigateAssociated(target)}
-                    className="flex w-full items-center gap-2 px-2.5 py-1.5 rounded-lg bg-surface-2 hover:bg-surface-3 border border-hairline text-left text-xs text-ink transition-colors cursor-pointer"
+                    className="flex w-full items-center gap-2 px-2.5 py-1.5 rounded-lg bg-surface-2 hover:bg-surface-2/70 border border-hairline text-left text-xs text-ink transition-colors cursor-pointer"
                   >
                     <Icon.film size={12} strokeWidth={ICON_STROKE} className="text-ink-dim flex-none" />
                     <span className="truncate flex-1">{ref.label}</span>

@@ -99,16 +99,16 @@ AUK_NODE_COMMIT = "370b4d922157289d33ca19dbd566c741e67146c0"
 AUK_PACKAGES = "x_transformers==2.31.10 qwen-omni-utils==0.0.9 audioread==3.1.0 omegaconf==2.3.1 torchdiffeq==0.2.5"
 
 # Pinned ComfyUI commit
-# ComfyUI 0.48.0 and 20 commits (the bundled Local pin is in config/models.json),
-# the commit ACE was tested on with Local: ACE Music v1 Flash's core nodes
+# ComfyUI 0.50.0, the release the bundled Local pins (config/models.json) and the
+# one ACE and YuE2 were tested on with Local: ACE Music v1 Flash's core nodes
 # (AceMusicFlashGenerateABC, TextEncodeAceMusicFlash,
 # EmptyAceMusicFlashLatentAudio), Qwen Image 2.1, the int8 convrot H3 VAE, and
 # comfy-kitchen attention (ModelAttentionBackend), which its requirements.txt
-# installs (comfy-kitchen 0.2.43, comfy-aimdo 0.6.2), on the PyTorch pinned in
+# installs (comfy-kitchen 0.2.45, comfy-aimdo 0.6.2), on the PyTorch pinned in
 # runtime.py, as Local runs it.
 #
 # It keeps `transformers>=4.50.3` with no ceiling, so the
 # QWEN_TTS_TRANSFORMERS pin above still satisfies it and Qwen3-TTS still shares
 # the environment. That ceiling is the thing to re-check on the next bump: the
 # node breaks on transformers 5.
-COMFY_COMMIT = "35415aed11de69d5aee991790e29648e3dabfacd"
+COMFY_COMMIT = "908b255d84823bcd8449ce149bdd1ef3706a6490"

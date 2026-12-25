@@ -20,15 +20,15 @@ afterEach(() => {
   global.fetch = originalFetch;
 });
 
-const SEEDANCE = {
-  id: "seedance-2-5",
-  name: "Seedance 2.5",
+const HAPPYWAN = {
+  id: "happywan",
+  name: "HappyWan",
   kind: "video",
   runtime: "fal",
-  duration_s: [4, 30],
+  duration_s: [2, 45],
   conditioning: ["frames", "references"],
   resolutions: { "768p": "720p" },
-  per_second_usd: { "720p": 0.473 },
+  per_second_usd: { "720p": 0.1 },
 };
 const FAL = [{ provider: "fal", id: "fal-default", name: "FAL.AI", status: "available" }];
 
@@ -36,8 +36,7 @@ function renderBar(activeTab: "videos" | "images", workflowsUrl: string[]) {
   global.fetch = vi.fn(async (url: any) => {
     if (String(url).startsWith("/api/workflows")) {
       workflowsUrl.push(String(url));
-      // FAL runs no still plugin: stills are ComfyUI only.
-      return new Response(JSON.stringify({ workflows: String(url).includes("kind=image") ? [] : [SEEDANCE], invalid: [] }), {
+      return new Response(JSON.stringify({ workflows: String(url).includes("kind=image") ? [] : [HAPPYWAN], invalid: [] }), {
         status: 200,
       });
     }
@@ -59,21 +58,19 @@ function renderBar(activeTab: "videos" | "images", workflowsUrl: string[]) {
   );
 }
 
-it("video picks the workflow first: built-in H3 workflows, then the provider's plugins, and the choice relabels the chip", async () => {
+it("on FAL, video lists its plugins alone, starts on the first, and the choice relabels the chip", async () => {
   const urls: string[] = [];
   renderBar("videos", urls);
-  const chip = await screen.findByRole("button", { name: "Video workflow: MiniMax H3 Image to Video" });
+  const chip = await screen.findByRole("button", { name: "Video workflow: HappyWan Image to Video" });
   expect(urls).toEqual(["/api/workflows?provider=fal"]);
   fireEvent.click(chip);
   expect(screen.getAllByRole("menuitemradio").map((item) => item.textContent)).toEqual([
-    "MiniMax H3 Reference to VideoBuilt-in",
-    "MiniMax H3 Image to VideoBuilt-in",
-    "Seedance 2.5 Reference to VideoFAL plugin",
-    "Seedance 2.5 Image to VideoFAL plugin",
+    "HappyWan Reference to VideoFAL plugin",
+    "HappyWan Image to VideoFAL plugin",
   ]);
-  expect(screen.getByRole("menuitemradio", { name: /MiniMax H3 Image to Video/ }).getAttribute("aria-checked")).toBe("true");
-  fireEvent.click(screen.getByRole("menuitemradio", { name: /Seedance 2\.5 Reference to Video/ }));
-  expect(screen.getByRole("button", { name: "Video workflow: Seedance 2.5 Reference to Video" })).toBeTruthy();
+  expect(screen.getByRole("menuitemradio", { name: /HappyWan Image to Video/ }).getAttribute("aria-checked")).toBe("true");
+  fireEvent.click(screen.getByRole("menuitemradio", { name: /HappyWan Reference to Video/ }));
+  expect(screen.getByRole("button", { name: "Video workflow: HappyWan Reference to Video" })).toBeTruthy();
 });
 
 function renderLocal(activeTab: "videos" | "images") {
@@ -154,19 +151,19 @@ it("a chosen plugin is sent with the shot, and the built-in model sends none", a
     generatorKind: "frames" as const,
     attachedRefs: [],
   };
-  await queueShotVideo({ ...base, workflow: "seedance-2-5" });
+  await queueShotVideo({ ...base, workflow: "happywan" });
   await queueShotVideo({ ...base, workflow: null });
-  expect(bodies[0].workflow).toBe("seedance-2-5");
+  expect(bodies[0].workflow).toBe("happywan");
   expect(bodies[1]).not.toHaveProperty("workflow");
   expect(bodies[1]).not.toHaveProperty("turbo");
 });
 
 it("prices a chosen plugin from its own rate, with a dollar sign like every other price", async () => {
   renderBar("videos", []);
-  fireEvent.click(await screen.findByRole("button", { name: "Video workflow: MiniMax H3 Image to Video" }));
-  fireEvent.click(screen.getByRole("menuitemradio", { name: /Seedance 2\.5 Image to Video/ }));
-  // 5 s at Seedance's published 720p rate, which the project's 768p maps to.
-  expect(await screen.findByText(/^~\$2\.37$/)).toBeTruthy();
+  fireEvent.click(await screen.findByRole("button", { name: "Video workflow: HappyWan Image to Video" }));
+  fireEvent.click(screen.getByRole("menuitemradio", { name: /HappyWan Image to Video/ }));
+  // 5 s at HappyWan's published 720p rate, which the project's 768p maps to.
+  expect(await screen.findByText(/^~\$0\.50$/)).toBeTruthy();
 });
 
 const STILL = { id: "my-still", name: "My Still", kind: "image", runtime: "comfyui" };

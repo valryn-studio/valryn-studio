@@ -135,7 +135,7 @@ describe("media record", () => {
 
     const jobId = insertJob(
       {
-        routing: { provider: "fal", model_id: "seedance-2.5" },
+        routing: { provider: "fal", model_id: "alibaba/happy-wan/image-to-video" },
         seed: 42,
         snapshot: {
           text: { prompt: "the prompt that was rendered" },
@@ -158,7 +158,7 @@ describe("media record", () => {
       origin: "generated",
       prompt: "the prompt that was rendered",
       provider: "fal",
-      model: "seedance-2.5",
+      model: "alibaba/happy-wan/image-to-video",
       seed: 42,
       cost: { usd: 0.42, basis: "estimated" },
       request_id: "req-1",

@@ -9,6 +9,7 @@ import { landFolderMedia, readId, type FolderJobTarget } from "../project-fs/lan
 import type { SidecarFile } from "../project-fs/format";
 import type { QueueJob } from "./job-types";
 import { isTerminalFalError } from "../fal/client";
+import { falErrorMessage } from "../fal/error-message";
 
 /*
   What every editor utility job (media-jobs.ts) shares: the hooks the worker
@@ -100,7 +101,7 @@ export async function falRun(hooks: MediaJobHooks, endpoint: string, input: Reco
     return result.data;
   } catch (error) {
     if (accepted && !hooks.signal.aborted && !isTerminalFalError(error)) throw new FalRequestPending(accepted, error);
-    throw error;
+    throw isTerminalFalError(error) ? new Error(falErrorMessage(error), { cause: error }) : error;
   }
 }
 

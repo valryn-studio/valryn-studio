@@ -51,3 +51,23 @@ it("draws the options menu on the page, where the card cannot clip it, and close
   fireEvent.scroll(window);
   expect(view.queryByText("Delete stack")).toBeNull();
 });
+
+it("lifts the loading veil once a hovered take plays, even if its poster never arrived", () => {
+  vi.stubGlobal(
+    "IntersectionObserver",
+    class {
+      constructor(callback: (entries: Array<{ isIntersecting: boolean }>) => void) {
+        queueMicrotask(() => act(() => callback([{ isIntersecting: true }])));
+      }
+      observe() {}
+      disconnect() {}
+    },
+  );
+  const view = render(<MediaCard title="Take" videoSrc="/take.mp4" thumbSrc="/poster.jpg" videoHoverPlay />);
+  return Promise.resolve().then(() => {
+    fireEvent.mouseEnter(view.container.firstElementChild!);
+    expect(view.container.querySelector("[data-loading]")).not.toBeNull();
+    fireEvent.loadedData(view.container.querySelector("video")!);
+    expect(view.container.querySelector("[data-loading]")).toBeNull();
+  });
+});

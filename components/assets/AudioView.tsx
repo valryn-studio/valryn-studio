@@ -252,7 +252,7 @@ export function AudioView({ projectId, heading, onRefresh, refreshTrigger, onReu
                   : []),
                 ...mediaMenu(t, {
                   url: audioUrl,
-                  filename: `${track.name || "audio"}.m4a`,
+                  filename: track.original_filename || track.file_path.split("/").pop() || track.name,
                   onDelete: () => confirmDelete.ask(() => handleTrashAudio(track)),
                 }),
               ];

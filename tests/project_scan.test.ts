@@ -202,3 +202,15 @@ test("validation names a renamed valryn.json key, since the format would otherwi
     message: expect.stringContaining("narrator"),
   });
 });
+
+test("validation finds a conditioning frame named from the project's folder, as a render does", async () => {
+  const root = await fixture();
+  const file = join(root, "scenes", "01-first", "shots", "02-middle", "shot.json");
+  const shot = JSON.parse(await readFile(file, "utf8"));
+  const start = async (named: string) => {
+    await writeFile(file, JSON.stringify({ ...shot, conditioning: { mode: "start", start: named } }));
+    return (await validateProject(root)).filter((issue) => issue.pointer === "/conditioning/start");
+  };
+  expect(await start("characters/mother/images/sheet-01.png")).toEqual([]);
+  expect(await start("characters/mother/images/sheet-09.png")).toHaveLength(1);
+});

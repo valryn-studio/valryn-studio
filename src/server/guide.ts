@@ -4,7 +4,7 @@ import path from "node:path";
 import { MAX_DURATION_S, MIN_DURATION_S } from "../media/dims";
 import { REF2VA_MAX_AUDIO, REF2VA_MAX_FILES, REF2VA_MAX_IMAGES, REF2VA_MAX_VIDEOS } from "./comfy/graphs/h3_ref2va";
 import { CONCURRENCY_DEFAULTS, MACHINE_LANE_SLOTS } from "../providers/concurrency-limits";
-import { FAL_H3_REFERENCE_VIDEO_FIXTURE, FAL_MUSIC_FIXTURE } from "../providers/fixtures";
+import { FAL_MUSIC_FIXTURE } from "../providers/fixtures";
 import { WAIT_MAX_SECONDS } from "./ops/lib/jobs";
 import { NARRATION_CLEARANCE_S } from "./project-fs/cut";
 import { CUT_CROSS_S, CUT_SNAP_S, LATIN_LINE_WIDTH, SHORTEST_SUBTITLE_S } from "./project-fs/subtitle-lines";
@@ -72,7 +72,6 @@ function guideValues(): Record<string, string> {
     MODAL_CONCURRENCY_DEFAULT: String(CONCURRENCY_DEFAULTS.modal),
     RUNNINGHUB_CONCURRENCY_DEFAULT: String(CONCURRENCY_DEFAULTS.runninghub),
     FAL_LYRIA_USD: Number(FAL_MUSIC_FIXTURE.pricing.rates.perGeneration).toFixed(2),
-    FAL_MIN_TAKE_S: String(FAL_H3_REFERENCE_VIDEO_FIXTURE.supportedParams.durationRangeS![0]),
     WAIT_MAX_S: String(WAIT_MAX_SECONDS),
     NARRATION_CLEARANCE_S: String(NARRATION_CLEARANCE_S),
     SUBTITLE_SNAP_S: String(CUT_SNAP_S),

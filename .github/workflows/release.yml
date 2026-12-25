@@ -41,14 +41,15 @@ jobs:
       # Also fills Puppeteer's cache with the chrome-headless-shell the release copies.
       - run: npm ci
 
+      # Unpacked outside the checkout: HyperFrames never runs an FFmpeg that PATH names inside the project.
       - name: Fetch FFmpeg
         shell: pwsh
         run: |
           Invoke-WebRequest "$env:FFMPEG_URL" -OutFile ffmpeg.zip
           $actual = (Get-FileHash ffmpeg.zip -Algorithm SHA256).Hash.ToLower()
           if ($actual -ne $env:FFMPEG_SHA256) { throw "FFmpeg sha256 $actual, expected $env:FFMPEG_SHA256" }
-          Expand-Archive ffmpeg.zip -DestinationPath ffmpeg-download
-          $bin = (Get-ChildItem ffmpeg-download -Recurse -Filter ffmpeg.exe | Select-Object -First 1).DirectoryName
+          Expand-Archive ffmpeg.zip -DestinationPath "$env:RUNNER_TEMP/ffmpeg"
+          $bin = (Get-ChildItem "$env:RUNNER_TEMP/ffmpeg" -Recurse -Filter ffmpeg.exe | Select-Object -First 1).DirectoryName
           "FFMPEG_BIN=$bin" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
           $bin | Out-File $env:GITHUB_PATH -Append -Encoding utf8
 

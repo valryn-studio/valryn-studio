@@ -30,6 +30,7 @@ import { catalog, VALRYN_MOTION_DIR, type CatalogItem } from "../src/server/moti
 import { addMotionItem } from "../src/server/motion/composition";
 import { stageRuntime } from "../src/server/motion/runtime";
 import { motionWorkersDefault, renderWorkers } from "../src/server/motion/workers";
+import { renderToolEnv } from "../src/server/queue/media/motion";
 
 const run = promisify(execFile);
 const RENDER_SCRIPT = path.resolve(process.cwd(), "scripts", "motion-render.mjs");
@@ -79,6 +80,11 @@ async function renderItem(item: CatalogItem, work: string): Promise<string | nul
   });
   const index = path.join(folder, "index.html");
   let html = await readFile(index, "utf8");
+  // The render's root is the composition folder: the clip is put inside it, as the app's render stages a project file.
+  if (video) {
+    await copyFile(path.join(root, video), path.join(folder, "filler.mp4"));
+    html = html.split(path.posix.relative("cut/motion/preview", video)).join("filler.mp4");
+  }
   // Long examples are previewed by their opening seconds.
   const declared = Number(/data-duration="([\d.]+)"/.exec(html)?.[1] ?? 5);
   const duration = Math.min(MAX_PREVIEW_S, declared > 0 ? declared : 5);
@@ -106,7 +112,7 @@ async function renderItem(item: CatalogItem, work: string): Promise<string | nul
       ],
       {
         stdio: ["ignore", "pipe", "pipe"],
-        env: { ...process.env, HYPERFRAMES_DEBUG: "", PRODUCER_DISABLE_HEALTH_WORKER: "1" },
+        env: { ...process.env, ...renderToolEnv(), HYPERFRAMES_DEBUG: "", PRODUCER_DISABLE_HEALTH_WORKER: "1" },
       },
     );
     const timer = setTimeout(() => child.kill(), 180_000);
@@ -114,6 +120,8 @@ async function renderItem(item: CatalogItem, work: string): Promise<string | nul
     child.stdout.on("data", (chunk) => {
       last = String(chunk).trim().split("\n").pop() ?? last;
     });
+    // Read, so a renderer that logs much never blocks on a full pipe.
+    child.stderr.resume();
     child.on("close", (code) => {
       clearTimeout(timer);
       if (code === 0) resolve();

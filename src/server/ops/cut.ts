@@ -113,14 +113,15 @@ export const getCut = defineOp({
   description: `Read cut.json as the Assembly view shows it: the resolved timeline (every picture item with its id, film time, length and take length; scene blocks; layers and their clips; cues; what cannot be placed; shots without a take; takes_not_passed, each take in the cut with no review_media score or one under the pass mark; the subtitle layer with its lines), the newest film in exports/, \`base\` (pass it to an edit so it is refused if the cut changed since), how many steps undo and redo can take, and sync, the A/V lint from the transcripts: cuts (picture cuts that land inside a clause of narration or a dialogue cue, mid_sentence, and off_beat when over ${BEAT_TOLERANCE_S} s from the nearest pause, each with fix, the snap_cuts entry that moves it onto the pause), subtitles (lines that run over a cut by more than ${CUT_CROSS_S} s, end on a function word such as "For" or "the" (dangling_word), or break mid-clause with a pause close by), untranscribed and without_word_times (cues whose beats are unknown or only timed by segment), and clean when nothing is flagged. A mark in a cue's script (update_cue text, or its speech's prompt) counts where the transcript dropped it, so a cut at a written comma sits on a clause; a flag on a cue without word times says so, since its sentence is one clause until it is transcribed with word_times. layer_slivers: layer clips that stop 1 to 6 film frames short of a picture cut, the next clip on their track or the film's end, or start that late after a cut (kind gap: the picture under them flashes), or run that far past a cut or start that early before one (kind spill: they lie over the wrong item), counted in film frames (an item's start_s and duration_s are whole frames, as the export cuts it, and a clip covers frames ceil(start x 24) up to ceil(end x 24)), each with fix, the update_layer_clip start_s and duration_s that put both ends of the clip on their cuts' frames in one edit (every entry of a clip carries the same fix; with in_s: 0 where the clip's file, less its in_s, is shorter than that; null, with file_too_short giving file_s and needs_s, where the whole file is). For a compact plan with narration overlaps, use assemble({cut: true, plan: true}); for the beats themselves, get_beat_sheet.`,
   kind: "read",
   input: { language: version },
-  run: async ({ language }, { project }) => {
-    const timeline = await resolveCut(project.root, undefined, { language });
+  run: async ({ language }, { project, scan: read }) => {
+    const scan = read ?? (await scanProject(project.root));
+    const timeline = await resolveCut(project.root, undefined, { language, scan });
     return {
       timeline,
       render: await latestRender(project.root),
       base: await cutBase(project.root),
       history: await cutHistory(project.root),
-      sync: syncReport(timeline, await scanProject(project.root)),
+      sync: syncReport(timeline, scan),
       layer_slivers: layerSlivers(timeline),
     };
   },

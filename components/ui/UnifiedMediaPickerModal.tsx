@@ -493,11 +493,11 @@ export function UnifiedMediaPickerModal({
                       <div className="w-12 h-12 rounded-lg bg-surface-2 border border-hairline overflow-hidden shrink-0 flex items-center justify-center relative">
                         {item.thumbUrl || item.url ? (
                           item.kind === "video" ? (
-                            <img src={item.thumbUrl || item.url} alt="" className="w-full h-full object-cover" />
+                            <img src={item.thumbUrl || item.url} alt="" loading="lazy" className="w-full h-full object-cover" />
                           ) : item.kind === "audio" ? (
                             <Icon.audio size={18} className="text-ink-faint" />
                           ) : (
-                            <img src={item.thumbUrl || item.url} alt="" className="w-full h-full object-cover" />
+                            <img src={item.thumbUrl || item.url} alt="" loading="lazy" className="w-full h-full object-cover" />
                           )
                         ) : (
                           <Icon.image size={18} className="text-ink-faint" />

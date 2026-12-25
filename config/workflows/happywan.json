@@ -1,0 +1,51 @@
+{
+  "id": "happywan",
+  "name": "HappyWan",
+  "kind": "video",
+  "duration_s": [2, 45],
+  "runtime": {
+    "type": "fal",
+    "endpoints": {
+      "text": {
+        "endpoint": "alibaba/happy-wan/text-to-video",
+        "input": {
+          "prompt": "{{prompt}}",
+          "duration": "{{duration_s}}",
+          "resolution": "{{resolution}}",
+          "aspect_ratio": "{{aspect_ratio}}",
+          "audio": true
+        }
+      },
+      "frames": {
+        "endpoint": "alibaba/happy-wan/image-to-video",
+        "input": {
+          "prompt": "{{prompt}}",
+          "start_image_url": "{{start_frame}}",
+          "end_image_url": "{{end_frame}}",
+          "duration": "{{duration_s}}",
+          "resolution": "{{resolution}}",
+          "audio": true
+        }
+      },
+      "references": {
+        "endpoint": "alibaba/happy-wan/reference-to-video",
+        "input": {
+          "prompt": "{{prompt}}",
+          "reference_image_urls": "{{reference_images}}",
+          "reference_audio_urls": "{{reference_audio}}",
+          "duration": "{{duration_s}}",
+          "resolution": "{{resolution}}",
+          "aspect_ratio": "{{aspect_ratio}}",
+          "audio": true
+        }
+      }
+    },
+    "max_image_references": 50,
+    "resolutions": { "480p": "480p", "768p": "720p", "1080p": "1080p" },
+    "pricing": {
+      "per_second_usd": { "480p": 0.05, "720p": 0.1, "1080p": 0.2 },
+      "source": "https://fal.ai/models/alibaba/happy-wan/text-to-video",
+      "retrieved": "2026-12-24"
+    }
+  }
+}

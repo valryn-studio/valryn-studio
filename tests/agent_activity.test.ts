@@ -181,6 +181,7 @@ test("a cue, clip, item or note is recorded as the file or shot it stands for", 
   expect(await subject("place_narration", { cues: [{ cue_id: CUE }, { path: "voices/a.mp3" }] })).toEqual({ kind: "cue", count: 2 });
   expect(await subject("snap_cuts", { cuts: [{}, {}] })).toEqual({ kind: "cut", count: 2 });
   expect(await subject("update_review_note", { note_id: NOTE, reply: "done" })).toEqual({ kind: "file", path: "exports/film-03.mp4" });
+  expect(await subject("update_review_note", { note_ids: [NOTE], accepted: true })).toEqual({ kind: "file", path: "exports/film-03.mp4" });
   expect(await subject("preview_motion_catalog", { items: ["lower-third", "stat"] })).toEqual({ kind: "catalog_item", count: 2 });
 });
 

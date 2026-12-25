@@ -7,6 +7,11 @@ import { redactProviderMessage } from "@/src/server/providers/redact";
 import { keepBudgetSpend } from "@/src/server/queue/budget";
 import { deriveJobOperationalState } from "@/src/server/providers/routing";
 
+/** Finished jobs the Jobs table opens with; older ones load when it is paged or filtered to them. */
+const RECENT_JOBS = 500;
+/** Jobs one `ids` read answers, SQLite's variables allowing many more. */
+const MAX_IDS = 200;
+
 const JOB_COLUMNS = `id, project_id, backend_id, type, status, params_json,
    remote_id, progress, error, created_at, started_at, finished_at, exec_ms`;
 
@@ -38,13 +43,53 @@ function withoutGraph<T extends { params_json?: string }>(job: T): T {
   }
 }
 
+const IN_ORDER = `ORDER BY CASE status WHEN 'running' THEN 0 WHEN 'queued' THEN 1 ELSE 2 END, created_at DESC`;
+
+/**
+ * What the Jobs table opens with: everything waiting or running, the newest
+ * finished jobs, and older ones whose cost was recorded since. `since` is the
+ * time the listing is complete from, or null when it is the whole history.
+ */
+function recentHistory(db: ReturnType<typeof getDb>, projectId: string | null) {
+  const scope = projectId ? "project_id = ? AND " : "";
+  const args = projectId ? [projectId] : [];
+  const oldest = db
+    .prepare(
+      `SELECT created_at FROM jobs WHERE ${scope}status NOT IN ('running', 'queued') ORDER BY created_at DESC LIMIT 1 OFFSET ${RECENT_JOBS}`,
+    )
+    .get(...args) as { created_at: string } | undefined;
+  const since = oldest?.created_at ?? null;
+  const jobs = db
+    .prepare(
+      `SELECT ${HISTORY_COLUMNS} FROM jobs WHERE ${scope}(status IN ('running', 'queued') OR created_at >= ?
+         OR id IN (SELECT job_id FROM activity_events WHERE cost_json IS NOT NULL AND at >= ?)) ${IN_ORDER}`,
+    )
+    .all(...args, since ?? "", since ?? "");
+  return { jobs, since };
+}
+
+/** The named jobs as the Jobs table lists them; one that is gone, or another project's, is left out. */
+function historyOf(db: ReturnType<typeof getDb>, projectId: string | null, ids: string | null) {
+  const wanted = (ids ?? "").split(",").filter(Boolean).slice(0, MAX_IDS);
+  const jobs = db
+    .prepare(
+      `SELECT ${HISTORY_COLUMNS} FROM jobs WHERE id IN (${wanted.map(() => "?").join(",")})${projectId ? " AND project_id = ?" : ""} ${IN_ORDER}`,
+    )
+    .all(...wanted, ...(projectId ? [projectId] : []));
+  return { jobs };
+}
+
 export async function GET(request: Request) {
   try {
     const { searchParams } = new URL(request.url);
     const projectId = searchParams.get("projectId");
-    const fullHistory = searchParams.get("history") === "all";
+    const history = searchParams.get("history");
+    const fullHistory = history === "all";
 
     const db = getDb();
+    if (history === "recent" || history === "ids") {
+      return NextResponse.json(history === "recent" ? recentHistory(db, projectId) : historyOf(db, projectId, searchParams.get("ids")));
+    }
     const activeQuery =
       projectId && fullHistory
         ? `SELECT ${HISTORY_COLUMNS} FROM jobs WHERE project_id = ?

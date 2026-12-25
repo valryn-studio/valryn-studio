@@ -38,6 +38,8 @@ export interface StudioContext {
 
 export interface OpContext extends StudioContext {
   project: OpProject;
+  /** For a read op: the folder as it was read to find the project, so the op need not read it again. A write reads its own, after its change. */
+  scan?: ScannedProject;
 }
 
 interface OpBase<Shape extends z.ZodRawShape> {

@@ -1,9 +1,9 @@
 import type { GeneratorKind } from "@/src/prompt/shot-mode";
-import { FAL_H3_VIDEO_QUALITIES, H3_VIDEO_QUALITIES, VIDEO_QUALITIES, type VideoQuality } from "@/src/media/dims";
+import { H3_VIDEO_QUALITIES, IMAGE_QUALITIES, type ImageQuality, VIDEO_QUALITIES, type VideoQuality } from "@/src/media/dims";
 import { t } from "@/src/i18n";
 import type { MusicEngine, SpeechEngine } from "@/src/providers/fixtures";
 
-/** A video workflow plugin as GET /api/workflows lists it. */
+/** A workflow plugin as GET /api/workflows lists it. */
 export interface VideoWorkflowPlugin {
   id: string;
   name: string;
@@ -12,6 +12,8 @@ export interface VideoWorkflowPlugin {
   duration_s?: [number, number];
   resolutions?: Record<string, string>;
   per_second_usd?: Record<string, number> | null;
+  /** A still plugin's price by sent resolution, before the tokens it bills on top. */
+  per_image_usd?: Record<string, number> | null;
 }
 
 /**
@@ -77,6 +79,8 @@ export function musicModelOptions(engines: MusicEngine[]): VideoWorkflowOption[]
   return engines.map((engine) => ({ ...entries[engine], workflowId: null, generatorKind: "frames" as const, musicEngine: engine }));
 }
 
+const pluginNote = (plugin: VideoWorkflowPlugin) => (plugin.runtime === "fal" ? t("workflow.falPlugin") : t("workflow.comfyPlugin"));
+
 /**
  * The stills menu: the provider's built-in model and, off FAL, its Turbo
  * build, then each still plugin it can run.
@@ -99,7 +103,7 @@ export function imageWorkflowOptions(builtInName: string, plugins: VideoWorkflow
     ...plugins.map((plugin) => ({
       key: plugin.id,
       name: plugin.name,
-      note: t("workflow.comfyPlugin"),
+      note: pluginNote(plugin),
       workflowId: plugin.id,
       generatorKind: "frames" as const,
     })),
@@ -112,17 +116,15 @@ const KIND_NAMES: Record<GeneratorKind, string> = {
 };
 
 /**
- * The video tiers the bar offers: MiniMax H3 480p, 768p and 1088p (FAL's H3
- * only 480p and 768p); a FAL
- * plugin the tiers it names, each labelled with what it sends (Seedance 2.5:
- * 480p, 720p, 1080p); a ComfyUI plugin every tier.
+ * The video tiers the bar offers: the built-in MiniMax H3 480p, 768p and 1088p
+ * (none on FAL, which has no built-in video model); a FAL plugin the tiers it names, each labelled with
+ * what it sends (HappyWan: 480p, 720p, 1080p); a ComfyUI plugin every tier.
  */
 export function videoQualityOptions(
   workflow: VideoWorkflowPlugin | null,
   provider?: string,
 ): Array<{ value: VideoQuality; label: string }> {
-  if (!workflow)
-    return (provider === "fal" ? FAL_H3_VIDEO_QUALITIES : H3_VIDEO_QUALITIES).map((quality) => ({ value: quality, label: quality }));
+  if (!workflow) return provider === "fal" ? [] : H3_VIDEO_QUALITIES.map((quality) => ({ value: quality, label: quality }));
   return VIDEO_QUALITIES.flatMap((quality) => {
     if (workflow?.runtime === "fal") {
       const sent = workflow.resolutions?.[quality];
@@ -132,35 +134,43 @@ export function videoQualityOptions(
   });
 }
 
+/** The still tiers a FAL plugin renders, each labelled with what it sends (Nano Banana 3: 1K, 2K). */
+export function falImageTierOptions(workflow: VideoWorkflowPlugin): Array<{ value: ImageQuality; label: string }> {
+  return IMAGE_QUALITIES.flatMap((quality) => {
+    const sent = workflow.resolutions?.[quality];
+    return sent ? [{ value: quality, label: sent }] : [];
+  });
+}
+
 /**
- * The workflows the provider can run, in menu order: MiniMax H3 Reference to
- * Video and Image to Video, each followed off FAL by its Turbo build, then
+ * The workflows the provider can run, in menu order: off FAL, MiniMax H3
+ * Reference to Video and Image to Video, each followed by its Turbo build; then
  * each plugin once per generator it has an endpoint for. Image to Video also covers text to video: it renders from the
  * prompt when no frame is set.
  */
 export function videoWorkflowOptions(provider: string, plugins: VideoWorkflowPlugin[]): VideoWorkflowOption[] {
   const options: VideoWorkflowOption[] = [];
-  for (const kind of ["references", "frames"] as const) {
-    options.push({
-      key: `h3:${kind}`,
-      name: `MiniMax H3 ${KIND_NAMES[kind]}`,
-      note: t("workflow.builtIn"),
-      workflowId: null,
-      generatorKind: kind,
-    });
-    if (provider !== "fal") {
-      options.push({
+  for (const kind of provider === "fal" ? [] : (["references", "frames"] as const)) {
+    options.push(
+      {
+        key: `h3:${kind}`,
+        name: `MiniMax H3 ${KIND_NAMES[kind]}`,
+        note: t("workflow.builtIn"),
+        workflowId: null,
+        generatorKind: kind,
+      },
+      {
         key: `h3:${kind}:turbo`,
         name: `MiniMax H3 Turbo ${KIND_NAMES[kind]}`,
         note: t("workflow.builtIn"),
         workflowId: null,
         generatorKind: kind,
         turbo: true,
-      });
-    }
+      },
+    );
   }
   for (const plugin of plugins) {
-    const note = plugin.runtime === "fal" ? t("workflow.falPlugin") : t("workflow.comfyPlugin");
+    const note = pluginNote(plugin);
     const conditioning = plugin.conditioning ?? ["text"];
     const kinds: GeneratorKind[] = [
       ...(conditioning.includes("references") ? ["references" as const] : []),
@@ -205,7 +215,8 @@ export function selectedVideoWorkflow(
  * there the chip picks the workflow, which fixes Frames or References and the
  * plugin; there is no separate generator toggle to disagree with it. Off FAL
  * the built-in video and stills models are also offered as their Turbo builds,
- * and stills can be drawn by a still plugin. Speech picks
+ * and stills can be drawn by a still plugin. FAL has no built-in video model, so
+ * its first plugin stands until another is picked. Speech picks
  * between the provider's TTS, Breeze TTS 2 and Drama 3, and voices between the
  * provider's TTS and Breeze TTS 2. The chip is a
  * menu whenever there is more than one entry.
@@ -230,7 +241,11 @@ export function workflowChoice(opts: {
   selectedImageWorkflowId: string | null;
   generatorKind: GeneratorKind;
 }) {
-  const activeWorkflow = opts.isVideoMode ? (opts.videoWorkflows.find((w) => w.id === opts.selectedWorkflowId) ?? null) : null;
+  const activeWorkflow = opts.isVideoMode
+    ? (opts.videoWorkflows.find((w) => w.id === opts.selectedWorkflowId) ??
+      (opts.provider === "fal" ? opts.videoWorkflows.find((w) => w.runtime === "fal") : undefined) ??
+      null)
+    : null;
   const activeImageWorkflow = opts.isImageMode ? (opts.imageWorkflows.find((w) => w.id === opts.selectedImageWorkflowId) ?? null) : null;
   const options = opts.isVideoMode
     ? videoWorkflowOptions(opts.provider, opts.videoWorkflows)

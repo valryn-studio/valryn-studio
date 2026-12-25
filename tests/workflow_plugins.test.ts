@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import Database from "better-sqlite3";
-import { cp, mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
+import { cp, mkdtemp, mkdir, rm, writeFile, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { getSchemaSql } from "../src/server/db/migrate";
@@ -16,9 +16,8 @@ let db: Database.Database;
 vi.mock("../src/server/db/connection", () => ({ getDb: () => db }));
 vi.mock("../src/server/fal/client", () => ({
   generateImageWithFal: vi.fn(),
-  generateVideoWithFal: vi.fn(),
-  generateReferenceVideoWithFal: vi.fn(),
   generateVideoWithFalWorkflow: vi.fn(),
+  generateImageWithFalWorkflow: vi.fn(),
   generateSpeechWithFal: vi.fn(),
   cloneVoiceWithFal: vi.fn(),
   designVoiceWithFal: vi.fn(),
@@ -46,11 +45,10 @@ const generation = {
   ...(await import("../src/server/ops/generation/videos")),
 };
 const { resolveGenerationRouting, setRememberedProvider } = await import("../src/server/providers/routing");
-const { estimateFalVideoCost } = await import("../src/providers/fal-cost");
-const { FAL_ENDPOINTS } = await import("../src/providers/fixtures");
 const { registerProjectRoot } = await import("../src/server/project-fs/registry");
 
-const SEEDANCE_FRAMES = "bytedance/seedance-2.5/image-to-video";
+const HAPPYWAN_FRAMES = "alibaba/happy-wan/image-to-video";
+const SHIPPED = ["happywan", "kling-4-5", "muse-video-2", "nano-banana-3"];
 const roots: string[] = [];
 let worker: any;
 let root: string;
@@ -156,7 +154,12 @@ describe("plugin files", () => {
     delete process.env.VALRYN_WORKFLOWS_DIR;
     const { workflows, invalid } = plugins.listWorkflowPlugins();
     expect(invalid).toEqual([]);
-    expect(workflows.map((plugin) => [plugin.id, plugin.kind, plugin.runtime.type])).toEqual([["seedance-2-5", "video", "fal"]]);
+    expect(workflows.map((plugin) => [plugin.id, plugin.kind, plugin.runtime.type])).toEqual([
+      ["happywan", "video", "fal"],
+      ["kling-4-5", "video", "fal"],
+      ["muse-video-2", "video", "fal"],
+      ["nano-banana-3", "image", "fal"],
+    ]);
   });
 
   test("personal plugins come from data/workflows, beside config/workflows, and cannot reuse an id", async () => {
@@ -172,12 +175,12 @@ describe("plugin files", () => {
     );
     await writeFile(
       join(personalDir, "clash.json"),
-      JSON.stringify({ ...comfyPlugin({ prompt: ["1", "text"], seed: ["3", "seed"] }), id: "seedance-2-5" }),
+      JSON.stringify({ ...comfyPlugin({ prompt: ["1", "text"], seed: ["3", "seed"] }), id: "happywan" }),
     );
     const { workflows, invalid } = plugins.listWorkflowPlugins();
-    expect(workflows.map((plugin) => plugin.id)).toEqual(["seedance-2-5", "mine"]);
+    expect(workflows.map((plugin) => plugin.id)).toEqual([...SHIPPED, "mine"]);
     expect(plugins.getWorkflowPlugin("mine")?.id).toBe("mine");
-    expect(invalid).toEqual([{ file: "data/workflows/clash.json", error: "Another plugin already uses id 'seedance-2-5'." }]);
+    expect(invalid).toEqual([{ file: "data/workflows/clash.json", error: "Another plugin already uses id 'happywan'." }]);
   });
 
   test("a broken plugin is reported by file and reason", async () => {
@@ -195,16 +198,16 @@ describe("plugin files", () => {
       },
     });
     await writePlugin("frame-slot.json", comfyPlugin({ prompt: ["1", "text"], seed: ["3", "seed"], start_frame: ["1", "text"] }));
-    await writePlugin("zz-dupe.json", { ...comfyPlugin({ prompt: ["1", "text"], seed: ["3", "seed"] }), id: "seedance-2-5" });
+    await writePlugin("zz-dupe.json", { ...comfyPlugin({ prompt: ["1", "text"], seed: ["3", "seed"] }), id: "happywan" });
 
     const { workflows, invalid } = plugins.listWorkflowPlugins();
-    expect(workflows.map((plugin) => plugin.id)).toEqual(["seedance-2-5"]);
+    expect(workflows.map((plugin) => plugin.id)).toEqual(SHIPPED);
     const reason = (file: string) => invalid.find((entry) => entry.file === `config/workflows/${file}`)?.error ?? "";
     expect(reason("broken.json")).toMatch(/Not valid JSON/);
     expect(reason("bad-var.json")).toMatch(/exactly \{\{name\}\}/);
     expect(reason("bad-var.json")).toMatch(/Unknown value \{\{nope\}\}/);
     expect(reason("frame-slot.json")).toMatch(/LoadImage/);
-    expect(reason("zz-dupe.json")).toMatch(/already uses id 'seedance-2-5'/);
+    expect(reason("zz-dupe.json")).toMatch(/already uses id 'happywan'/);
   });
 
   test("a FAL body fills only exact placeholders, sends literals as written, and leaves unfilled values out", () => {
@@ -264,45 +267,59 @@ describe("routing", () => {
   test("a plugin is refused on a provider it does not run on, and an unknown one is refused, never swapped", async () => {
     await writePlugin("comfy.json", comfyPlugin({ prompt: ["1", "text"], seed: ["3", "seed"] }));
     expect(() => resolveGenerationRouting({ kind: "video", mode: "FL2VA", workflow: "my-comfy" }, db)).toThrow(
-      /runs on Local, Modal or RunningHub, not FAL/,
+      /runs on Local, Modal or RunningHub, not FAL\.AI/,
     );
     expect(() => resolveGenerationRouting({ kind: "video", mode: "FL2VA", workflow: "missing" }, db)).toThrow(
       /No valid workflow plugin 'missing'/,
     );
-    expect(() => resolveGenerationRouting({ kind: "video", mode: "T2VA", workflow: "seedance-2-5" }, db)).toThrow(/no text-only endpoint/);
-    expect(resolveGenerationRouting({ kind: "video", mode: "FL2VA", workflow: "seedance-2-5" }, db)).toMatchObject({
+    await writePlugin("framed.json", {
+      id: "framed",
+      name: "Framed",
+      kind: "video",
+      duration_s: [4, 8],
+      runtime: {
+        type: "fal",
+        endpoints: { frames: { endpoint: "x/y/i2v", input: { prompt: "{{prompt}}", image_url: "{{start_frame}}" } } },
+        resolutions: {},
+        pricing: null,
+      },
+    });
+    expect(() => resolveGenerationRouting({ kind: "video", mode: "T2VA", workflow: "framed" }, db)).toThrow(/no text-only endpoint/);
+    expect(resolveGenerationRouting({ kind: "video", mode: "FL2VA", workflow: "happywan" }, db)).toMatchObject({
       provider: "fal",
-      model_id: SEEDANCE_FRAMES,
-      workflow_id: "seedance-2-5",
+      model_id: HAPPYWAN_FRAMES,
+      workflow_id: "happywan",
     });
   });
 
-  test("MiniMax H3 rates never price another FAL model", () => {
-    expect(estimateFalVideoCost({ modelId: SEEDANCE_FRAMES, durationS: 5, resolution: "768p" }).totalUsd).toBeNull();
-    expect(estimateFalVideoCost({ modelId: FAL_ENDPOINTS.videoFrames, durationS: 5, resolution: "768p" }).totalUsd).not.toBeNull();
+  test("FAL video without a workflow is refused with the ones it can name, by generate and estimate alike, and nothing is queued", async () => {
+    const refusal = /FAL\.AI renders video only with a workflow\. Name one: HappyWan \(happywan\), Kling 4\.5 \(kling-4-5\)/;
+    await expect(generation.generateVideos(projectId, { shots: [ids.shot], allow_unknown_cost: true }, db)).rejects.toThrow(refusal);
+    await expect(generation.estimateWork(projectId, { videos: [ids.shot] }, db)).rejects.toThrow(refusal);
+    expect(db.prepare("SELECT count(*) AS n FROM jobs").get()).toEqual({ n: 0 });
   });
 });
 
-describe("Seedance 2.5 on FAL", () => {
+describe("HappyWan on FAL", () => {
   test("queues with its own price and body, then dispatches exactly that body", async () => {
     const result = await generation.generateVideos(
       projectId,
-      { shots: [ids.shot], workflow: "seedance-2-5", prompt: "  The door swings open.\n", max_usd: 3 },
+      { shots: [ids.shot], workflow: "happywan", prompt: "  The door swings open.\n", max_usd: 1 },
       db,
     );
     expect(result.items[0].reason ?? null).toBeNull();
-    expect(result.items[0]).toMatchObject({ status: "queued", estimate_usd: 2.365 });
+    expect(result.items[0]).toMatchObject({ status: "queued", estimate_usd: 0.5 });
     const jobId = result.items[0].job_ids![0];
     const params = jobParams(jobId);
     expect(params).toMatchObject({
-      routing: { provider: "fal", model_id: SEEDANCE_FRAMES, workflow_id: "seedance-2-5" },
-      workflow: { id: "seedance-2-5", runtime: "fal", endpoint: SEEDANCE_FRAMES, resolution: "720p" },
-      cost: { estimated_usd: 2.365 },
+      routing: { provider: "fal", model_id: HAPPYWAN_FRAMES, workflow_id: "happywan" },
+      workflow: { id: "happywan", runtime: "fal", endpoint: HAPPYWAN_FRAMES, resolution: "720p" },
+      cost: { estimated_usd: 0.5 },
     });
     expect(params.promptGraph).toBeUndefined();
 
     // Editing the plugin file afterwards changes nothing already queued.
-    await writePlugin("seedance-override.json", {
+    await writePlugin("override.json", {
       id: "other",
       name: "Other",
       kind: "video",
@@ -310,20 +327,18 @@ describe("Seedance 2.5 on FAL", () => {
       runtime: { type: "fal", endpoints: { text: { endpoint: "x/y/z", input: { prompt: "{{prompt}}" } } }, resolutions: {}, pricing: null },
     });
 
-    vi.mocked((fal as any).generateVideoWithFalWorkflow).mockResolvedValue("https://fal.media/seedance.mp4");
+    vi.mocked((fal as any).generateVideoWithFalWorkflow).mockResolvedValue("https://fal.media/happywan.mp4");
     await worker.processFalJob(db.prepare("SELECT * FROM jobs WHERE id = ?").get(jobId), db, "fal-default", "test-fal-key");
     const row = db.prepare("SELECT status, error FROM jobs WHERE id = ?").get(jobId) as any;
     expect(row).toMatchObject({ status: "done", error: null });
     expect((fal as any).generateVideoWithFalWorkflow).toHaveBeenCalledWith(
       expect.objectContaining({
-        endpoint: SEEDANCE_FRAMES,
+        endpoint: HAPPYWAN_FRAMES,
         body: params.workflow.input,
         values: expect.objectContaining({ prompt: "  The door swings open.\n", resolution: "720p", duration_s: 5 }),
         startFramePath: expect.stringContaining("opening-01.png"),
       }),
     );
-    expect(fal.generateVideoWithFal).not.toHaveBeenCalled();
-    expect(fal.generateReferenceVideoWithFal).not.toHaveBeenCalled();
   });
 
   test("an audio reference reaches a plugin that sends {{reference_audio}} and is refused by one that does not", async () => {
@@ -340,17 +355,17 @@ describe("Seedance 2.5 on FAL", () => {
     );
     const result = await generation.generateVideos(
       projectId,
-      { shots: [ids.shot], workflow: "seedance-2-5", prompt: "She sings @Audio1.", max_usd: 3 },
+      { shots: [ids.shot], workflow: "happywan", prompt: "She sings @Audio1.", max_usd: 1 },
       db,
     );
     expect(result.items[0]).toMatchObject({ status: "queued" });
     const jobId = result.items[0].job_ids![0];
     expect(jobParams(jobId).reference_audio_paths).toEqual([expect.stringContaining("song-01.wav")]);
-    vi.mocked((fal as any).generateVideoWithFalWorkflow).mockResolvedValue("https://fal.media/seedance.mp4");
+    vi.mocked((fal as any).generateVideoWithFalWorkflow).mockResolvedValue("https://fal.media/happywan.mp4");
     await worker.processFalJob(db.prepare("SELECT * FROM jobs WHERE id = ?").get(jobId), db, "fal-default", "test-fal-key");
     expect((fal as any).generateVideoWithFalWorkflow).toHaveBeenCalledWith(
       expect.objectContaining({
-        body: expect.objectContaining({ audio_urls: "{{reference_audio}}" }),
+        body: expect.objectContaining({ reference_audio_urls: "{{reference_audio}}" }),
         referenceAudioPaths: [expect.stringContaining("song-01.wav")],
       }),
     );
@@ -377,25 +392,29 @@ describe("Seedance 2.5 on FAL", () => {
       join(shotDir(), "shot.json"),
       JSON.stringify({
         id: ids.shot,
-        duration_s: 3,
+        duration_s: 2,
         action: "Short.",
         conditioning: { mode: "start", start: "storyboards/opening-01.png" },
       }),
     );
     await expect(
-      generation.generateVideos(projectId, { shots: [ids.shot], workflow: "seedance-2-5", allow_unknown_cost: true }, db),
+      generation.generateVideos(
+        projectId,
+        { shots: [ids.shot], workflow: "kling-4-5", video_quality: "480p", allow_unknown_cost: true },
+        db,
+      ),
     ).rejects.toMatchObject({
       status: 400,
-      data: { items: [{ status: "failed", reason: expect.stringMatching(/4-30 s; this shot is 3 s/) }] },
+      data: { items: [{ status: "failed", reason: expect.stringMatching(/3-45 s; this shot is 2 s/) }] },
     });
     expect(db.prepare("SELECT count(*) AS n FROM jobs").get()).toEqual({ n: 0 });
   });
 
-  test("a plugin on the wrong provider is refused over MCP", async () => {
+  test("a plugin on the wrong provider is refused", async () => {
     await writePlugin("comfy.json", comfyPlugin({ prompt: ["1", "text"], seed: ["3", "seed"], start_frame: ["2", "image"] }));
     await expect(
       generation.generateVideos(projectId, { shots: [ids.shot], workflow: "my-comfy", allow_unknown_cost: true }, db),
-    ).rejects.toThrow(/runs on Local, Modal or RunningHub, not fal/);
+    ).rejects.toThrow(/runs on Local, Modal or RunningHub, not FAL\.AI/);
     expect(db.prepare("SELECT count(*) AS n FROM jobs").get()).toEqual({ n: 0 });
   });
 });
@@ -453,14 +472,14 @@ describe("ComfyUI plugin on Local", () => {
     expect(() => resolveGenerationRouting({ kind: "video", mode: "Ref2VA", workflow: "my-stills" }, db)).toThrow(
       /renders stills, not video/,
     );
-    expect(() => resolveGenerationRouting({ kind: "image", workflow: "seedance-2-5" }, db)).toThrow(/renders video, not stills/);
+    expect(() => resolveGenerationRouting({ kind: "image", workflow: "happywan" }, db)).toThrow(/renders video, not stills/);
     const { GET } = await import("../app/api/workflows/route");
     const listed = await (await GET(new Request("http://127.0.0.1/api/workflows?provider=local"))).json();
     expect(listed.workflows.map((w: any) => w.id)).not.toContain("my-stills");
     // The Create bar asks for still plugins by kind.
     const stills = await (await GET(new Request("http://127.0.0.1/api/workflows?provider=local&kind=image"))).json();
     expect(stills.workflows.map((w: any) => w.id)).toContain("my-stills");
-    expect(stills.workflows.map((w: any) => w.id)).not.toContain("seedance-2-5");
+    expect(stills.workflows.map((w: any) => w.id)).not.toContain("happywan");
     expect(
       (await GET(new Request("http://127.0.0.1/api/workflows?provider=fal&kind=image")).then((r) => r.json())).workflows.map(
         (w: any) => w.id,
@@ -468,7 +487,7 @@ describe("ComfyUI plugin on Local", () => {
     ).not.toContain("my-stills");
   });
 
-  test("a still plugin takes no duration or frame inputs and is ComfyUI only", () => {
+  test("a still plugin takes no duration or frame inputs", () => {
     const raw = comfyPlugin({ prompt: ["1", "text"], seed: ["3", "seed"], start_frame: ["2", "image"] }) as any;
     raw.kind = "image";
     expect(plugins.workflowPluginSchema.safeParse(raw).error?.issues.map((issue) => issue.path.join("."))).toEqual([
@@ -485,14 +504,150 @@ describe("ComfyUI plugin on Local", () => {
   });
 });
 
-test("estimate prices videos at the plugin rate, not at MiniMax H3 rates", async () => {
-  const builtin = await generation.estimateWork(projectId, { videos: [ids.shot] }, db);
-  const seedance = await generation.estimateWork(projectId, { videos: [ids.shot], workflow: "seedance-2-5" }, db);
-  expect(seedance.items[0].estimate_usd).toBe(2.365);
-  expect(builtin.items[0].estimate_usd).not.toBe(2.365);
-  await expect(generation.estimateWork(projectId, { videos: [ids.shot], workflow: "missing" }, db)).rejects.toThrow(
-    /No valid workflow plugin/,
+test("estimate prices each kind at its own plugin's rate", async () => {
+  const price = async (workflow: string, video_quality?: string) =>
+    (await generation.estimateWork(projectId, { videos: [ids.shot], workflow, video_quality }, db)).items[0].estimate_usd;
+  expect(await price("happywan")).toBe(0.5);
+  expect(await price("kling-4-5", "480p")).toBe(0.33);
+  const stills = await generation.estimateWork(projectId, { images: ["unassigned"], workflow: "nano-banana-3", count: 2 }, db);
+  expect(stills.items[0].estimate_usd).toBe(0.08);
+  await expect(price("missing")).rejects.toThrow(/No valid workflow plugin/);
+});
+
+describe("Kling 4.5 on FAL", () => {
+  test("renders 480p and 1080p, and refuses 768p rather than render another size", async () => {
+    await expect(
+      generation.generateVideos(projectId, { shots: [ids.shot], workflow: "kling-4-5", allow_unknown_cost: true }, db),
+    ).rejects.toMatchObject({ data: { items: [{ reason: expect.stringMatching(/renders 480p or 1080p, not 768p/) }] } });
+    expect(db.prepare("SELECT count(*) AS n FROM jobs").get()).toEqual({ n: 0 });
+  });
+});
+
+describe("Muse Video 2 on FAL", () => {
+  test("refuses an End frame, never drops it", async () => {
+    const file = join(shotDir(), "shot.json");
+    const shot = JSON.parse(await readFile(file, "utf8"));
+    shot.conditioning = { mode: "start_end", start: "storyboards/opening-01.png", end: "storyboards/opening-01.png" };
+    await writeFile(file, JSON.stringify(shot));
+    await expect(
+      generation.generateVideos(projectId, { shots: [ids.shot], workflow: "muse-video-2", allow_unknown_cost: true }, db),
+    ).rejects.toMatchObject({ data: { items: [{ reason: expect.stringMatching(/Muse Video 2 takes no End frame/) }] } });
+    expect(db.prepare("SELECT count(*) AS n FROM jobs").get()).toEqual({ n: 0 });
+  });
+});
+
+describe("Nano Banana 3 on FAL", () => {
+  const reference = "scenes/01-start/shots/01-intro/storyboards/opening-01.png";
+  const still = (input: object) =>
+    generation.generateImages(
+      projectId,
+      { targets: ["unassigned"], prompt: "  Exact still\n", workflow: "nano-banana-3", max_usd: 1, ...input },
+      db,
+    );
+
+  test("queues its own endpoint by references, its own body and its published price, then dispatches exactly that", async () => {
+    const plain = jobParams((await still({})).items[0].job_ids![0]);
+    expect(plain).toMatchObject({
+      routing: { provider: "fal", model_id: "google/nano-banana-3", workflow_id: "nano-banana-3" },
+      workflow: { endpoint: "google/nano-banana-3", resolution: "1K" },
+      cost: { estimated_usd: 0.04 },
+    });
+    expect(plain).not.toHaveProperty("fal_quality");
+    db.prepare("DELETE FROM jobs").run();
+
+    const edited = await still({ references: [reference], seed: 5 });
+    expect(edited.items[0]).toMatchObject({ status: "queued", estimate_usd: 0.04 });
+    const jobId = edited.items[0].job_ids![0];
+    vi.mocked(fal.generateImageWithFalWorkflow).mockResolvedValue({ imageUrl: "https://fal.media/still.png", costUsd: 0.05 });
+    await worker.processFalJob(db.prepare("SELECT * FROM jobs WHERE id = ?").get(jobId), db, "fal-default", "test-fal-key");
+    expect(fal.generateImageWithFalWorkflow).toHaveBeenCalledWith(
+      expect.objectContaining({
+        endpoint: "google/nano-banana-3/edit",
+        body: expect.objectContaining({ image_urls: "{{reference_images}}" }),
+        values: { prompt: "  Exact still\n", seed: 5, resolution: "1K", aspect_ratio: "16:9" },
+        referenceImagePaths: [expect.stringContaining("opening-01.png")],
+      }),
+    );
+    expect(db.prepare("SELECT status, cost_usd FROM jobs WHERE id = ?").get(jobId)).toEqual({ status: "done", cost_usd: 0.05 });
+  });
+
+  test("a quality level it does not take is refused, never dropped", async () => {
+    await expect(still({ fal_quality: "high" })).rejects.toThrow(/fal_quality is GPT Image's/);
+    expect(db.prepare("SELECT count(*) AS n FROM jobs").get()).toEqual({ n: 0 });
+  });
+});
+
+test("more image references than a FAL plugin takes are refused, never trimmed", async () => {
+  const images = ["storyboards/opening-01.png", "storyboards/opening-02.png"];
+  await writeFile(join(shotDir(), images[1]), "second-frame-bytes");
+  await writeFile(
+    join(shotDir(), "shot.json"),
+    JSON.stringify({ id: ids.shot, duration_s: 5, action: "Pair.", conditioning: { mode: "references", references: images } }),
   );
+  const endpoint = { endpoint: "x/y/ref", input: { prompt: "{{prompt}}", image_urls: "{{reference_images}}" } };
+  const runtime = { type: "fal", endpoints: { references: endpoint }, max_image_references: 1, pricing: null };
+  const kinds = { video: { duration_s: [2, 10], tier: "768p" }, image: { tier: "1080p" } };
+  for (const [kind, { tier, ...rest }] of Object.entries(kinds)) {
+    await writePlugin(`one-${kind}.json`, {
+      id: `one-${kind}`,
+      name: "One",
+      kind,
+      ...rest,
+      runtime: { ...runtime, resolutions: { [tier]: tier } },
+    });
+  }
+  const refusal = /One takes up to 1 image references; this has 2/;
+  const outcome = async (call: Promise<{ items: Array<{ reason?: string }> }>) => {
+    const reply = await call.catch((error) => error.data ?? { items: [{ reason: error.message }] });
+    return reply.items[0].reason;
+  };
+  expect(
+    await outcome(generation.generateVideos(projectId, { shots: [ids.shot], workflow: "one-video", allow_unknown_cost: true }, db)),
+  ).toMatch(refusal);
+  const references = images.map((image) => `scenes/01-start/shots/01-intro/${image}`);
+  expect(
+    await outcome(
+      generation.generateImages(
+        projectId,
+        { targets: ["unassigned"], prompt: "x", references, workflow: "one-image", allow_unknown_cost: true },
+        db,
+      ),
+    ),
+  ).toMatch(refusal);
+  expect(db.prepare("SELECT count(*) AS n FROM jobs").get()).toEqual({ n: 0 });
+});
+
+test("a FAL still plugin has no frames endpoint, and each kind names its own tiers and its own rate", () => {
+  const body = { endpoint: "x/y/z", input: { prompt: "{{prompt}}", image: "{{start_frame}}" } };
+  const issues = (plugin: object) => plugins.workflowPluginSchema.safeParse(plugin).error?.issues.map((issue) => issue.path.join("."));
+  const pricing = { source: "https://fal.ai/x", retrieved: "2026-12-24" };
+  expect(
+    issues({
+      id: "still",
+      name: "Still",
+      kind: "image",
+      runtime: {
+        type: "fal",
+        endpoints: { frames: body },
+        resolutions: { "768p": "720p" },
+        pricing: { ...pricing, per_second_usd: { "720p": 1 } },
+      },
+    }),
+  ).toEqual(["runtime.endpoints.frames", "runtime.resolutions.768p", "runtime.pricing"]);
+  expect(
+    issues({
+      id: "video",
+      name: "Video",
+      kind: "video",
+      duration_s: [2, 4],
+      runtime: {
+        type: "fal",
+        endpoints: { frames: body },
+        resolutions: { "2K": "2K" },
+        pricing: { ...pricing, per_image_usd: { "2K": 1 } },
+      },
+    }),
+  ).toEqual(["runtime.resolutions.2K", "runtime.pricing"]);
 });
 
 test("a ComfyUI video plugin on RunningHub is priced from its measured history, as intake reserves it", async () => {

@@ -1,10 +1,7 @@
 import React from "react";
 import { ASPECT_RATIOS, IMAGE_QUALITIES, MAX_DURATION_S, MIN_DURATION_S } from "@/src/media/dims";
 import { Segmented } from "./Segmented";
-import { ENDPOINT_FIXTURES, FAL_ENDPOINTS } from "@/src/providers/fixtures";
 import { useT } from "@/src/i18n";
-
-const FAL_VIDEO_MIN_DURATION_S = ENDPOINT_FIXTURES[FAL_ENDPOINTS.videoReference].supportedParams.durationRangeS![0];
 
 export type BatchCount = 1 | 2 | 3 | 4;
 
@@ -34,6 +31,7 @@ export function GenerateSettingsPopover({
   batchCount,
   onBatchCountChange,
   workflowDurationS = null,
+  falImageTiers = null,
 }: {
   isVideoMode: boolean;
   isFal: boolean;
@@ -54,13 +52,11 @@ export function GenerateSettingsPopover({
   onBatchCountChange: (count: BatchCount) => void;
   /** A chosen workflow plugin's own [shortest, longest] take, within the project format's range. */
   workflowDurationS?: [number, number] | null;
+  /** The tiers a chosen FAL still plugin renders; it has no quality level. Null is GPT Image, with both. */
+  falImageTiers?: Array<{ value: string; label: string }> | null;
 }) {
   const t = useT();
-  const minimumDuration = workflowDurationS
-    ? Math.max(MIN_DURATION_S, Math.ceil(workflowDurationS[0]))
-    : isFal
-      ? FAL_VIDEO_MIN_DURATION_S
-      : MIN_DURATION_S;
+  const minimumDuration = workflowDurationS ? Math.max(MIN_DURATION_S, Math.ceil(workflowDurationS[0])) : MIN_DURATION_S;
   const maximumDuration = workflowDurationS ? Math.min(MAX_DURATION_S, Math.floor(workflowDurationS[1])) : MAX_DURATION_S;
   return (
     <div className="absolute bottom-full right-0 mb-2 w-60 p-2.5 rounded-2xl bg-surface-2 border border-hairline shadow-2xl space-y-2.5 z-50">
@@ -70,26 +66,25 @@ export function GenerateSettingsPopover({
           <div className="space-y-1">
             <span className="text-2xs text-ink-dim">{t("createBar.resolution")}</span>
             <Segmented
-              options={[
-                { value: "1080p", label: "1080p" },
-                { value: "2K", label: "1440p" },
-              ]}
+              options={falImageTiers ?? IMAGE_QUALITIES.map((q) => ({ value: q, label: qualityLabel(q) }))}
               value={falImageResolution}
               onChange={(val) => onFalImageResolutionChange(val as "1080p" | "2K")}
             />
           </div>
-          <div className="space-y-1">
-            <span className="text-2xs text-ink-dim">{t("createBar.quality")}</span>
-            <Segmented
-              options={[
-                { value: "low", label: t("quality.low") },
-                { value: "medium", label: t("quality.medium") },
-                { value: "high", label: t("quality.high") },
-              ]}
-              value={falImageQuality}
-              onChange={(val) => onFalImageQualityChange(val as "low" | "medium" | "high")}
-            />
-          </div>
+          {!falImageTiers && (
+            <div className="space-y-1">
+              <span className="text-2xs text-ink-dim">{t("createBar.quality")}</span>
+              <Segmented
+                options={[
+                  { value: "low", label: t("quality.low") },
+                  { value: "medium", label: t("quality.medium") },
+                  { value: "high", label: t("quality.high") },
+                ]}
+                value={falImageQuality}
+                onChange={(val) => onFalImageQualityChange(val as "low" | "medium" | "high")}
+              />
+            </div>
+          )}
         </>
       )}
 
@@ -121,7 +116,7 @@ export function GenerateSettingsPopover({
         )
       )}
 
-      {/* Duration: Local and Modal from 2 s, FAL from its endpoint's minimum. */}
+      {/* Duration: H3 from 2 s, a workflow plugin from its own minimum. */}
       {isVideoMode && (
         <div className="space-y-1.5 px-0.5 pt-0.5">
           <input

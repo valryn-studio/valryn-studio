@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { deriveModalCheckStatusUrl } from "../src/server/comfy/preflight";
-import { ComfyClient, modalAuthHeaders, modalControlPlaneOrigin } from "../src/server/comfy/client";
+import { ComfyClient, ComfyTimeoutError, modalAuthHeaders, modalControlPlaneOrigin } from "../src/server/comfy/client";
 
 describe("ComfyClient Auth & Configuration", () => {
   it.each(["null", "", "false", "0", "{}", "[]", "not JSON", '{"name":"x","type":"input"}'])(
@@ -33,6 +33,18 @@ describe("ComfyClient Auth & Configuration", () => {
       }
     },
   );
+
+  it("tells a ComfyUI that is slow to answer from one that is not there", async () => {
+    const server = (await import("http")).createServer(() => {});
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const client = new ComfyClient(`http://127.0.0.1:${(server.address() as any).port}`, { requestTimeoutMs: 50 });
+    await expect(client.getHistory("p")).rejects.toBeInstanceOf(ComfyTimeoutError);
+    server.closeAllConnections();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    const refused = await client.getHistory("p").catch((error) => error);
+    expect(refused).toBeInstanceOf(Error);
+    expect(refused).not.toBeInstanceOf(ComfyTimeoutError);
+  });
 
   it("initializes without options and produces clean websocket URL", () => {
     const client = new ComfyClient("http://127.0.0.1:8188");

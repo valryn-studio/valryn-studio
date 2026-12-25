@@ -549,4 +549,15 @@ describe("Multi-Modal Media References (Video, Audio, Image)", () => {
     expect(item.thumbUrl).toMatch(/thumbnail=1$/);
     expect(item.thumbUrl).not.toBe(item.url);
   });
+
+  it("draws the picker's stills from their small preview and opens the original", async () => {
+    const still = crypto.randomUUID();
+    media("unassigned/images/still-01.png", { id: still, name: "Still", origin: "imported", created_at: "2099-01-04T00:00:00.000Z" });
+    const response = await getReferences(new Request(`http://localhost/api/projects/${projectId}/references?category=image`), {
+      params: Promise.resolve({ id: projectId }),
+    });
+    const item = (await response.json()).items.find((entry: any) => entry.id === still);
+    expect(item.thumbUrl).toBe(`${item.url}?thumbnail=1`);
+    expect(item.url).toMatch(/still-01\.png$/);
+  });
 });

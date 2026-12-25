@@ -25,15 +25,12 @@ vi.mock("../src/server/fal/client", async (importOriginal) => {
   return {
     ...actual,
     generateImageWithFal: vi.fn(),
-    generateVideoWithFal: vi.fn(),
-    generateReferenceVideoWithFal: vi.fn(),
+    generateVideoWithFalWorkflow: vi.fn(),
     downloadMediaFile: vi.fn(),
     resolveFalApiKey: vi.fn(() => "test-fal-key"),
     assertFalVideoAllowed: vi.fn(),
     recoverFalJob: vi.fn(),
     cancelFalJob: vi.fn(),
-    estimateFalVideoCost: vi.fn(() => ({ totalUsd: 0.05, breakdown: "5s @ 768P" })),
-    estimateFalImageCost: vi.fn(() => 0.01),
   };
 });
 
@@ -63,6 +60,7 @@ async function handleQueuePost(request: Request): Promise<{ status: number }> {
   const { project_id, params } = await request.json();
   const queued = await queueFromApp(project_id, "generate_videos", {
     shots: [params.shot_id],
+    workflow: "happywan",
     ...(params.prompt !== undefined ? { prompt: params.prompt } : {}),
   });
   return { status: queued.status === 200 ? 201 : queued.status };
@@ -76,7 +74,6 @@ describe("generation snapshots and the FAL job lifecycle", () => {
   let projectDir: string;
   let imgStoredPath: string;
   let imgDiskPath: string;
-  let vidDiskPath: string;
   let audDiskPath: string;
   let sceneFolder: string;
   let imgRelative: string;
@@ -111,7 +108,22 @@ describe("generation snapshots and the FAL job lifecycle", () => {
   }
 
   /** The routing intake gives a FAL reference-to-video take. */
-  const FAL_REF_ROUTING = { schema_version: 2, provider: "fal", connection_id: "fal-default", model_id: "minimax/h3/reference-to-video" };
+  const FAL_REF_ROUTING = {
+    schema_version: 2,
+    provider: "fal",
+    connection_id: "fal-default",
+    model_id: "alibaba/happy-wan/reference-to-video",
+    workflow_id: "happywan",
+  };
+  /** The copy of the plugin intake keeps with that take. */
+  const FAL_REF_WORKFLOW = {
+    id: "happywan",
+    name: "HappyWan",
+    runtime: "fal",
+    endpoint: FAL_REF_ROUTING.model_id,
+    input: { prompt: "{{prompt}}", reference_image_urls: "{{reference_images}}" },
+    resolution: "720p",
+  };
 
   /** A queued take's snapshot as intake writes it, its prompt `text`. */
   async function refSnapshot(text = "A take.") {
@@ -144,7 +156,6 @@ describe("generation snapshots and the FAL job lifecycle", () => {
 
     vidRelative = "unassigned/videos/motion.mp4";
     writeProjectMedia(projectId, vidRelative, {}, { bytes: "video-bytes", db });
-    vidDiskPath = path.join(root, ...vidRelative.split("/"));
 
     audRelative = "unassigned/audio/voice.wav";
     writeProjectMedia(projectId, audRelative, {}, { bytes: "audio-bytes", db });
@@ -210,7 +221,7 @@ describe("generation snapshots and the FAL job lifecycle", () => {
 
   describe("generation snapshot", () => {
     it("records the exact prompt, every reference kind, and the output settings in a schema v1 snapshot", async () => {
-      const shot_snap = refShot([vidRelative, audRelative]);
+      const shot_snap = refShot([audRelative]);
 
       const exactPrompt = "A cinematic close up of <Subject 1> listening to <Sound 1> and moving like <Motion 1>.";
 
@@ -245,16 +256,18 @@ describe("generation snapshots and the FAL job lifecycle", () => {
       expect(snap.output.duration_s).toBeCloseTo(5.17, 1);
       expect(snap.output.has_audio).toBe(true);
 
-      const kinds = snap.media.references.map((r: any) => r.kind);
-      expect(kinds).toContain("image");
-      expect(kinds).toContain("video");
-      expect(kinds).toContain("audio");
+      expect(snap.media.references.map((r: any) => r.kind)).toEqual(["image", "audio"]);
+
+      // No FAL workflow sends video, so its kind is read from the snapshot itself.
+      const { resolveShotInputs, buildShotGenerationSnapshot } = await import("../src/server/prompt/snapshot");
+      const withVideo = buildShotGenerationSnapshot(resolveShotInputs(refShot([vidRelative]), { db }), FAL_REF_ROUTING as never);
+      expect(withVideo.media.references.map((r) => r.kind)).toEqual(["image", "video"]);
     });
   });
 
   describe("references reaching the FAL adapter", () => {
-    it("passes image, video, and audio reference disk paths to generateReferenceVideoWithFal in Ref2VA mode", async () => {
-      const shot_multi = refShot([vidRelative, audRelative]);
+    it("passes image and audio reference disk paths to the workflow in Ref2VA mode, and refuses a video one it cannot send", async () => {
+      const shot_multi = refShot([audRelative]);
 
       const req = new Request("http://localhost/api/queue", {
         method: "POST",
@@ -272,20 +285,22 @@ describe("generation snapshots and the FAL job lifecycle", () => {
       const jobRow = db.prepare("SELECT * FROM jobs WHERE project_id = ? ORDER BY created_at DESC LIMIT 1").get(projectId) as any;
 
       vi.mocked(fal.resolveFalApiKey).mockReturnValue("test-fal-key");
-      vi.mocked(fal.generateReferenceVideoWithFal).mockRejectedValue(new Error("stop-after-capture"));
+      vi.mocked(fal.generateVideoWithFalWorkflow).mockRejectedValue(new Error("stop-after-capture"));
 
       await worker.processFalJob(jobRow, db, "fal-default", "test-fal-key");
 
-      expect(fal.generateReferenceVideoWithFal).toHaveBeenCalledWith(
+      expect(fal.generateVideoWithFalWorkflow).toHaveBeenCalledWith(
         expect.objectContaining({
           referenceImagePaths: [imgDiskPath],
-          referenceVideoPaths: [vidDiskPath],
           referenceAudioPaths: [audDiskPath],
-          aspectRatio: "16:9",
-          resolution: "768P",
-          promptExpansionMode: "balanced",
+          values: expect.objectContaining({ aspect_ratio: "16:9", resolution: "720p", duration_s: 5 }),
         }),
       );
+
+      db.prepare("DELETE FROM jobs").run();
+      const refused = await queueFromApp(projectId, "generate_videos", { shots: [refShot([vidRelative])], workflow: "happywan" });
+      expect(refused.error).toMatch(/HappyWan takes no video references/);
+      expect(db.prepare("SELECT count(*) AS n FROM jobs").get()).toEqual({ n: 0 });
     });
 
     it("fails before FAL submission if an attached reference image is missing from disk", async () => {
@@ -306,7 +321,7 @@ describe("generation snapshots and the FAL job lifecycle", () => {
       vi.mocked(fal.resolveFalApiKey).mockReturnValue("test-fal-key");
       await worker.processFalJob(jobRow, db, "fal-default", "test-fal-key");
 
-      expect(fal.generateReferenceVideoWithFal).not.toHaveBeenCalled();
+      expect(fal.generateVideoWithFalWorkflow).not.toHaveBeenCalled();
       const failedJob = db.prepare("SELECT status, error FROM jobs WHERE id = ?").get(jobRow.id) as any;
       expect(failedJob.status).toBe("failed");
       expect(failedJob.error).toMatch(/A queued reference image is no longer available/);
@@ -336,7 +351,7 @@ describe("generation snapshots and the FAL job lifecycle", () => {
       vi.mocked(fal.resolveFalApiKey).mockReturnValue("test-fal-key");
       await worker.processFalJob(jobRow, db, "fal-default", "test-fal-key");
 
-      expect(fal.generateReferenceVideoWithFal).not.toHaveBeenCalled();
+      expect(fal.generateVideoWithFalWorkflow).not.toHaveBeenCalled();
       const failedJob = db.prepare("SELECT status, error FROM jobs WHERE id = ?").get(jobRow.id) as any;
       expect(failedJob.status).toBe("failed");
       expect(failedJob.error).toMatch(/A queued reference audio is no longer available/);
@@ -356,7 +371,7 @@ describe("generation snapshots and the FAL job lifecycle", () => {
       });
 
       vi.mocked(fal.resolveFalApiKey).mockReturnValue("test-fal-key");
-      vi.mocked(fal.generateReferenceVideoWithFal).mockResolvedValue(videoResultUrl as any);
+      vi.mocked(fal.generateVideoWithFalWorkflow).mockResolvedValue(videoResultUrl as any);
       vi.mocked(fal.downloadMediaFile).mockImplementation(async (_url: string, local: string) => {
         await fs.writeFile(local, "provider-output");
       });
@@ -371,7 +386,8 @@ describe("generation snapshots and the FAL job lifecycle", () => {
         jobId,
         projectId,
         JSON.stringify({
-          routing: { schema_version: 2, provider: "fal", connection_id: "fal-default", model_id: "minimax/h3/reference-to-video" },
+          routing: FAL_REF_ROUTING,
+          workflow: FAL_REF_WORKFLOW,
           shot_id: null,
           mode: "Ref2VA",
           duration_s: 5,
@@ -400,7 +416,7 @@ describe("generation snapshots and the FAL job lifecycle", () => {
   describe("remote request recovery and cancellation", () => {
     it("saves remote request ID on enqueue callback", async () => {
       vi.mocked(fal.resolveFalApiKey).mockReturnValue("test-fal-key");
-      vi.mocked(fal.generateReferenceVideoWithFal).mockImplementation(async (opts: any) => {
+      vi.mocked(fal.generateVideoWithFalWorkflow).mockImplementation(async (opts: any) => {
         opts.onRequestEnqueued?.("fal-request-abc-999");
         throw new Error("halt-after-enqueue");
       });
@@ -415,7 +431,8 @@ describe("generation snapshots and the FAL job lifecycle", () => {
         jobId,
         projectId,
         JSON.stringify({
-          routing: { schema_version: 2, provider: "fal", connection_id: "fal-default", model_id: "minimax/h3/reference-to-video" },
+          routing: FAL_REF_ROUTING,
+          workflow: FAL_REF_WORKFLOW,
           mode: "Ref2VA",
           reference_images: [imgStoredPath],
           snapshot: await refSnapshot(),
@@ -462,9 +479,8 @@ describe("generation snapshots and the FAL job lifecycle", () => {
       expect(handled).toBe(true);
 
       // Verify recover was called and generate was NOT called (no resubmission)
-      expect(fal.recoverFalJob).toHaveBeenCalledWith("minimax/h3/reference-to-video", "fal-req-456", "test-fal-key");
-      expect(fal.generateReferenceVideoWithFal).not.toHaveBeenCalled();
-      expect(fal.generateVideoWithFal).not.toHaveBeenCalled();
+      expect(fal.recoverFalJob).toHaveBeenCalledWith(FAL_REF_ROUTING.model_id, "fal-req-456", "test-fal-key");
+      expect(fal.generateVideoWithFalWorkflow).not.toHaveBeenCalled();
 
       // Verify job transitioned to done and generation was inserted
       const job = db.prepare("SELECT status FROM jobs WHERE id = ?").get(jobId) as any;
@@ -495,7 +511,7 @@ describe("generation snapshots and the FAL job lifecycle", () => {
       expect(handled).toBe(true);
 
       expect(fal.recoverFalJob).not.toHaveBeenCalled();
-      expect(fal.generateReferenceVideoWithFal).not.toHaveBeenCalled();
+      expect(fal.generateVideoWithFalWorkflow).not.toHaveBeenCalled();
 
       const job = db.prepare("SELECT status, error FROM jobs WHERE id = ?").get(jobId) as any;
       expect(job.status).toBe("failed");
@@ -522,7 +538,7 @@ describe("generation snapshots and the FAL job lifecycle", () => {
 
       await worker.cancelJob(jobId);
 
-      expect(fal.cancelFalJob).toHaveBeenCalledWith("minimax/h3/reference-to-video", "fal-req-to-cancel", "test-fal-key");
+      expect(fal.cancelFalJob).toHaveBeenCalledWith(FAL_REF_ROUTING.model_id, "fal-req-to-cancel", "test-fal-key");
 
       const job = db.prepare("SELECT status FROM jobs WHERE id = ?").get(jobId) as any;
       expect(job.status).toBe("canceled");
@@ -553,7 +569,7 @@ describe("generation snapshots and the FAL job lifecycle", () => {
 
     it("preserves status as running and retains remote_id upon polling/transport error so startup recovery can complete it", async () => {
       vi.mocked(fal.resolveFalApiKey).mockReturnValue("test-fal-key");
-      vi.mocked(fal.generateReferenceVideoWithFal).mockImplementation(async (opts: any) => {
+      vi.mocked(fal.generateVideoWithFalWorkflow).mockImplementation(async (opts: any) => {
         opts.onRequestEnqueued?.("fal-req-transport-999");
         throw new Error("fetch failed: socket hang up");
       });
@@ -568,7 +584,8 @@ describe("generation snapshots and the FAL job lifecycle", () => {
         jobId,
         projectId,
         JSON.stringify({
-          routing: { schema_version: 2, provider: "fal", connection_id: "fal-default", model_id: "minimax/h3/reference-to-video" },
+          routing: FAL_REF_ROUTING,
+          workflow: FAL_REF_WORKFLOW,
           mode: "Ref2VA",
           reference_images: [imgStoredPath],
           snapshot: await refSnapshot(),
@@ -688,7 +705,8 @@ describe("generation snapshots and the FAL job lifecycle", () => {
         profile: "release" as const,
         provider: "fal" as const,
         connection_id: "fal-default",
-        model_id: "minimax/h3/reference-to-video",
+        model_id: FAL_REF_ROUTING.model_id,
+        workflow_id: FAL_REF_ROUTING.workflow_id,
         test_policy: "strict" as const,
       };
       const snapshot = shotModule.buildShotGenerationSnapshot(inputs, routing);
@@ -709,6 +727,7 @@ describe("generation snapshots and the FAL job lifecycle", () => {
         projectId,
         JSON.stringify({
           routing,
+          workflow: FAL_REF_WORKFLOW,
           snapshot,
           mode: "Ref2VA",
         }),
@@ -717,7 +736,7 @@ describe("generation snapshots and the FAL job lifecycle", () => {
       const jobRow = db.prepare("SELECT * FROM jobs WHERE id = ?").get(jobId) as any;
       await (worker as any).processFalJob(jobRow, db, "fal-default", "test-fal-key");
 
-      expect(fal.generateReferenceVideoWithFal).not.toHaveBeenCalled();
+      expect(fal.generateVideoWithFalWorkflow).not.toHaveBeenCalled();
       const failedJob = db.prepare("SELECT status, error FROM jobs WHERE id = ?").get(jobId) as any;
       expect(failedJob.status).toBe("failed");
       expect(failedJob.error).toMatch(/modified after enqueue/);
@@ -769,6 +788,15 @@ describe("generation snapshots and the FAL job lifecycle", () => {
       expect(fal.isTerminalFalError(new Error("HTTP 403: Forbidden"))).toBe(false);
       expect(fal.isTerminalFalError(new Error("Invalid API key provided"))).toBe(false);
 
+      // A CDN's answer about a finished file is FAL's about neither the request nor the key
+      for (const status of [400, 401, 403, 404, 422]) {
+        const download = Object.assign(new Error(`Media download failed (HTTP ${status}).`), { downloadStatus: status });
+        for (const error of [download, new Error(download.message, { cause: download })]) {
+          expect(fal.isTerminalFalError(error)).toBe(false);
+          expect(fal.isAuthFalError(error)).toBe(false);
+        }
+      }
+
       // Transient errors must NOT be terminal and NOT auth
       expect(fal.isTerminalFalError(new TypeError("fetch failed"))).toBe(false);
       expect(fal.isTerminalFalError(new Error("connect ECONNRESET 127.0.0.1"))).toBe(false);
@@ -814,11 +842,12 @@ describe("generation snapshots and the FAL job lifecycle", () => {
           mode: "Ref2VA",
           reference_image_paths: [imgStoredPath],
           routing: FAL_REF_ROUTING,
+          workflow: FAL_REF_WORKFLOW,
           snapshot: await refSnapshot(),
         }),
       );
 
-      vi.mocked(fal.generateReferenceVideoWithFal).mockImplementation(async (opts: any) => {
+      vi.mocked(fal.generateVideoWithFalWorkflow).mockImplementation(async (opts: any) => {
         // Enqueue callback fires and captures request ID
         opts.onRequestEnqueued?.("fal-req-422-live");
         const err: any = new Error("HTTP 422: Unprocessable Entity");
@@ -850,11 +879,12 @@ describe("generation snapshots and the FAL job lifecycle", () => {
           mode: "Ref2VA",
           reference_image_paths: [imgStoredPath],
           routing: FAL_REF_ROUTING,
+          workflow: FAL_REF_WORKFLOW,
           snapshot: await refSnapshot(),
         }),
       );
 
-      vi.mocked(fal.generateReferenceVideoWithFal).mockImplementation(async (opts: any) => {
+      vi.mocked(fal.generateVideoWithFalWorkflow).mockImplementation(async (opts: any) => {
         // Enqueue callback fires and captures request ID
         opts.onRequestEnqueued?.("fal-req-401-live");
         const err: any = new Error("HTTP 401 Unauthorized: Invalid API key");
@@ -915,8 +945,7 @@ describe("generation snapshots and the FAL job lifecycle", () => {
         await fs.writeFile(local, "provider-output");
       });
 
-      vi.mocked(fal.generateReferenceVideoWithFal).mockClear();
-      vi.mocked(fal.generateVideoWithFal).mockClear();
+      vi.mocked(fal.generateVideoWithFalWorkflow).mockClear();
 
       const handledSecond = await (worker as any).reconcileInFlight(db);
       expect(handledSecond).toBe(true);
@@ -924,9 +953,8 @@ describe("generation snapshots and the FAL job lifecycle", () => {
       jobState = db.prepare("SELECT status FROM jobs WHERE id = ?").get(jobId) as any;
       expect(jobState.status).toBe("done");
 
-      // Verify no resubmission occurred (generateReferenceVideoWithFal was never called)
-      expect(fal.generateReferenceVideoWithFal).not.toHaveBeenCalled();
-      expect(fal.generateVideoWithFal).not.toHaveBeenCalled();
+      // Verify no resubmission occurred (generateVideoWithFalWorkflow was never called)
+      expect(fal.generateVideoWithFalWorkflow).not.toHaveBeenCalled();
     });
 
     it("preserves in-flight FAL request when API key is missing and recovers once key is restored", async () => {

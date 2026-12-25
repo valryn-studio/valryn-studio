@@ -12,8 +12,8 @@ import { renderToolEnv } from "../src/server/queue/media/motion";
 const SHELL = process.platform === "win32" ? "chrome-headless-shell.exe" : "chrome-headless-shell";
 const FFMPEG = process.platform === "win32" ? "ffmpeg.exe" : "ffmpeg";
 
-function bundleChrome(root: string, build: string): string {
-  const folder = path.join(root, "bundled", "chrome", "chrome-headless-shell", build, "chrome-headless-shell-win64");
+function bundleChrome(root: string, build: string, cache = path.join(root, "bundled", "chrome")): string {
+  const folder = path.join(cache, "chrome-headless-shell", build, "chrome-headless-shell-win64");
   mkdirSync(folder, { recursive: true });
   const file = path.join(folder, SHELL);
   writeFileSync(file, "");
@@ -22,11 +22,17 @@ function bundleChrome(root: string, build: string): string {
 
 describe("the motion renderer's Chrome", () => {
   let scratch: string;
-  const saved = { chrome: process.env.VALRYN_CHROME, ffmpeg: process.env.VALRYN_FFMPEG, ffprobe: process.env.VALRYN_FFPROBE };
+  const saved = {
+    chrome: process.env.VALRYN_CHROME,
+    puppeteer: process.env.PUPPETEER_CACHE_DIR,
+    ffmpeg: process.env.VALRYN_FFMPEG,
+    ffprobe: process.env.VALRYN_FFPROBE,
+  };
 
   beforeEach(() => {
     scratch = mkdtempSync(path.join(os.tmpdir(), "valryn-chrome-"));
     installRoot.value = scratch;
+    process.env.PUPPETEER_CACHE_DIR = path.join(scratch, "puppeteer");
     delete process.env.VALRYN_CHROME;
     delete process.env.VALRYN_FFMPEG;
     delete process.env.VALRYN_FFPROBE;
@@ -36,6 +42,7 @@ describe("the motion renderer's Chrome", () => {
     rmSync(scratch, { recursive: true, force: true });
     for (const [key, value] of [
       ["VALRYN_CHROME", saved.chrome],
+      ["PUPPETEER_CACHE_DIR", saved.puppeteer],
       ["VALRYN_FFMPEG", saved.ffmpeg],
       ["VALRYN_FFPROBE", saved.ffprobe],
     ] as const) {
@@ -44,9 +51,16 @@ describe("the motion renderer's Chrome", () => {
     }
   });
 
-  it("is left to HyperFrames' own lookup in a checkout with no chrome/ folder", () => {
+  it("is left to HyperFrames' own lookup when neither the install nor Puppeteer has one", () => {
     expect(motionBrowserPath()).toBeNull();
     expect(renderToolEnv()).toEqual({});
+  });
+
+  it("names Puppeteer's download in a source checkout, which HyperFrames would refuse, and the bundled copy first", () => {
+    const downloaded = bundleChrome(scratch, "win64-157.0.1.1", path.join(scratch, "puppeteer"));
+    expect(renderToolEnv()).toEqual({ HYPERFRAMES_BROWSER_PATH: downloaded });
+    const bundled = bundleChrome(scratch, "win64-154.0.8037.57");
+    expect(motionBrowserPath()).toBe(bundled);
   });
 
   it("uses the newest build the portable release carries, by build number not by name", () => {

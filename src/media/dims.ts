@@ -42,8 +42,8 @@ export function coerceAspectRatio(value: string | null | undefined): AspectRatio
 
 /**
  * Video tiers name the SHORT side: a project's tier, which each model renders
- * natively or refuses. A workflow plugin names what it sends for each (Seedance
- * 2.5: 480p, 720p, 1080p).
+ * natively or refuses. A workflow plugin names what it sends for each (HappyWan:
+ * 480p, 720p, 1080p).
  */
 export const VIDEO_QUALITIES = ["480p", "768p", "1088p", "1080p"] as const;
 export type VideoQuality = (typeof VIDEO_QUALITIES)[number];
@@ -51,26 +51,19 @@ export type VideoQuality = (typeof VIDEO_QUALITIES)[number];
 /**
  * MiniMax H3's tiers on its required 32-grid: its native 480p and 768p
  * canvases, and 1088p (1920×1088, about 2 MP), which our own ComfyUI renders
- * (Local, Modal, RunningHub) and which held detail and identity in testing.
- * FAL's H3 has no such tier (its 2K and 4K upscale a 768P render), so FAL
- * renders only `FAL_H3_VIDEO_QUALITIES`. Larger delivery is an upscale of the
+ * (Local, Modal, RunningHub) and which held detail and identity in testing. Larger delivery is an upscale of the
  * kept take (`UPSCALE_TARGETS`).
  */
 export const H3_VIDEO_QUALITIES = ["480p", "768p", "1088p"] as const satisfies readonly VideoQuality[];
-export const FAL_H3_VIDEO_QUALITIES = ["480p", "768p"] as const satisfies readonly VideoQuality[];
 
-/** Whether H3 renders this tier; on FAL only its native canvases. */
-export function isH3VideoQuality(quality: string, provider?: string): boolean {
-  const tiers: readonly string[] = provider === "fal" ? FAL_H3_VIDEO_QUALITIES : H3_VIDEO_QUALITIES;
-  return tiers.includes(quality);
+/** Whether H3 renders this tier. */
+export function isH3VideoQuality(quality: string): boolean {
+  return (H3_VIDEO_QUALITIES as readonly string[]).includes(quality);
 }
 
 /** Why H3 will not render a tier: it is never rendered at another size. */
-export function h3QualityRefusal(quality: string, provider?: string): string {
-  if (provider === "fal" && (H3_VIDEO_QUALITIES as readonly string[]).includes(quality)) {
-    return `FAL's MiniMax H3 renders 480p or 768p, not ${quality}. Render ${quality} on Local, Modal or RunningHub, or pass video_quality 480p or 768p.`;
-  }
-  return `MiniMax H3 renders 480p, 768p or 1088p, not ${quality}. Pass one of those and upscale the take you keep, or render with a workflow that makes ${quality} natively, such as Seedance 2.5.`;
+export function h3QualityRefusal(quality: string): string {
+  return `MiniMax H3 renders 480p, 768p or 1088p, not ${quality}. Pass one of those and upscale the take you keep, or render with a workflow that makes ${quality} natively, such as HappyWan on FAL.AI.`;
 }
 
 /**
@@ -166,8 +159,8 @@ export function coerceImageQuality(value: string | null | undefined): ImageQuali
 
 /**
  * MiniMax H3 is trained on about 5-15 s, but its ComfyUI nodes render shorter
- * clips, so Local and Modal go down to 2 s. FAL's endpoints refuse anything
- * under their own documented minimum (`durationRangeS` in the fixtures).
+ * clips, so takes go down to 2 s. A workflow plugin names its own shortest
+ * take (`duration_s`) and refuses anything under it.
  */
 export const MIN_DURATION_S = 2;
 export const MAX_DURATION_S = 15;

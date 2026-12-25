@@ -11,7 +11,7 @@
  */
 import { execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { buildInto } from "./next-build.mjs";
 
@@ -188,6 +188,23 @@ async function build() {
   return code;
 }
 
+const EXIT_LOG = join("data", "logs", "server.log");
+
+/** One dated line in the server's log; a log that cannot be written never stops the server. */
+function note(text) {
+  try {
+    mkdirSync(join("data", "logs"), { recursive: true });
+    appendFileSync(EXIT_LOG, `${new Date().toISOString()} ${text}\n`);
+  } catch {
+    // The console still says it.
+  }
+}
+
+/*
+  Every start and stop is logged with its reason, and a stop nobody asked for
+  with the last errors the server printed. A start with no stop after it means
+  the launcher itself was ended from outside (Task Manager, a power cut).
+*/
 function start() {
   if (!existsSync(join(DIST, "BUILD_ID"))) {
     console.error(`No production build in ${DIST}/. Run: node scripts/prod.mjs build`);
@@ -196,11 +213,41 @@ function start() {
   const nextBin = resolve("node_modules", "next", "dist", "bin", "next");
   return new Promise((done) => {
     const child = spawn(process.execPath, [nextBin, "start", "--hostname", "127.0.0.1", "--port", "3000"], {
-      stdio: "inherit",
+      stdio: ["inherit", "inherit", "pipe"],
       shell: false,
-      env: { ...process.env, NEXT_DIST_DIR: DIST },
+      env: { ...(process.stderr.isTTY ? { FORCE_COLOR: "1" } : {}), ...process.env, NEXT_DIST_DIR: DIST },
     });
-    child.on("exit", (code) => done(code ?? 1));
+    note(`started, process ${child.pid}`);
+    let errors = "";
+    child.stderr.on("data", (chunk) => {
+      process.stderr.write(chunk);
+      errors = (errors + chunk).slice(-8000);
+    });
+    // Closing the window arrives as SIGHUP, and Windows ends this process soon after.
+    let asked = null;
+    for (const [signal, reason] of [
+      ["SIGINT", "Ctrl+C was pressed"],
+      ["SIGHUP", "its window was closed"],
+    ])
+      process.on(signal, () => {
+        if (!asked) note(`stopping: ${reason}`);
+        asked = reason;
+      });
+    child.on("error", (error) => {
+      note(`could not start: ${error.message}`);
+      done(1);
+    });
+    // "close", not "exit": the last errors have all been read by then.
+    child.on("close", (code, signal) => {
+      const how = signal ? `signal ${signal}` : `exit code ${code}`;
+      note(
+        asked
+          ? `stopped (${how}): ${asked}`
+          : `stopped by itself or by another program (${how})${errors ? `; last errors:\n${errors.trimEnd()}` : ""}`,
+      );
+      console.log(`\nValryn stopped (${how}). Details: ${EXIT_LOG}`);
+      done(code ?? 1);
+    });
   });
 }
 

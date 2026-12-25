@@ -139,7 +139,7 @@ export function HistoryPanel({ history, mediaId, onSelect, onDeleteStack }: Hist
           <button
             type="button"
             onClick={onDeleteStack}
-            className="w-full py-2 px-3 rounded-xl border border-danger/40 text-danger hover:bg-danger/10 text-xs font-medium flex items-center justify-center gap-2 transition-colors cursor-pointer"
+            className="w-full py-2 px-3 rounded-xl border border-fail/40 text-fail hover:bg-fail/10 text-xs font-medium flex items-center justify-center gap-2 transition-colors cursor-pointer"
           >
             <Icon.delete size={13} strokeWidth={ICON_STROKE} />
             <span>{t("library.deleteStack", { count: history.length })}</span>

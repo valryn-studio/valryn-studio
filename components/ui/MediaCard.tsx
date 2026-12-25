@@ -355,6 +355,7 @@ export function MediaCard({
                 } catch {}
               }
             }}
+            onLoadedData={() => setPictureReady(true)}
             onLoadedMetadata={(e) => {
               const el = e.currentTarget;
               if (el.currentTime === 0 && el.duration > 0.1) {

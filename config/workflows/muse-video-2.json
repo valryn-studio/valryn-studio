@@ -1,0 +1,55 @@
+{
+  "id": "muse-video-2",
+  "name": "Muse Video 2",
+  "kind": "video",
+  "duration_s": [
+    4,
+    30
+  ],
+  "runtime": {
+    "type": "fal",
+    "endpoints": {
+      "text": {
+        "endpoint": "meta/muse-video-2/text-to-video",
+        "input": {
+          "prompt": "{{prompt}}",
+          "duration": "{{duration_s}}",
+          "resolution": "{{resolution}}",
+          "aspect_ratio": "{{aspect_ratio}}"
+        }
+      },
+      "frames": {
+        "endpoint": "meta/muse-video-2/image-to-video",
+        "input": {
+          "prompt": "{{prompt}}",
+          "duration": "{{duration_s}}",
+          "resolution": "{{resolution}}",
+          "aspect_ratio": "{{aspect_ratio}}",
+          "image_url": "{{start_frame}}"
+        }
+      },
+      "references": {
+        "endpoint": "meta/muse-video-2/reference-to-video",
+        "input": {
+          "prompt": "{{prompt}}",
+          "duration": "{{duration_s}}",
+          "resolution": "{{resolution}}",
+          "aspect_ratio": "{{aspect_ratio}}",
+          "reference_image_urls": "{{reference_images}}",
+          "reference_audio_urls": "{{reference_audio}}"
+        }
+      }
+    },
+    "max_image_references": 20,
+    "resolutions": {
+      "768p": "720p"
+    },
+    "pricing": {
+      "per_second_usd": {
+        "720p": 0.08
+      },
+      "source": "https://fal.ai/models/meta/muse-video-2/reference-to-video",
+      "retrieved": "2026-12-24"
+    }
+  }
+}

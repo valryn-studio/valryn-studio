@@ -137,6 +137,8 @@ describe("MiniMax H3 guide audio queue intake", () => {
         db,
       }),
     ).toThrow("Guide audio not found in this project.");
+    db.prepare("UPDATE backends SET last_status = 'connected' WHERE id = 'fal-default'").run();
+    db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('fal_api_key', 'test')").run();
     expect(() =>
       enqueueShotVideo({
         projectId,
@@ -146,7 +148,7 @@ describe("MiniMax H3 guide audio queue intake", () => {
         notify: false,
         db,
       }),
-    ).toThrow("MiniMax H3 guide audio is only supported by Local, Modal and RunningHub.");
+    ).toThrow(/FAL\.AI renders video only with a workflow/);
     expect(queued).toEqual([]);
   });
 

@@ -55,6 +55,7 @@ export const RUNTIME_PATHS = [
   "voices",
   "templates",
   "src/server/db/schema.sql",
+  "scripts/motion-lint.mjs",
   "scripts/motion-render.mjs",
   "scripts/motion-fence.mjs",
   "scripts/auk-enhance.py",
@@ -178,10 +179,10 @@ function chromeBuild() {
 
 /*
   Packages shipped whole, with every dependency they declare. Next's
-  standalone trace misses them: `@hyperframes/lint` is a server-external
-  package loaded by name, the renderer (`motion-render.mjs`) runs as its own
-  process, HyperFrames reads data files beside its code (its runtime
-  manifest), and the motion runtime serves GSAP's files from disk.
+  standalone trace misses them: the lint (`motion-lint.mjs`) and the renderer
+  (`motion-render.mjs`) run as their own processes, HyperFrames reads data files
+  beside its code (its runtime manifest), and the motion runtime serves GSAP's
+  files from disk.
 */
 export const WHOLE_PACKAGES = ["@hyperframes/core", "@hyperframes/lint", "@hyperframes/producer", "gsap"];
 

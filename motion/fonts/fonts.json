@@ -259,8 +259,7 @@
       "family": "Valryn Song",
       "use": "Chinese serif (宋体), from this computer's own fonts",
       "weights": [
-        400,
-        700
+        400
       ],
       "styles": [
         "normal"
@@ -271,8 +270,7 @@
       "family": "Valryn Kai",
       "use": "Chinese brush script (楷体), from this computer's own fonts",
       "weights": [
-        400,
-        700
+        400
       ],
       "styles": [
         "normal"
@@ -283,8 +281,7 @@
       "family": "Valryn Fangsong",
       "use": "Chinese print serif (仿宋), from this computer's own fonts",
       "weights": [
-        400,
-        700
+        400
       ],
       "styles": [
         "normal"

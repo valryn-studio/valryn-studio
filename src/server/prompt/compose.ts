@@ -19,7 +19,7 @@ import {
   resolveFrameAnchors,
 } from "./snapshot";
 import { resolveOperationRouting, getRememberedProvider, RoutingSnapshot } from "../providers/routing";
-import { FAL_ENDPOINTS } from "../../providers/fixtures";
+import { H3_MODEL } from "../../providers/fixtures";
 
 export {
   type GenerationSnapshot,
@@ -162,8 +162,8 @@ export function composeShot(
   try {
     routing = resolveOperationRouting("video_generate", { mode: inputs.shot.mode, shotId: inputs.shot.id }, db);
   } catch {
-    // W3: Display-only routing snapshot. composeShot is used for prompt previewing
-    // (/api/projects/[id]/shots/[shotId]/prompt), script import preview, and seeded prompt repair.
+    // Display-only routing snapshot: composeShot shows the H3 graph a shot would build
+    // (the tests read it), while the prompt route lists references with resolveShotInputs alone.
     // Nothing is queued or submitted to GPU compute from this draft snapshot.
     // When a provider is not set up, not tested, or unavailable, build a placeholder
     // display snapshot so prompt writing and saving stay available.
@@ -172,7 +172,7 @@ export function composeShot(
       schema_version: 2,
       provider: remembered.provider,
       connection_id: remembered.connection_id,
-      model_id: remembered.provider === "fal" ? FAL_ENDPOINTS.videoReference : "MiniMax-H3",
+      model_id: H3_MODEL,
     };
   }
   const snapshot = buildShotGenerationSnapshot(inputs, routing);

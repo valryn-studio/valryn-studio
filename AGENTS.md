@@ -2,48 +2,58 @@
 
 Local, single-user cinematic media app: Next.js, React, Tailwind, TypeScript, better-sqlite3. Shared by Claude Code, Codex, and Antigravity.
 
-Precedence: user instructions, this file, then the owning reference. Read only the references a task touches; update the owner when behavior changes.
+User instructions come first, then this file. Docs hold what the code cannot show: rules, decisions and their reasons. Read only what a task touches, change a doc only when a rule or decision changes, and keep it short.
 
-| Area | Owner |
-|---|---|
-| UI and shared components | [DESIGN.md](DESIGN.md) |
-| Behavior: project folders, ops, generation, queue, cost, the cut, exports | [WORKFLOW.md](WORKFLOW.md) indexes `docs/workflow/`, a file per area |
-| Project folder format | `src/server/project-fs/format.ts`, [docs/workflow/projects.md](docs/workflow/projects.md) |
-| API and film guide | [docs/workflow/api.md](docs/workflow/api.md), `guide/` |
-| Setup, backup, restore | [README.md](README.md), [docs/INSTALL.md](docs/INSTALL.md), [docs/LOCAL.md](docs/LOCAL.md), [docs/PLUGINS.md](docs/PLUGINS.md), [modal/README.md](modal/README.md) |
-| Generation timings | [docs/BENCHMARK.md](docs/BENCHMARK.md) |
+- [DESIGN.md](DESIGN.md): how the interface should look and behave.
+- `docs/workflow/`: behavior by area: [projects](docs/workflow/projects.md), [api](docs/workflow/api.md), [generation](docs/workflow/generation.md), [providers](docs/workflow/providers.md), [queue](docs/workflow/queue.md) (and cost), [cut](docs/workflow/cut.md) (and subtitles), [export](docs/workflow/export.md) (and review), [media-jobs](docs/workflow/media-jobs.md), [motion](docs/workflow/motion.md).
+- `guide/`: what the film agent reads, served by the app.
+- [README.md](README.md), `docs/` and [modal/README.md](modal/README.md): setup, for users.
 
 ## Invariants
 
-- App state and SQLite live under `data/`; SQLite holds only app state (registrations, jobs, activity, settings, backends). Each project's content and media live in its own registered folder outside the install, and the app reads and writes that folder directly; there is no copy of it. Path containment is per project root. Bind to `127.0.0.1`; this is not a multi-user server.
-- Validate ownership in routes and accessors. Keep request-policy checks, path containment, and secret redaction. Send Modal credentials only as headers to HTTPS `*.modal.run`, and the RunningHub key only to RunningHub's own API (`RUNNINGHUB_ORIGIN`).
-- A generation call's provider fixes its built-in models: the selected provider, or one the call names (`provider`), decided once per call when it is made. Video or stills may instead name a workflow plugin of that kind (`src/server/workflows/plugins.ts`) that runs on that provider; anything the plugin cannot render is refused, never sent to another model. Jobs keep an immutable routing snapshot and their own copy of the plugin they were queued with; a queued job is never moved to another provider, and a missing connection pauses work, never falls back.
-- The face tools (`face_check`, `face_fix`) are not graphs: `scripts/faces.py` measures and paints with the Face finishing pack's ONNX models on Local's Python, and every decision (identity, gate, paste-back) is TypeScript in `src/server/media/faces.ts`.
-- TypeScript graph builders are the only graph builders for the built-in models, the editor's utilities (BiRefNet, RTX VSR, SeedVR2 detail) included, each built from its official ComfyUI template; never add Python ones, and never let a JSON file stand in for a built-in builder. A ComfyUI workflow plugin is an unmodified API export whose declared inputs the server fills, adding only one LoadImage per declared reference slot. Modal accepts only server-built graphs through its authenticated, bounded staging boundary, validates every file reference against bytes staged in the same request, and refuses over-cap input rather than trimming.
-- Canonical values live in `config/models.json`, `config/voices.json`, each workflow plugin's own file (`config/workflows/`, or this installation's personal `data/workflows/`), `src/media/dims.ts`, `src/server/media/looks.ts`, `src/server/media/cameras.ts`, `src/media/review.ts`, `src/server/media/faces.ts`, `src/server/media/step-names.ts`, `src/providers/fixtures.ts`, `src/server/project-fs/format.ts`, `src/server/db/schema.sql`, `src/server/db/migrate.ts`, `src/server/db/migrations.ts`, and the interface words in `config/locales/`. Do not restate them elsewhere.
-- Enqueue only through `src/server/queue/intake.ts`; the files in `src/server/queue/intake/` are its parts, never imported from elsewhere. Modal warm-up and idle rows are recorded finished, never enqueued.
-- Keep generated work until explicit deletion. Never regenerate, retry paid work, prune, or replace a take without user intent. The two exceptions are disposable re-renders: a finished export moves renders of the same film older than the one before it to the OS Trash (`retireExports`), and a QA bundle removes the bundles it supersedes. Bulk actions skip existing output and queued work; rendering again needs `rerender: true` (beside output) or `queue_behind: true` (behind queued work), which the agent sends only in a second call after the first reported skips (one call never both discovers skips and re-renders) and the app sends with a click. Spend guards are the per-call `max_usd` (+ `allow_unknown_cost`, which the app sends with a click) and each project's own budget, set in Settings.
-- Add assigns unowned media, Remove unassigns, Delete trashes when nothing downstream depends on it (leaf-first: `delete_media` refuses with 409 and `blocked_by` while any downstream file exists or the cut plays the file, `delete_asset` refuses while any scene, shot `cast`/`conditioning`, or media file depends on it instead of stripping references, and `delete_shot`/`delete_scene` refuse while external shots or `cut.json` depend on them). Never steal owned media. Frames and conditioning change only when the agent edits the owner file; favorites and pinned takes only by an explicit action, a UI control or the agent. Nothing sets them automatically. `currentTake()` alone resolves a shot's current video and `currentSpeech()` its current speech (favorite, else newest).
-- Resolve paths through `src/server/media/paths.ts` and `src/server/project-fs/paths.ts`. Copy remote output before writing its sidecar. Trash media and sidecar together; a file that fails to trash stays listed. Removing a project only unregisters it and preserves its folder and files.
-- Send the visible prompt byte-for-byte. No hidden prose, overwritten edits, prompt scoring, warnings, or text-validation gates.
-- Valryn renders HyperFrames compositions in a sandboxed headless browser with no network (`scripts/motion-render.mjs`). The film agent never installs or runs HyperFrames; the guard hook refuses it.
-- No LLM inside Valryn. Valryn makes no language-model calls. Reasoning, conversation, and prompt craft belong to the external film agent. The one exception is speech recognition: `transcribe` runs Whisper to write down what is said in a file and compares it with the written line as text; it judges nothing, and its output never reaches a prompt.
-- An action is defined once as an op in `src/server/ops/` and served by the one API, `/api/ops/<op>` and `/api/projects/<id>/ops/<op>` (`src/server/ops/http.ts`), which the app and the film agent both call. No guard depends on the caller: consent is an input. Never add a route that repeats an op. Valryn serves no MCP.
-- API boundary: loopback + origin check; ownership validated by project root and entity `id`; secrets redacted from op errors, job errors and connection status (where provider text can echo them); enqueue only through `src/server/queue/intake.ts`; job ops read SQLite only (never poll Modal/FAL/ComfyUI). The film agent calls only ops and `/api/guide`; the project hook refuses its shell calls to other routes.
-- Each lane is serial slots (`src/server/queue/lanes.ts`: Local, Modal, FAL, RunningHub, and this machine's own tools: exports, transcripts, motion renders, face checks); FAL, Modal and RunningHub run as many at once as `src/server/queue/concurrency.ts` allows, transcripts, motion renders and face checks a fixed few (`MACHINE_LANE_SLOTS`), Local and exports one, and a slot's jobs are never run or recovered by a sibling. Lanes run beside each other. A job's lane follows from its type and routing snapshot and never changes, and a lane recovers and fails only its own jobs. Recover recorded remote work before dispatch. Late completion never overwrites cancellation. Never create a second remote call or retry nonresumable paid work without user intent; a remote request that was accepted is collected, never failed and bought again, when its wait or download drops. Modal may resume the same durable call after preemption; record and expose every GPU attempt.
-- Never poll authenticated Modal GPU endpoints. Progress comes from the CPU status service. Cancellation stops the running ComfyUI prompt. Release Modal output only after the local file and sidecar exist.
-- Distinguish measured, estimated, and unknown values. Unknown cost or balance is `null` and displays as unavailable.
-- The interface shares values and helpers with the server through `src/media/`, `src/prompt/` and `src/providers/`, never by importing `src/server/` (types excepted; lint refuses it).
+### Money and generated work
+
+- Never enqueue, retry or repeat paid work without user intent. A remote request that was accepted is collected, never failed and bought again. A missing connection pauses work.
+- The provider is decided once per call and kept in the job's immutable routing snapshot, with its own copy of any plugin. Never fall back to another provider or model; refuse what the chosen one cannot render.
+- Consent is an input to the call (`max_usd`, `allow_unknown_cost`, `rerender`, `queue_behind`), whoever calls. Bulk actions skip existing output and queued work and report it; one call never both discovers skips and re-renders. Each project also has its own budget.
+- Costs are measured, estimated or unknown. Unknown is `null` and shows as unavailable.
+- Keep generated work until it is explicitly deleted. Only superseded exports (`retireExports`) and QA bundles are cleared automatically.
+- Deletion is leaf-first: refuse while anything downstream, the cut or another owner depends on the item, and never strip references to make it pass. Remove unassigns; removing a project only unregisters it and keeps its folder. Never steal owned media.
+- Trash media and sidecar together; a file that fails to trash stays listed. Copy remote output locally before writing its sidecar, and release it at the provider only after both exist.
+- Favorites and pinned takes change only by an explicit action; frames and conditioning only when the agent edits the owner file. `currentTake()` and `currentSpeech()` alone resolve what is current.
+
+### Prompts and AI
+
+- Send the visible prompt byte-for-byte: no hidden prose, overwritten edits, scoring, warnings or text gates.
+- Valryn makes no language-model calls; reasoning belongs to the external film agent. The one exception is speech recognition (`transcribe`), whose output never reaches a prompt.
+- Built-in models and editor utilities run on TypeScript graph builders made from their official ComfyUI templates, never Python or JSON ones. A workflow plugin is an unmodified API export whose declared inputs the server fills, adding only one LoadImage per declared reference slot.
+- The face tools are not graphs: `scripts/faces.py` measures and paints; every decision is in `src/server/media/faces.ts`.
+
+### Security
+
+- Bind to `127.0.0.1`. Keep the loopback and origin checks, ownership validation by project root and entity `id`, path containment per project, and secret redaction in every error and status.
+- Send Modal credentials only as headers to HTTPS `*.modal.run`, and the RunningHub key only to `RUNNINGHUB_ORIGIN`.
+- Modal accepts only server-built graphs through its authenticated, bounded staging, validates every file reference against bytes staged in the same request, and refuses over-cap input rather than trimming it.
+- HyperFrames compositions render in a sandboxed headless browser with no network (`scripts/motion-render.mjs`). The film agent never installs or runs HyperFrames.
+
+### Structure
+
+- App state lives under `data/`, and SQLite holds only app state. A project's content and media live in its own folder, read and written directly, never copied into the app. Resolve paths through `src/server/media/paths.ts` and `src/server/project-fs/paths.ts`.
+- An action is defined once, as an op in `src/server/ops/`, and served by the one API to the app and the film agent alike. Never add a route that repeats an op. Valryn serves no MCP. The film agent calls only ops and `/api/guide`.
+- Enqueue only through `src/server/queue/intake.ts`; never import the files in `intake/` from elsewhere.
+- A job's lane never changes, and a slot runs, recovers and fails only its own jobs. Recover recorded remote work before dispatch. Late completion never overwrites cancellation, and cancellation stops the running ComfyUI prompt.
+- Job ops read SQLite only. Never poll authenticated Modal GPU endpoints; progress comes from the CPU status service. Record every GPU attempt.
+- The interface shares code with the server through `src/media/`, `src/prompt/` and `src/providers/`, never by importing `src/server/` (types excepted).
+- Define a value once. Models, voices, workflows, looks, prices, limits and interface words are read from `config/` or their one module in `src/`, never restated.
+- `schema.sql` is the shape of a new database. A schema change also appends one forward-only step to `src/server/db/migrations.ts` (bumping `PRAGMA user_version`; `rebuildTable` for a CHECK change), with a test; never edit a shipped step. Upgrades back up `valryn.db` first.
+- Route modules export only handlers and `dynamic`. Windows `.bat` files are pure ASCII.
 - Reuse shared components. Do not change UI or features during a repair unless asked.
-- `schema.sql` is the shape of a new database. A schema change also appends one forward-only step to `src/server/db/migrations.ts` (bumping `PRAGMA user_version`; `rebuildTable` for a CHECK change), with a test; never edit a shipped step. Upgrades back up `valryn.db` first. Windows `.bat` files are pure ASCII.
 
 ## Verification
 
-- Format the files you change with `npm run format -- <files>` (Prettier); `npm run format:check` must pass before committing.
-- Run affected tests and `npm run typecheck` while working; `npm run test:fast` runs everything but the four multi-minute FFmpeg and Chrome render suites. Run `npm run verify` (the whole suite) for cross-cutting or risky changes and before committing. Never run a bare production build beside the dev server.
-- Test with in-memory SQLite and disposable media/log directories. Mock provider transport; never call live providers in tests.
-- Never spend money without asking the user first: no FAL, Modal, Beam or other paid call, probe, comparison or render, however small. Ask with what it is and its estimated cost, and wait for a yes. Local and free work, and RunningHub, need no permission.
-- Tests must fail when the guarded behavior is removed. Use source assertions only when behavior is unobservable, with a comment saying why.
-- Route modules export only handlers and `dynamic`.
+- While working: affected tests and `npm run typecheck`. Before committing: `npm run verify` and `npm run format:check`. Never run a bare production build beside the dev server.
+- Check a visible change in the running app, in English and Chinese.
+- Review with your agent's own tools (in Claude Code, `/code-review` and `/security-review`), judged against this file. A whole-repository audit adds `npm run lint`, `npm run sweep:orphans`, `npm audit --omit=dev` and Modal's tests (in `modal/`: `.venv/Scripts/python -m unittest discover -s tests`), and changes nothing.
 - After deletion changes, run read-only `npm run sweep:orphans`.
-- For visual changes, inspect the browser and measure contrast.
+- Tests use in-memory SQLite and disposable directories, mock every provider, and fail when the guarded behavior is removed.
+- Never spend money without asking first: no FAL, Modal, Beam or other paid call, however small. Say what it is and its estimated cost, and wait for a yes. Local work and RunningHub need no permission.

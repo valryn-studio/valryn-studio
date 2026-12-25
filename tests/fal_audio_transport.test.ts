@@ -6,9 +6,28 @@ import { join } from "node:path";
 
 const transport = vi.hoisted(() => ({ config: vi.fn(), subscribe: vi.fn(), storage: { upload: vi.fn() } }));
 vi.mock("@fal-ai/client", () => ({ fal: transport }));
-const { generateAudioWithFal, generateReferenceVideoWithFal, generateVideoWithFal } = await import("../src/server/fal/client");
+const {
+  cloneVoiceWithFal,
+  designVoiceWithFal,
+  generateAudioWithFal,
+  generateImageWithFal,
+  generateImageWithFalWorkflow,
+  generateSpeechWithFal,
+  generateVideoWithFalWorkflow,
+} = await import("../src/server/fal/client");
 const { FAL_ENDPOINTS } = await import("../src/providers/fixtures");
+const { getWorkflowPlugin } = await import("../src/server/workflows/plugins");
 const { estimateFalAudioCost } = await import("../src/providers/fal-cost");
+/** A shipped FAL plugin's endpoints, as a queued job carries them. */
+function shipped(id: string) {
+  const runtime = getWorkflowPlugin(id)!.runtime;
+  if (runtime.type !== "fal") throw new Error(`${id} is not a FAL plugin`);
+  const { text, frames, references } = runtime.endpoints;
+  const sent = (entry: typeof text) => ({ endpoint: entry?.endpoint ?? "", body: entry?.input ?? {} });
+  return { text: sent(text), frames: sent(frames), references: sent(references) };
+}
+const happyWan = shipped("happywan");
+
 let root: string;
 beforeEach(async () => {
   vi.clearAllMocks();
@@ -109,8 +128,9 @@ test("a missing reference refuses the render rather than renumbering the rest", 
   const present = join(root, "hero.png");
   await writeFile(present, "hero");
   await expect(
-    generateReferenceVideoWithFal({
-      prompt: "<Picture 1> meets <Picture 2>",
+    generateVideoWithFalWorkflow({
+      ...happyWan.references,
+      values: { prompt: "<Picture 1> meets <Picture 2>", duration_s: 5, resolution: "480p" },
       referenceImagePaths: [join(root, "gone.png"), present],
       falKey: "test-key",
     }),
@@ -118,12 +138,86 @@ test("a missing reference refuses the render rather than renumbering the rest", 
   expect(transport.subscribe).not.toHaveBeenCalled();
 });
 
-test("text-to-video switches FAL prompt expansion off; image-to-video cannot", async () => {
+test("HappyWan is sent the authored prompt byte-for-byte, its frames uploaded and nothing it was not given", async () => {
   transport.subscribe.mockResolvedValue({ data: { video: { url: "https://fal.media/out.mp4" } } });
-  await generateVideoWithFal({ modelId: FAL_ENDPOINTS.videoText, prompt: "exact words", falKey: "test-key" });
-  expect(transport.subscribe.mock.calls[0][1].input).toMatchObject({ prompt: "exact words", prompt_expansion_mode: "disabled" });
+  const values = { prompt: "  exact words\n", seed: 7, duration_s: 2, resolution: "480p", aspect_ratio: "16:9" };
+  await generateVideoWithFalWorkflow({ ...happyWan.text, values, falKey: "test-key" });
+  expect(transport.subscribe).toHaveBeenLastCalledWith(
+    "alibaba/happy-wan/text-to-video",
+    expect.objectContaining({
+      input: { prompt: "  exact words\n", duration: 2, resolution: "480p", aspect_ratio: "16:9", audio: true },
+    }),
+  );
   const frame = join(root, "start.png");
   await writeFile(frame, "frame");
-  await generateVideoWithFal({ modelId: FAL_ENDPOINTS.videoFrames, prompt: "exact words", startFramePath: frame, falKey: "test-key" });
-  expect(transport.subscribe.mock.calls[1][1].input).toMatchObject({ prompt_expansion_mode: "balanced" });
+  transport.storage.upload.mockResolvedValue("https://fal.media/start.png");
+  await generateVideoWithFalWorkflow({ ...happyWan.frames, values, startFramePath: frame, falKey: "test-key" });
+  expect(transport.subscribe).toHaveBeenLastCalledWith(
+    "alibaba/happy-wan/image-to-video",
+    expect.objectContaining({
+      input: {
+        prompt: "  exact words\n",
+        start_image_url: "https://fal.media/start.png",
+        duration: 2,
+        resolution: "480p",
+        audio: true,
+      },
+    }),
+  );
+});
+
+test("Nano Banana 3 edits from uploaded references and returns the cost FAL reports, or none", async () => {
+  const reference = join(root, "hero.png");
+  await writeFile(reference, "hero");
+  transport.storage.upload.mockResolvedValue("https://fal.media/hero.png");
+  transport.subscribe.mockResolvedValue({ data: { images: [{ url: "https://fal.media/still.png" }], usage: { cost: 0.0432 } } });
+  const render = () =>
+    generateImageWithFalWorkflow({
+      ...shipped("nano-banana-3").references,
+      values: { prompt: " exact\n", seed: 9, resolution: "1K", aspect_ratio: "16:9" },
+      referenceImagePaths: [reference],
+      falKey: "test-key",
+    });
+  expect(await render()).toEqual({ imageUrl: "https://fal.media/still.png", costUsd: 0.0432 });
+  expect(transport.subscribe).toHaveBeenCalledWith(
+    "google/nano-banana-3/edit",
+    expect.objectContaining({
+      input: {
+        prompt: " exact\n",
+        image_urls: ["https://fal.media/hero.png"],
+        resolution: "1K",
+        aspect_ratio: "16:9",
+        seed: 9,
+        num_images: 1,
+        output_format: "png",
+      },
+    }),
+  );
+  transport.subscribe.mockResolvedValue({ data: { images: [{ url: "https://fal.media/still.png" }] } });
+  expect((await render()).costUsd).toBeNull();
+});
+
+test("a job canceled while its files upload is never sent to FAL, whatever it makes", async () => {
+  const file = join(root, "input.png");
+  await writeFile(file, "input");
+  const stop = {
+    falKey: "test-key",
+    beforeSubmit: () => {
+      throw new Error("canceled");
+    },
+  };
+  const values = { prompt: "p", seed: 1, resolution: "480p", aspect_ratio: "16:9" };
+  const calls = {
+    clone: () => cloneVoiceWithFal({ samplePath: file, transcript: "t", ...stop }),
+    speech: () => generateSpeechWithFal({ text: "t", embeddingPath: file, transcript: "t", ...stop }),
+    design: () => designVoiceWithFal({ text: "t", description: "d", ...stop }),
+    still: () => generateImageWithFal({ prompt: "p", referenceImagePaths: [file], ...stop }),
+    "workflow still": () =>
+      generateImageWithFalWorkflow({ ...shipped("nano-banana-3").references, values, referenceImagePaths: [file], ...stop }),
+    "workflow take": () =>
+      generateVideoWithFalWorkflow({ ...happyWan.frames, values: { ...values, duration_s: 5 }, startFramePath: file, ...stop }),
+  };
+  for (const [name, call] of Object.entries(calls)) await expect(call(), name).rejects.toThrow("canceled");
+  expect(transport.storage.upload).toHaveBeenCalledTimes(5);
+  expect(transport.subscribe).not.toHaveBeenCalled();
 });

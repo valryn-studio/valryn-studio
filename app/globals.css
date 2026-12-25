@@ -4,8 +4,8 @@
 
 @layer base {
   :root {
-    --font-outfit: "Outfit", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-    --font-jetbrains: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    --font-outfit: "Outfit", "Outfit Fallback";
+    --font-jetbrains: "JetBrains Mono", "JetBrains Mono Fallback";
 
     /*
       Each colour's red green blue channels, for Tailwind: a class with an

@@ -4,7 +4,7 @@ import { getBackend, getBackendByKind } from "../db/accessors/backends";
 import { resolveFalApiKey } from "../fal/client";
 import { isRunningHubConfigured, listProviders, type ProviderKind } from "./connections";
 import { getRememberedProvider } from "./selection";
-import { falWorkflowEndpoint, getWorkflowPlugin, workflowRunsOn } from "../workflows/plugins";
+import { falWorkflowEndpoint, refuseFalVideoWithoutWorkflow, requireWorkflowPlugin } from "../workflows/plugins";
 import {
   QWEN_TTS_MODEL,
   FAL_ENDPOINTS,
@@ -122,8 +122,8 @@ function chooseProvider(
   return getRememberedProvider(db);
 }
 
-/** A provider's display name, or a 409 saying why it cannot take work now. */
-function refuseUnlessReady(provider: ProviderKind, providers: ReturnType<typeof listProviders>): string {
+/** A 409 saying why a provider cannot take work now. */
+function refuseUnlessReady(provider: ProviderKind, providers: ReturnType<typeof listProviders>): void {
   const providerItem = providers.find((p) => p.provider === provider);
   const status = providerItem?.status || "not_setup";
   const name =
@@ -133,7 +133,6 @@ function refuseUnlessReady(provider: ProviderKind, providers: ReturnType<typeof 
   if (status === "not_setup") throw refuse(`${name} isn't set up: Configure it in Settings`);
   if (status === "not_tested") throw refuse(`${name} is not tested: Test this connection in Settings`);
   if (status === "unavailable") throw refuse(`${name} is unavailable: ${providerItem?.statusDetail || "Last test failed"}`);
-  return name;
 }
 
 /**
@@ -172,28 +171,14 @@ export function resolveGenerationRouting(
   const { provider, connection_id } = chooseProvider(opts, providers, targetDb);
   refuseTurbo(opts.turbo, provider, opts.workflow);
 
-  const name = refuseUnlessReady(provider, providers);
+  refuseUnlessReady(provider, providers);
 
   if (opts.workflow) {
     // A chosen workflow renders or the request is refused: never the built-in model instead.
-    const plugin = getWorkflowPlugin(opts.workflow);
-    if (!plugin)
-      throw Object.assign(new Error(`No valid workflow plugin '${opts.workflow}'. Check Settings, config/workflows or data/workflows.`), {
-        status: 404,
-      });
-    if (plugin.kind !== opts.kind)
-      throw Object.assign(
-        new Error(
-          `${plugin.name} renders ${plugin.kind === "image" ? "stills" : "video"}, not ${opts.kind === "image" ? "stills" : "video"}.`,
-        ),
-        { status: 400 },
-      );
-    if (!workflowRunsOn(plugin, provider)) {
-      const where = plugin.runtime.type === "fal" ? "FAL" : "Local, Modal or RunningHub";
-      throw Object.assign(new Error(`${plugin.name} runs on ${where}, not ${name}.`), { status: 409, statusCode: 409 });
-    }
-    const model_id =
-      plugin.runtime.type === "fal" ? falWorkflowEndpoint(plugin, opts.isRefMode ? "Ref2VA" : opts.mode).endpoint : `workflow:${plugin.id}`;
+    const plugin = requireWorkflowPlugin(opts.workflow, opts.kind, provider);
+    const conditioned =
+      opts.isRefMode || (opts.kind === "image" && opts.referenceCount) ? "Ref2VA" : opts.kind === "image" ? "T2VA" : opts.mode;
+    const model_id = plugin.runtime.type === "fal" ? falWorkflowEndpoint(plugin, conditioned).endpoint : `workflow:${plugin.id}`;
     return { schema_version: 2, provider, connection_id, model_id, workflow_id: plugin.id };
   }
 
@@ -214,15 +199,8 @@ export function resolveGenerationRouting(
     };
   }
 
-  // Video
-  let model_id = FAL_ENDPOINTS.videoReference;
-  if (provider === "fal") {
-    // MiniMax H3 on FAL has one endpoint per input kind; the mode picks it.
-    const isRef = opts.mode === "Ref2VA" || opts.isRefMode;
-    model_id = isRef ? FAL_ENDPOINTS.videoReference : opts.mode === "T2VA" ? FAL_ENDPOINTS.videoText : FAL_ENDPOINTS.videoFrames;
-  } else {
-    model_id = opts.turbo ? H3_TURBO_MODEL : H3_MODEL;
-  }
+  if (provider === "fal") refuseFalVideoWithoutWorkflow();
+  const model_id = opts.turbo ? H3_TURBO_MODEL : H3_MODEL;
 
   return {
     schema_version: 2,

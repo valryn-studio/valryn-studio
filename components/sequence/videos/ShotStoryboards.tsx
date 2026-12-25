@@ -86,7 +86,7 @@ export function ShotStoryboards({
   const favorite = async (board: ShotStoryboard, on: boolean) => {
     if (await actions.favorite(board.id, on, t("images.favoriteFailed"))) await reload();
   };
-  const askDelete = (ids: string[]) => confirmDelete.ask(() => actions.trash(ids, t("images.deleteFailed")));
+  const askDelete = (ids: string[]) => confirmDelete.ask(() => actions.trash(ids, t("images.deleteFailed")), ids.length);
 
   return (
     <>

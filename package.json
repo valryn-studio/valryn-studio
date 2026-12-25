@@ -1,6 +1,6 @@
 {
   "name": "valryn-studio",
-  "version": "0.4.0",
+  "version": "0.4.5",
   "private": true,
   "license": "Apache-2.0",
   "scripts": {
@@ -36,12 +36,12 @@
   },
   "dependencies": {
     "@fal-ai/client": "^1.10.1",
-    "@hyperframes/core": "0.8.134",
-    "@hyperframes/lint": "0.8.134",
-    "@hyperframes/producer": "0.8.134",
+    "@hyperframes/core": "0.10.70",
+    "@hyperframes/lint": "0.10.70",
+    "@hyperframes/producer": "0.10.70",
     "@tanstack/react-query": "^5.102.8",
     "better-sqlite3": "^11.8.1",
-    "gsap": "3.14.2",
+    "gsap": "3.15.1",
     "lucide-react": "^1.31.0",
     "next": "^15.5.29",
     "pinyin-pro": "3.29.4",
@@ -75,9 +75,14 @@
   },
   "overrides": {
     "postcss": "^8.5.28",
-    "hono": "^4.13.16"
+    "hono": "^4.13.16",
+    "linkedom": "^0.18.15",
+    "css-select": "^7.0.0",
+    "css-what": "^8.1.0",
+    "domutils": "^4.1.2",
+    "htmlparser2": "^12.0.0"
   },
   "engines": {
-    "node": ">=22"
+    "node": ">=22.19"
   }
 }

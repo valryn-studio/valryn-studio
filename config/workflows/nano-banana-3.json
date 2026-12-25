@@ -1,0 +1,39 @@
+{
+  "id": "nano-banana-3",
+  "name": "Nano Banana 3",
+  "kind": "image",
+  "runtime": {
+    "type": "fal",
+    "endpoints": {
+      "text": {
+        "endpoint": "google/nano-banana-3",
+        "input": {
+          "prompt": "{{prompt}}",
+          "resolution": "{{resolution}}",
+          "aspect_ratio": "{{aspect_ratio}}",
+          "seed": "{{seed}}",
+          "num_images": 1,
+          "output_format": "png"
+        }
+      },
+      "references": {
+        "endpoint": "google/nano-banana-3/edit",
+        "input": {
+          "prompt": "{{prompt}}",
+          "image_urls": "{{reference_images}}",
+          "resolution": "{{resolution}}",
+          "aspect_ratio": "{{aspect_ratio}}",
+          "seed": "{{seed}}",
+          "num_images": 1,
+          "output_format": "png"
+        }
+      }
+    },
+    "resolutions": { "1080p": "1K", "2K": "2K" },
+    "pricing": {
+      "per_image_usd": { "1K": 0.04, "2K": 0.06 },
+      "source": "https://fal.ai/models/google/nano-banana-3",
+      "retrieved": "2026-12-24"
+    }
+  }
+}

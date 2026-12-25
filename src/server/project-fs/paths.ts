@@ -39,13 +39,40 @@ export function assertProjectRelativePath(relativePath: string): void {
 /** Resolve an existing file or directory without following a junction outside root. */
 export async function resolveProjectPath(root: string, relativePath: string): Promise<string> {
   assertProjectRelativePath(relativePath);
+  return resolveWithin(await realRootOf(root), relativePath);
+}
+
+async function realRootOf(root: string): Promise<string> {
   const realRoot = await realpath(root);
   assertRootUnchanged(root, realRoot);
+  return realRoot;
+}
+
+async function resolveWithin(realRoot: string, relativePath: string): Promise<string> {
+  assertProjectRelativePath(relativePath);
   const lexical = path.resolve(realRoot, ...relativePath.split("/"));
   if (!inside(realRoot, lexical)) throw new Error("Path leaves project folder.");
   const actual = await realpath(lexical);
   if (!inside(realRoot, actual)) throw new Error("Path leaves project folder.");
   return actual;
+}
+
+export type PathResolver = (relativePath: string) => Promise<string>;
+
+/**
+ * `resolveProjectPath` for one read of many files: the root is checked once
+ * and each path resolved once. Make one per read and let it go after, so a
+ * folder or link that changes later is checked again.
+ */
+export function projectPathResolver(root: string): PathResolver {
+  const realRoot = realRootOf(root);
+  realRoot.catch(() => {});
+  const known = new Map<string, Promise<string>>();
+  return (relativePath) => {
+    let resolved = known.get(relativePath);
+    if (!resolved) known.set(relativePath, (resolved = realRoot.then((folder) => resolveWithin(folder, relativePath))));
+    return resolved;
+  };
 }
 
 /** `resolveNewProjectPath` for synchronous callers: every file edit Valryn makes. */
@@ -56,13 +83,16 @@ export function resolveNewProjectPathSync(root: string, relativePath: string): s
   let current = realRoot;
   for (const part of relativePath.split("/")) {
     current = path.join(current, part);
+    if (!lstatSync(current, { throwIfNoEntry: false })) continue;
+    // Something is here. If it resolves to nothing it is a dangling link, which a write would follow out of the folder.
+    let actual: string | null = null;
     try {
-      lstatSync(current);
-      current = realpathSync.native(current);
-      if (!inside(realRoot, current)) throw new Error("Path leaves project folder.");
+      actual = realpathSync.native(current);
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
     }
+    if (!actual || !inside(realRoot, actual)) throw new Error("Path leaves project folder.");
+    current = actual;
   }
   if (!inside(realRoot, current)) throw new Error("Path leaves project folder.");
   return current;
@@ -77,13 +107,15 @@ export async function resolveNewProjectPath(root: string, relativePath: string):
   let current = realRoot;
   for (const part of parts) {
     current = path.join(current, part);
-    try {
-      await lstat(current);
-      current = await realpath(current);
-      if (!inside(realRoot, current)) throw new Error("Path leaves project folder.");
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-    }
+    const missing = (error: NodeJS.ErrnoException) => {
+      if (error.code !== "ENOENT") throw error;
+      return null;
+    };
+    if (!(await lstat(current).catch(missing))) continue;
+    const actual = await realpath(current).catch(missing);
+    // As in the synchronous one: a dangling link is refused.
+    if (!actual || !inside(realRoot, actual)) throw new Error("Path leaves project folder.");
+    current = actual;
   }
   if (!inside(realRoot, current)) throw new Error("Path leaves project folder.");
   return current;

@@ -47,7 +47,8 @@ function providerModels(provider: string) {
   return provider === "fal"
     ? {
         image: FAL_ENDPOINTS.imageTextToImage,
-        video: "MiniMax H3 (FAL)",
+        // Its video is workflow plugins alone, listed under workflows.
+        video: null,
         speech: FAL_ENDPOINTS.audioTts,
         music: FAL_ENDPOINTS.audioMusic,
         sfx: FAL_ENDPOINTS.audioSfx,

@@ -12,6 +12,7 @@ import { allMedia, findMedia, invalidateProjectModel, mediaId, requireProjectMod
 import { derivedId } from "./ids";
 import { movedLineage } from "./lineage";
 import { resolveNewProjectPathSync } from "./paths";
+import { forgetReads } from "./read-once";
 import { noteProjectChange } from "./watch";
 import { parseProjectJson } from "./json";
 
@@ -157,6 +158,7 @@ export class ProjectEditor {
   }
 
   changed(): void {
+    forgetReads();
     invalidateProjectModel(this.projectId);
     noteProjectChange(this.projectId);
   }

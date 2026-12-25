@@ -2,8 +2,9 @@
 
 import React, { useEffect, useRef } from "react";
 import type { PlayClock } from "./clock";
-import { dbToGain, mediaUrl, type LayerClip, type Timeline, type TimelineCue, type TimelineItem } from "./model";
+import { dbToGain, mediaUrl, type LayerClip, type Timeline, type TimelineItem } from "./model";
 import { GradeCanvas, type Layer } from "./grade-gl";
+import { holdMedia, releaseMedia, useReleaseOnUnmount } from "../../ui/media-hold";
 import { useT } from "@/src/i18n";
 
 /*
@@ -13,7 +14,10 @@ import { useT } from "@/src/i18n";
   the two, stills and title cards, layer clips over the picture, cues at the
   levels and fades the render mixes them at, and the subtitle lines. Every
   frame is placed from the clock imperatively; React only builds the elements
-  when the timeline changes.
+  when the timeline changes. Sounds and layer clips hold their files only
+  while the playhead is near them, and the hidden player holds none: a
+  17-minute film has hundreds, and loading them all left every other request
+  waiting behind them.
 
   Sound plays at the gains the render levels each clip to, all lowered by the
   loudest clip's gain so none has to play above full volume: the balance is
@@ -27,6 +31,15 @@ import { useT } from "@/src/i18n";
 
 /** How far a playing element may drift from the clock before it is moved back. */
 const DRIFT_S = 0.15;
+/** How long before it plays a sound or layer clip is loaded, and how long after it is kept, for a step back. */
+const LOAD_AHEAD_S = 10;
+const KEEP_BEHIND_S = 3;
+
+/** Hold a clip's file while the playhead is near its stretch of film, else let it go. */
+function holdNear(el: HTMLMediaElement | HTMLImageElement, src: string, t: number, start: number, length: number) {
+  if (t >= start - LOAD_AHEAD_S && t < start + length + KEEP_BEHIND_S) holdMedia(el, src);
+  else releaseMedia(el);
+}
 
 type Slot = { el: HTMLVideoElement; item: TimelineItem | null };
 
@@ -67,12 +80,15 @@ export function Player({
   clock,
   aspectRatio,
   compare = false,
+  hidden = false,
 }: {
   projectId: string;
   timeline: Timeline;
   clock: PlayClock;
   aspectRatio: string;
   compare?: boolean;
+  /** Out of sight behind the drafts: every file is let go until it is shown again. */
+  hidden?: boolean;
 }) {
   const t = useT();
   const canvas = useRef<HTMLCanvasElement>(null);
@@ -87,6 +103,8 @@ export function Player({
   const cueEls = useRef(new Map<string, HTMLAudioElement>());
   const voiceEls = useRef(new Map<number, HTMLAudioElement>());
   /** Clips whose sound is another file than their picture (a clean voice). */
+  useReleaseOnUnmount(videoA);
+  useReleaseOnUnmount(videoB);
   const voiced = timeline.items.filter((item) => item.sound && item.path && item.sound.path !== item.path);
 
   /*
@@ -110,6 +128,17 @@ export function Player({
   }, [graded]);
 
   useEffect(() => {
+    if (hidden) {
+      for (const el of [
+        videoA.current,
+        videoB.current,
+        ...layerEls.current.values(),
+        ...cueEls.current.values(),
+        ...voiceEls.current.values(),
+      ])
+        if (el) releaseMedia(el);
+      return;
+    }
     // The loudest clip plays at full volume and every other at its distance below it.
     const headroom = Math.max(0, ...timeline.items.map((item) => item.sound?.gain_db ?? 0), ...timeline.cues.map((cue) => cue.mix.gain_db));
     const volume = (db: number) => Math.max(0, Math.min(1, dbToGain(db - headroom)));
@@ -121,8 +150,7 @@ export function Player({
     const load = (slot: Slot, item: TimelineItem) => {
       if (slot.item?.index === item.index) return;
       slot.item = item;
-      const src = mediaUrl(projectId, item.path!);
-      if (!slot.el.src.endsWith(src)) slot.el.src = src;
+      holdMedia(slot.el, mediaUrl(projectId, item.path!));
       try {
         slot.el.currentTime = item.edit.in_s ?? 0;
       } catch {
@@ -135,8 +163,13 @@ export function Player({
     const voices = voiceEls.current;
     const grade = graded ? (gradeRef.current ?? null) : null;
     const layers = layerEls.current;
+    const voicedItems = timeline.items.filter((item) => item.sound && item.path && item.sound.path !== item.path);
     const frame = (t: number, playing: boolean) => {
       const drawn: Array<Layer & { z: number }> = [];
+      for (const item of voicedItems) {
+        const el = voices.get(item.index);
+        if (el) holdNear(el, mediaUrl(projectId, item.sound!.path), t, item.start_s, item.duration_s);
+      }
       const visible = itemsAt(timeline.items, t);
       // Picture: the shot items playing now, else the next one parked in a free slot.
       const visibleShots = visible.filter((item) => item.kind === "shot" && item.path);
@@ -230,6 +263,7 @@ export function Player({
         for (const clip of layer.clips) {
           const el = layerEls.current.get(clip.id);
           if (!el) continue;
+          holdNear(el, mediaUrl(projectId, clip.path), t, clip.start_s, clip.play_s);
           const into = t - clip.start_s;
           const on = into >= 0 && into < clip.play_s;
           el.style.display = on ? "block" : "none";
@@ -247,6 +281,7 @@ export function Player({
       for (const cue of timeline.cues) {
         const el = cueEls.current.get(cue.id);
         if (!el) continue;
+        holdNear(el, mediaUrl(projectId, cue.sound?.path ?? cue.path), t, cue.start_s, cue.play_s);
         const into = t - cue.start_s;
         if (into < 0 || into >= cue.play_s) {
           if (!el.paused) el.pause();
@@ -290,7 +325,7 @@ export function Player({
       for (const el of cues.values()) el.pause();
       for (const el of voices.values()) el.pause();
     };
-  }, [timeline, clock, projectId, graded, compare]);
+  }, [timeline, clock, projectId, graded, compare, hidden]);
 
   const [w, h] = aspectRatio.split(":").map(Number);
   return (
@@ -331,7 +366,6 @@ export function Player({
           layer.clips.map((clip) => (
             <LayerElement
               key={clip.id}
-              projectId={projectId}
               clip={clip}
               z={1100 + layerIndex}
               register={(el) => {
@@ -348,10 +382,8 @@ export function Player({
         />
       </div>
       {timeline.cues.map((cue) => (
-        <CueElement
+        <SoundElement
           key={cue.id}
-          projectId={projectId}
-          cue={cue}
           register={(el) => {
             if (el) cueEls.current.set(cue.id, el);
             else cueEls.current.delete(cue.id);
@@ -359,11 +391,9 @@ export function Player({
         />
       ))}
       {voiced.map((item) => (
-        <audio
+        <SoundElement
           key={`${item.index}-${item.sound!.path}`}
-          src={mediaUrl(projectId, item.sound!.path)}
-          preload="auto"
-          ref={(el) => {
+          register={(el) => {
             if (el) voiceEls.current.set(item.index, el);
             else voiceEls.current.delete(item.index);
           }}
@@ -375,12 +405,10 @@ export function Player({
 
 /** A layer clip, fitted inside the frame (or filling it, cropped, with fit cover), scaled, centred at its x and y, as the render places it. */
 function LayerElement({
-  projectId,
   clip,
   z,
   register,
 }: {
-  projectId: string;
   clip: LayerClip;
   z: number;
   register: (el: HTMLVideoElement | HTMLImageElement | null) => void;
@@ -397,23 +425,32 @@ function LayerElement({
     zIndex: z,
     pointerEvents: "none",
   };
-  const src = mediaUrl(projectId, clip.path);
+  const element = useRef<HTMLVideoElement | HTMLImageElement | null>(null);
+  useReleaseOnUnmount(element);
+  const set = (el: HTMLVideoElement | HTMLImageElement | null) => {
+    element.current = el;
+    register(el);
+  };
+  // The player gives each its file when the playhead nears it (holdNear).
   // eslint-disable-next-line @next/next/no-img-element
   return clip.kind === "image" ? (
-    <img ref={register} src={src} alt="" style={style} />
+    <img ref={set} alt="" style={style} />
   ) : (
-    <video ref={register} src={src} muted playsInline preload="auto" style={style} />
+    <video ref={set} muted playsInline preload="auto" style={style} />
   );
 }
 
-function CueElement({
-  projectId,
-  cue,
-  register,
-}: {
-  projectId: string;
-  cue: TimelineCue;
-  register: (el: HTMLAudioElement | null) => void;
-}) {
-  return <audio ref={register} src={mediaUrl(projectId, cue.sound?.path ?? cue.path)} preload="auto" />;
+/** A cue's or a clean voice's sound; the player gives it its file when the playhead nears it (holdNear). */
+function SoundElement({ register }: { register: (el: HTMLAudioElement | null) => void }) {
+  const element = useRef<HTMLAudioElement | null>(null);
+  useReleaseOnUnmount(element);
+  return (
+    <audio
+      ref={(el) => {
+        element.current = el;
+        register(el);
+      }}
+      preload="auto"
+    />
+  );
 }

@@ -39,15 +39,15 @@ beforeEach(() => {
 
 afterEach(() => db.close());
 
-it("renders a 2 s take on Local, and FAL refuses it rather than lengthening it", () => {
+it("renders a 2 s take on Local, and a FAL workflow with a longer minimum refuses it rather than lengthening it", () => {
   const local = enqueueShotVideo({ projectId, shotId, provider: "local", notify: false, db });
   expect(local.jobIds).toHaveLength(1);
   expect(local.inputs.duration.requested).toBe(2);
   expect(local.inputs.duration.frames).toBeLessThan(124);
 
   queued.length = 0;
-  expect(() => enqueueShotVideo({ projectId, shotId, provider: "fal", notify: false, db })).toThrow(
-    /FAL renders MiniMax H3 takes of 5 s or longer/,
+  expect(() => enqueueShotVideo({ projectId, shotId, provider: "fal", workflow: "kling-4-5", notify: false, db })).toThrow(
+    /Kling 4\.5 renders takes of 3-45 s; this shot is 2 s/,
   );
   expect(queued).toHaveLength(0);
 });

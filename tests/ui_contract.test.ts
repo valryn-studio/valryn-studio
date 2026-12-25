@@ -663,16 +663,17 @@ describe("video tiers", () => {
     const { videoQualityOptions } = await import("../components/workspace/create-bar/video-workflows");
     // H3's tiers, 1088p only where our own ComfyUI renders it; 1080p is a plugin's tier.
     expect(videoQualityOptions(null, "modal").map((o) => o.value)).toEqual(["480p", "768p", "1088p"]);
-    expect(videoQualityOptions(null, "fal").map((o) => o.value)).toEqual(["480p", "768p"]);
-    const seedance = {
-      id: "seedance-2-5",
-      name: "Seedance 2.5",
+    // FAL has no built-in video model, so no tiers without a workflow.
+    expect(videoQualityOptions(null, "fal")).toEqual([]);
+    const happyWan = {
+      id: "happywan",
+      name: "HappyWan",
       runtime: "fal" as const,
       resolutions: { "480p": "480p", "768p": "720p", "1080p": "1080p" },
     };
-    expect(videoQualityOptions(seedance).map((o) => o.label)).toEqual(["480p", "720p", "1080p"]);
+    expect(videoQualityOptions(happyWan).map((o) => o.label)).toEqual(["480p", "720p", "1080p"]);
     // A tier the plugin does not name is not offered.
-    expect(videoQualityOptions({ ...seedance, resolutions: { "768p": "720p" } }).map((o) => o.value)).toEqual(["768p"]);
+    expect(videoQualityOptions({ ...happyWan, resolutions: { "768p": "720p" } }).map((o) => o.value)).toEqual(["768p"]);
   });
 
   it("shows the video tiers on FAL too, in place of a separate resolution control", async () => {

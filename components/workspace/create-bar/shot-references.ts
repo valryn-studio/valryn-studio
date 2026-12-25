@@ -5,7 +5,7 @@
 import { checkedFetch } from "../../ui/request";
 import type { AttachedReference } from "./model";
 import type { ShotReferenceGap, ShotReferenceTile } from "./ReferenceStrip";
-import { mediaRequestUrl, mediaThumbRequestUrl } from "@/src/media/media-url";
+import { mediaRequestUrl, mediaThumbRequestUrl, stillPreviewUrl } from "@/src/media/media-url";
 import { t } from "@/src/i18n";
 
 /** The composed prompt and the labelled pictures the open shot resolves to. */
@@ -18,7 +18,7 @@ export async function fetchShotPrompt(projectId: string, shotId: string): Promis
     .map((l) => {
       const kind = (l.ref_kind || "image") as "image" | "video" | "audio";
       const mediaUrl = mediaRequestUrl(String(l.file_path));
-      const thumbUrl = kind === "video" ? mediaThumbRequestUrl(String(l.file_path)) : mediaUrl;
+      const thumbUrl = kind === "video" ? mediaThumbRequestUrl(String(l.file_path)) : stillPreviewUrl(String(l.file_path));
       return {
         refId: l.ref_id || l.file_path,
         assetId: l.asset_id ?? null,

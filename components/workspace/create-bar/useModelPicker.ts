@@ -34,7 +34,7 @@ export function useModelPicker({
   projectVideoEngine: VideoEngine;
 }) {
   const [showWorkflowDropdown, setShowWorkflowDropdown] = useState(false);
-  /** The picked plugin; null renders with the provider's built-in model. */
+  /** The picked plugin; null renders with the provider's built-in model, or on FAL, which has none for video, its first plugin. */
   const [selectedWorkflowId, setSelectedWorkflowId] = useState<string | null>(null);
   const [selectedImageWorkflowId, setSelectedImageWorkflowId] = useState<string | null>(null);
   /** This bar's renders on another provider than the selected one (the op's `provider`); null follows the selection. */

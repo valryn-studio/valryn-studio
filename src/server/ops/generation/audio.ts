@@ -23,6 +23,7 @@ import {
   type GenerationBatchResult,
   type GenerationItemResult,
   onePerProject,
+  NAMED_TWICE,
   QUEUE_BEHIND_HINT,
   RERENDER_HINT,
   run,
@@ -174,12 +175,18 @@ async function generateSpeechNow(
     }
   }
 
+  const named = new Set<string>();
   for (const target of input.shots ?? []) {
     const found = findFolderShot(ctx.scan, target);
     if (!found) {
       plan.push({ target, status: "failed", reason: SHOT_NOT_FOUND });
       continue;
     }
+    if (named.has(found.shot.data.id)) {
+      plan.push({ target, status: "skipped", reason: NAMED_TWICE });
+      continue;
+    }
+    named.add(found.shot.data.id);
     const dialogue = found.shot.data.dialogue ?? [];
     if (dialogue.length !== 1) {
       plan.push({

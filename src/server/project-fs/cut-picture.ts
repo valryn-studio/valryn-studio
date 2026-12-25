@@ -44,7 +44,7 @@ function placed(timeline: Timeline, itemId: string): TimelineItem | null {
 async function sourceLength(ctx: CutEditContext, cut: CutFile, itemId: string): Promise<number | null> {
   const shown = placed(await ctx.timeline(), itemId);
   if (shown) return shown.source_s;
-  const all = await resolveCut(ctx.root, { cut: { ...cut, skip_scenes: [] }, exists: true });
+  const all = await resolveCut(ctx.root, { cut: { ...cut, skip_scenes: [] }, exists: true }, { settled: true });
   return placed(all, itemId)?.source_s ?? null;
 }
 
@@ -597,7 +597,9 @@ export async function updateItem(
       // A mute belongs to the take it was set on: get_cut reports it once the item plays another.
       if (input.mute) item.muted_on = take;
       else if (input.mute !== undefined) delete item.muted_on;
-      if (before) shiftAfter(cut, before.start_s, placed(await ctx.timeline(), itemId)!.start_s - before.start_s);
+      // A dissolve moves the item's own start and everything after it; a change of length then moves only what follows the item.
+      const slid = before ? placed(await ctx.timeline(), itemId)!.start_s - before.start_s : 0;
+      if (before) shiftAfter(cut, before.start_s, slid);
       if (was) {
         const now = placed(await ctx.timeline(), itemId)!;
         if (input.take !== undefined && now.source_s !== null && ((item.out_s as number | undefined) ?? 0) > now.source_s + FRAME / 2) {
@@ -614,7 +616,7 @@ export async function updateItem(
               : `${named}That speed leaves the item shorter than a frame.`,
           );
         const moved = snap(now.start_s + now.duration_s - was.start_s - was.duration_s);
-        shiftAfter(cut, was.start_s + was.duration_s, moved);
+        shiftAfter(cut, was.start_s + was.duration_s + slid, snap(moved - slid));
         // A swap names how far the film after it moved: nothing when the item keeps its out_s.
         if (input.take !== undefined) swaps.at(-1)!.film_after_moved_s = moved;
       }

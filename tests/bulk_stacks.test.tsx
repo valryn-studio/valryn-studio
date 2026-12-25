@@ -123,3 +123,22 @@ it("compares the ticked stacks by their front version, and one ticked alone by i
   });
   expect(await compared()).toEqual(["fixed", "second", "third"]);
 });
+
+it("says how many files Delete stack takes, and offers no video picker on a shot's Audio tab", async () => {
+  await show(VideosView as React.ComponentType<any>, { focusShotId: "s1", onClearFocusShot: () => {} });
+  const tab = (name: string) => act(async () => void fireEvent.click(screen.getAllByRole("button", { name }).at(-1)!));
+  expect(screen.queryByRole("button", { name: "Add" })).not.toBeNull();
+  await tab("Audio");
+  expect(screen.queryByRole("button", { name: "Add" })).toBeNull();
+  await tab("Videos");
+  await act(async () => {
+    fireEvent.click(screen.getAllByRole("button", { name: "Options" })[0]);
+  });
+  await act(async () => {
+    fireEvent.click(screen.getByText("Delete stack (3)"));
+  });
+  const dialog = within(screen.getByRole("dialog"));
+  expect(dialog.getByText(/^3 files/)).toBeTruthy();
+  await press("Delete (3)", dialog);
+  expect(trashed.map((ids) => [...ids].sort())).toEqual([["first", "fixed", "upscaled"]]);
+});

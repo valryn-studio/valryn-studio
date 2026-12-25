@@ -23,3 +23,4 @@ echo Code edits apply after the next launch, which rebuilds.
 echo The browser opens once the first page is ready.
 call scripts\open-when-ready.bat
 call node scripts\prod.mjs start
+pause

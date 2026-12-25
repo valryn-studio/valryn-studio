@@ -17,8 +17,8 @@ vi.mock("../src/server/db/connection", () => ({ getDb: () => db }));
 vi.mock("../src/server/fal/client", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../src/server/fal/client")>()),
   generateImageWithFal: vi.fn().mockRejectedValue(new Error("FAL is mocked in this test")),
-  generateVideoWithFal: vi.fn().mockRejectedValue(new Error("FAL is mocked in this test")),
-  generateReferenceVideoWithFal: vi.fn().mockRejectedValue(new Error("FAL is mocked in this test")),
+  generateVideoWithFalWorkflow: vi.fn().mockRejectedValue(new Error("FAL is mocked in this test")),
+  generateImageWithFalWorkflow: vi.fn().mockRejectedValue(new Error("FAL is mocked in this test")),
   recoverFalJob: vi.fn().mockRejectedValue(new Error("FAL is mocked in this test")),
   cancelFalJob: vi.fn().mockResolvedValue(undefined),
   downloadMediaFile: vi.fn().mockRejectedValue(new Error("FAL is mocked in this test")),

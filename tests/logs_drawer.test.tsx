@@ -477,3 +477,57 @@ it("Cancel all in a project cancels through its cancel_jobs op", async () => {
   expect(JSON.parse(String(call[1]!.body))).toMatchObject({ all: true });
   expect(fetchMock.mock.calls.some(([url, init]) => String(url).startsWith("/api/queue") && init?.method === "DELETE")).toBe(false);
 });
+
+it("opens on the newest jobs, reads only the ones that change, and loads the rest when paged to the end", async () => {
+  const streams: Array<{ onmessage: ((event: { data: string }) => void) | null }> = [];
+  vi.stubGlobal(
+    "EventSource",
+    class {
+      onmessage = null;
+      constructor() {
+        streams.push(this);
+      }
+      close() {}
+    },
+  );
+  const since = "2026-01-01T00:00:00.000Z";
+  const job = (id: string, status = "done") => ({
+    id,
+    project_id: "p",
+    type: "image_generate",
+    status,
+    progress: 1,
+    params_json: '{"routing":{"provider":"local"}}',
+    created_at: "2026-01-02T00:00:00.000Z",
+    started_at: null,
+    finished_at: null,
+    remote_id: null,
+    error: null,
+  });
+  const recent = Array.from({ length: 30 }, (_, index) => job(`job-${index}`));
+  const urls: string[] = [];
+  vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+    const url = String(input);
+    urls.push(url);
+    const body = url.includes("/api/logs")
+      ? { entries: [] }
+      : url.includes("history=ids")
+        ? { jobs: [job("job-new", "queued")] }
+        : url.includes("history=recent")
+          ? { jobs: recent, since }
+          : { jobs: [...recent, ...Array.from({ length: 30 }, (_, index) => job(`old-${index}`))] };
+    return new Response(JSON.stringify(body), { status: 200 });
+  });
+  render(<LogsDrawer onClose={() => {}} />);
+  await screen.findByText("1–25 of 30+");
+  expect(urls.some((url) => url.includes("history=all"))).toBe(false);
+
+  await waitFor(() => expect(streams.length).toBeGreaterThan(0));
+  streams[streams.length - 1].onmessage!({ data: JSON.stringify({ jobId: "job-new", status: "queued" }) });
+  await screen.findByText("1–25 of 31+");
+  expect(urls.filter((url) => url.includes("history=recent"))).toHaveLength(1);
+  expect(urls.some((url) => url.includes("history=ids&ids=job-new"))).toBe(true);
+
+  fireEvent.click(screen.getByRole("button", { name: "Next" }));
+  await screen.findByText("26–50 of 60");
+});

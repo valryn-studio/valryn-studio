@@ -76,8 +76,10 @@ export async function retryPendingReleases(worker: WorkerContext, db: Database.D
  * is adopted and collected like any other, and only a job it has never
  * heard of (404) is failed with the submit's own error. A claim still being
  * spawned, or a control plane that does not answer, is asked again for the
- * same five minutes a status read gets. A job canceled meanwhile is looked up
- * all the same: its call has to be known to be canceled.
+ * same five minutes a status read gets. If Modal still does not answer then,
+ * the call may be rendering and billing, so null leaves the job running for
+ * recovery to ask again (findInterruptedModalCall). A job canceled meanwhile is
+ * looked up all the same: its call has to be known to be canceled.
  */
 async function adoptSubmittedModalCall(
   worker: WorkerContext,
@@ -85,9 +87,10 @@ async function adoptSubmittedModalCall(
   job: QueueJob,
   db: Database.Database,
   submitError: unknown,
-): Promise<string> {
+): Promise<string | null> {
   const deadline = Date.now() + 5 * 60_000;
   for (;;) {
+    let unanswered: Error | null = null;
     try {
       const state = await modal.status(job.id);
       if (typeof state.call_id === "string") {
@@ -99,8 +102,14 @@ async function adoptSubmittedModalCall(
         worker.assertLive(db, job);
         throw submitError;
       }
+      unanswered = error as Error;
     }
-    if (Date.now() >= deadline) throw submitError;
+    if (Date.now() >= deadline) {
+      if (!unanswered) throw submitError;
+      const reason = `Recovery paused: Modal did not say whether it accepted a job: ${unanswered.message}`;
+      worker.setBackendAvailability(false, undefined, undefined, reason, "modal");
+      return null;
+    }
     await new Promise((resolve) => setTimeout(resolve, worker.modalPollMs));
   }
 }
@@ -168,7 +177,9 @@ export async function runDurableModalJob(
   try {
     callId = await modal.submit(job.id, graph, inputs);
   } catch (error) {
-    callId = await adoptSubmittedModalCall(worker, modal, job, db, error);
+    const adopted = await adoptSubmittedModalCall(worker, modal, job, db, error);
+    if (adopted === null) return null;
+    callId = adopted;
   }
   db.prepare("UPDATE jobs SET remote_id = ? WHERE id = ?").run(callId, job.id);
 

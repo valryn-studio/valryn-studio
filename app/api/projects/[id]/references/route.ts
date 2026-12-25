@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { projectModel } from "@/src/server/project-fs/model";
-import { mediaRequestUrl, mediaThumbRequestUrl } from "@/src/media/media-url";
+import { mediaRequestUrl, mediaThumbRequestUrl, stillPreviewUrl } from "@/src/media/media-url";
 import { routeError } from "@/src/server/route-error";
 
 interface UnifiedReferenceItem {
@@ -112,7 +112,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
           name: img.name || img.label || "Reference Image",
           url: mediaUrl,
           filePath: img.file_path,
-          thumbUrl: mediaUrl,
+          thumbUrl: stillPreviewUrl(img.file_path),
           role: img.role,
           assetId: img.asset_id,
           assetName: asset?.name ?? null,
