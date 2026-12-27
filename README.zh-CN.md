@@ -13,7 +13,9 @@
 
 [下载](https://github.com/valryn-studio/valryn-studio/releases/latest) · [官网](https://valrynstudio.com/zh/) · [样片](https://valrynstudio.com/zh/demos/) · [使用指南](https://valrynstudio.com/zh/open-source/guide/) · [English](README.md)
 
-<img src="docs/screenshots/hero.webp" alt="剪辑界面：时间线上的动画短片，以及拍次、预览和调色" width="100%">
+<a href="https://valrynstudio.com/zh/features/"><img src="docs/screenshots/launch-zh.webp" alt="发布短片：输入一句话，经过设计、分镜和拍摄，变成一场剑与魔法的对决" width="100%"></a>
+
+<sub>一句话，一部片子。<a href="https://valrynstudio.com/zh/features/"><b>▶ 播放完整短片，有声（1:18）</b></a></sub>
 
 </div>
 
@@ -44,9 +46,7 @@
 
 软件里没有语言模型。你自己的智能体（Claude Code、Codex、OpenCode 等）读内置的拍片指南，调用和界面相同的本地 API。你也可以直接用软件界面操作。[全部功能 →](https://valrynstudio.com/zh/open-source/features/)
 
-<a href="https://valrynstudio.com/zh/features/"><img src="docs/screenshots/overnight.jpg" alt="观看演示短片" width="100%"></a>
-
-<p align="center"><sub>今晚交代，明早看片。<a href="https://valrynstudio.com/zh/features/">播放短片（1:42）</a></sub></p>
+<img src="docs/screenshots/hero.webp" alt="剪辑界面：时间线上的动画短片，以及拍次、预览和调色" width="100%">
 
 ## 快速开始
 

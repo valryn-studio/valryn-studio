@@ -13,7 +13,9 @@ Free and open source. Runs on your own GPU for $0, or in the cloud from ~1¢ a s
 
 [Download](https://github.com/valryn-studio/valryn-studio/releases/latest) · [Website](https://valrynstudio.com) · [Demo films](https://valrynstudio.com/demos/) · [User guide](https://valrynstudio.com/open-source/guide/) · [简体中文](README.zh-CN.md)
 
-<img src="docs/screenshots/hero.webp" alt="The Assembly view: a finished anime short on the timeline, with its takes, preview and color looks" width="100%">
+<a href="https://valrynstudio.com/features/"><img src="docs/screenshots/launch.webp" alt="The launch film: one typed request becomes a sword and magic duel, through design, storyboard and shoot" width="100%"></a>
+
+<sub>One request in, a finished film out. <a href="https://valrynstudio.com/features/"><b>▶ Play the full film with sound (1:18)</b></a></sub>
 
 </div>
 
@@ -44,9 +46,7 @@ Fantasy, anime, ads, action, documentary, book trailers. [Watch the demo films �
 
 There is no language model inside. Your own agent (Claude Code, Codex, OpenCode or another) reads the built-in film guide and works through the same local API as the app. You can also use the app on its own. [All features →](https://valrynstudio.com/open-source/features/)
 
-<a href="https://valrynstudio.com/features/"><img src="docs/screenshots/overnight.jpg" alt="Watch the overnight film" width="100%"></a>
-
-<p align="center"><sub>Ask tonight, watch by morning. <a href="https://valrynstudio.com/features/">Play the 1:42 film</a></sub></p>
+<img src="docs/screenshots/hero.webp" alt="The Assembly view: a finished anime short on the timeline, with its takes, preview and color looks" width="100%">
 
 ## Quick Start
 
