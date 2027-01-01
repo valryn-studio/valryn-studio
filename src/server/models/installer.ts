@@ -165,6 +165,8 @@ export function startInstaller(db?: Database.Database, hooks: InstallerHooks = {
   const database = db || getDb();
   if (!holdLease(database, INSTALLER_LEASE_KEY)) return Promise.resolve();
   running = (async () => {
+    // An empty queue ends the drain without waiting on anything: yield first, or `running` is cleared below before it is set and no later install ever starts.
+    await null;
     const renew = setInterval(() => {
       try {
         holdLease(database, INSTALLER_LEASE_KEY);

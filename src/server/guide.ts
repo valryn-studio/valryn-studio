@@ -21,6 +21,7 @@ import {
   TRUE_PEAK_CEILING_DBTP,
 } from "./media/loudness";
 import { FILM_FPS } from "./project-fs/film-fps";
+import { EXPORTS_KEPT } from "./project-fs/export-series";
 import { SHARE_PRESETS } from "./project-fs/fit-size";
 import { gsapScripts, LIBRARIES, motionFonts } from "./motion/runtime";
 import { REVIEW_CAPS, REVIEW_MAX_ATTEMPTS, REVIEW_PASS, REVIEW_WEIGHTS } from "../media/review";
@@ -68,6 +69,7 @@ function guideValues(): Record<string, string> {
     TRANSCRIBE_SLOTS: String(MACHINE_LANE_SLOTS.transcribe),
     MOTION_SLOTS: String(MACHINE_LANE_SLOTS.motion),
     FACES_SLOTS: String(MACHINE_LANE_SLOTS.faces),
+    EXPORTS_KEPT: String(EXPORTS_KEPT),
     FAL_CONCURRENCY_DEFAULT: String(CONCURRENCY_DEFAULTS.fal),
     MODAL_CONCURRENCY_DEFAULT: String(CONCURRENCY_DEFAULTS.modal),
     RUNNINGHUB_CONCURRENCY_DEFAULT: String(CONCURRENCY_DEFAULTS.runninghub),

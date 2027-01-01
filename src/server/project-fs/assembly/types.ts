@@ -29,6 +29,8 @@ export type EditItem =
 export interface EditOptions {
   scene_id?: string;
   allow_partial?: boolean;
+  /** True when rendering cut.json (assembleCut), false/absent for ad-hoc assemble({edit}) renders. */
+  from_cut?: boolean;
   edit?: EditItem[];
   /** Mix each shot's current speech under its take, from the shot's first frame. */
   speech?: boolean;
@@ -112,29 +114,6 @@ export interface EditOptions {
    * measured from. Absent counts none of the takes' sound as voice.
    */
   speech_spans?: Array<{ from_s: number; to_s: number }>;
-  /**
-   * Render only items `first` to `last` (indices into the edit), cut on the
-   * whole film's frames, as a scene render in exports/scenes/: the cues,
-   * layers, subtitles and spans given on the film's clock are cut to its
-   * stretch. Neither edge may fall inside a dissolve. Its take sound is kept
-   * in the cache under its picture key, for a later film to join.
-   */
-  window?: SceneWindow;
-  /**
-   * Join these scene renders, in film order, in place of encoding the items:
-   * each one's picture as it is (layers and burned subtitles in it) and its
-   * kept take sound; then the film is mixed and delivered as one.
-   */
-  scene_parts?: Array<{ video: string; sound: string }>;
-}
-
-/** A stretch of the film rendered on its own: its edit items, and the scenes it holds under one key. */
-export interface SceneWindow {
-  first: number;
-  last: number;
-  key: string;
-  scenes: string[];
-  name: string;
 }
 
 /** One language's version of a film: its sounds and subtitles over the shared picture. `language` null is a film that names none. */

@@ -15,7 +15,13 @@ import { writeEffectsLocally } from "../media/deep-filter";
 import { landEffects } from "../queue/media-job-kit";
 import { allMedia } from "../project-fs/model";
 import { FILM_FPS } from "../project-fs/film-fps";
-import { resolveUpscaleDimensions, UPSCALE_TARGETS, type UpscaleTarget } from "../../media/dims";
+import {
+  clipNeedsUpscale,
+  resolveClipUpscaleDimensions,
+  resolveUpscaleDimensions,
+  UPSCALE_TARGETS,
+  type UpscaleTarget,
+} from "../../media/dims";
 import { editCut } from "../project-fs/cut-edit";
 import { continueShot } from "../project-fs/continue-shot";
 import { enqueueTranscribe, enqueueUpscale, enqueueVideoMatte, enqueueVoiceEnhance } from "../queue/intake";
@@ -32,6 +38,7 @@ import { findTake } from "../project-fs/assembly/plan";
 import { randomUUID } from "node:crypto";
 import { base, exportLanguage, exportVersions } from "./cut";
 import { excerptAudio as excerptAudioNow } from "../project-fs/excerpt";
+import { repairClicks } from "../project-fs/repair-click";
 import type Database from "better-sqlite3";
 import { assertWeightsPresent } from "../models/required";
 import { BIREFNET_MODEL_FILE } from "../comfy/graphs/birefnet";
@@ -141,6 +148,22 @@ export const excerptAudio = defineOp({
   run: async (input, { project }) => excerptAudioNow(project.root, project.id, input),
 });
 
+export const repairClickOp = defineOp({
+  name: "repair_click",
+  description:
+    "Take a click or pop out of a voice file whose reading is worth keeping, as a new lossless FLAC beside it: some 11 ms at each click are filled from the pitch period before it, and every other sample, and the length, stay the source's, so its transcript still times the copy. For the breaks check_sound finds in a file, and those a speech job reports in speech_joins. The source never changes and the cut keeps playing it: swap a cue to the copy yourself once you have listened. In a shot's audio/ the copy is the newest speech, so it becomes the shot's current speech unless a favorite holds the shot. Refused when no click is at the time named, or when it would still stand out after repair; generate the line again then. Free, on this computer in the call itself, never queued.",
+  kind: "write",
+  input: {
+    source: z.string().min(1).describe("A project audio file, by media id or project path, such as cut/audio/speech-51.flac."),
+    at_s: z
+      .array(z.number().min(0))
+      .min(1)
+      .max(20)
+      .describe("Where each click is on the file's own clock, as check_sound({path}) gives it."),
+  },
+  run: async (input, { project }) => repairClicks(project.root, project.id, input),
+});
+
 export const transcribe = defineOp({
   name: "transcribe",
   description: `Read what is said in takes, audio files or exports (an assemble or extract_audio result in exports/, to hear the finished mix): the words with each segment's start and end in seconds and confidence (the recognizer's mean probability for its words, low on noise heard as speech), the language, and has_speech (false when no voice was found). Name one file or up to 50 by media id or project path. Each is a queued job (free, and always on this computer's CPU, whichever provider is selected: Whisper large-v3-turbo through whisper.cpp, with voice-activity detection so silence is not made into words, from the Whisper transcripts pack, which a refusal names when it is not installed: install_model_packs({packs: ["transcripts"]})). The transcript is kept in the file's own sidecar, so a file is transcribed once: asked again it answers at once with status exists, and list_media shows its has_speech, language and text. wait_for_jobs returns the same transcript in the job's result. For a shot's take or speech it adds check: the shot's written dialogue (expected) beside heard, matches (the same once case, punctuation and spacing are dropped; Chinese is compared character by character), matches_by_sound (Chinese read as toneless pinyin, so a homophone the recognizer wrote still matches), stock_phrases (Whisper's stock lines over silence, such as 谢谢观看 or "Thanks for watching", set apart and not compared), speech_without_dialogue, dialogue_not_heard, line_repeated with each line's times_heard, words_missing and words_extra, and word_times (whether its words are timed one by one on the file's clock, kept in the sidecar for get_beat_sheet; word_times: true returns them, transcribing again a file whose older transcript lacks them), line_end_s (the end of the heard segment that completes the written dialogue, in order: a take's out_s to cut after the line; null until all of it is heard) with speech_after_line (a segment starts after it, such as a mumble past the line). The check is a text comparison, not a judgement: a recognizer mishears, so read heard beside expected. non_speech_notes carries what Whisper itself noted in passing that is not speech (such as music) and is a hint, not a music detector: nothing there does not mean no music. language forces a Whisper code (en, zh) where detection gets it wrong. Nothing is changed but the sidecar, and nothing is regenerated.`,
@@ -215,8 +238,8 @@ export const transcribe = defineOp({
   },
 });
 
-/** A project video's length, or a refusal saying it is not one. */
-async function videoLength(root: string, relative: string): Promise<number | null> {
+/** A project video's dimensions and length, or a refusal saying it is not one. */
+async function probeVideoFile(root: string, relative: string): Promise<{ width: number; height: number; durationS: number | null }> {
   let absolute: string;
   try {
     absolute = await resolveProjectPath(root, relative);
@@ -225,8 +248,13 @@ async function videoLength(root: string, relative: string): Promise<number | nul
     throw opError(400, `${relative} is not a file in this project.`);
   }
   const probe = await probeVideoAsync(absolute);
-  if (!probe.width) throw opError(400, `${relative} is not a video.`);
-  return probe.duration_s || null;
+  if (!probe.width || !probe.height) throw opError(400, `${relative} is not a video.`);
+  return { width: probe.width, height: probe.height, durationS: probe.duration_s || null };
+}
+
+/** A project video's length, or a refusal saying it is not one. */
+async function videoLength(root: string, relative: string): Promise<number | null> {
+  return (await probeVideoFile(root, relative)).durationS;
 }
 
 export const removeBackground = defineOp({
@@ -322,7 +350,7 @@ const upscaleTarget = z
 
 export const upscale = defineOp({
   name: "upscale",
-  description: `Upscale one take or project video to the target frame (1080p, 1440p, or 2160p), as a new reusable video beside it (a take's lands in its shot's takes/ with prompt_mode upscale, so it never becomes the current take by itself). Sound is never sent to the model; the source's own track is copied back. Default upscaler (auto) is Topaz Proteus when Topaz is installed, else RTX VSR. Starlight 2.6 and SeedVR2 are opt-in detail passes only. Never upscales a take that is already an upscale, or a video that already has a matching upscale at that target. Free, always on this computer, never on FAL or Modal.`,
+  description: `Upscale one take or project video to the target size (1080p, 1440p, or 2160p) keeping the source's aspect ratio with even dimensions, as a new reusable video beside it (a take's lands in its shot's takes/ with prompt_mode upscale, so it never becomes the current take by itself). Sound is never sent to the model; the source's own track is copied back. Default upscaler (auto) is Topaz Proteus when Topaz is installed, else RTX VSR. Starlight 2.6 and SeedVR2 are opt-in detail passes only. Never upscales a take that is already an upscale, a clip already at or above the target size (without a detail pass), or a video that already has a matching upscale at that target. Free, always on this computer, never on FAL or Modal.`,
   kind: "job",
   input: { media, target: upscaleTarget, upscaler: upscalerInput, detail: detailInput },
   run: async ({ media: relative, target, upscaler: asked, detail: askedDetail }, ctx) => {
@@ -337,17 +365,22 @@ export const upscale = defineOp({
       );
     }
     const { upscaler, detail } = chooseUpscale(asked, askedDetail);
-    const frame = resolveUpscaleDimensions(scan.project!.aspect_ratio, target);
+    const probe = await probeVideoFile(project.root, relative);
+    const frame = resolveClipUpscaleDimensions({ width: probe.width, height: probe.height }, target);
+    if (!detail && !clipNeedsUpscale({ width: probe.width, height: probe.height }, target)) {
+      return { status: "exists", path: relative, job_id: null, estimate_usd: 0, resolution: `${probe.width}x${probe.height}` };
+    }
     const existing = findReusableUpscale(scan, relative, target, {
       upscaler,
       detail,
       explicitUpscaler: asked !== undefined && asked !== "auto",
       explicitDetail: askedDetail !== undefined,
+      fit: "source",
+      frame,
     });
     if (existing) return { status: "exists", path: existing.path, job_id: null, estimate_usd: 0 };
     await requireUpscale(db, upscaler, detail);
-    const durationS = await videoLength(project.root, relative);
-    const frames = durationS ? Math.round(durationS * FILM_FPS) : null;
+    const frames = probe.durationS ? Math.round(probe.durationS * FILM_FPS) : null;
     const queued = enqueueUpscale({
       projectId: project.id,
       mode: "media",

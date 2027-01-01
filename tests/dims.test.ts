@@ -87,10 +87,6 @@ describe("image frames", () => {
     expect(dims.megapixels).toBeGreaterThan(2);
   });
 
-  it("gives outfit variants the same framing as the body they vary", () => {
-    expect(defaultImageSettings("body")).toEqual(defaultImageSettings("body"));
-  });
-
   it("defaults locations to the landscape plate", () => {
     expect(defaultImageSettings("location")).toEqual({ aspect: "16:9", quality: "1080p" });
   });

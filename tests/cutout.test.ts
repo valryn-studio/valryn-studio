@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import Database from "better-sqlite3";
-import { mkdtemp, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { tmpdir } from "node:os";
@@ -146,8 +146,9 @@ test("the BiRefNet graph is the template's nodes over the take's frames, saving 
   expect(graph["4"].inputs).toEqual({ bg_removal_model: ["3", 0], image: ["2", 0] });
 });
 
-test("a local cutout joins the model's matte with the untouched take and lands beside it as a transparent take", async () => {
-  const hooks = {
+/** A Local job whose ComfyUI saves a matte that keeps the left half of each of the take's 48 frames. */
+function localHooks() {
+  return {
     db,
     root,
     signal: new AbortController().signal,
@@ -159,7 +160,6 @@ test("a local cutout joins the model's matte with the untouched take and lands b
     recordRequest: () => {},
     download: async () => {},
     setFalCost: () => {},
-    // What ComfyUI would save: a matte that keeps the left half of every frame.
     comfy: async (graph: Record<string, any>, into: string) => {
       expect(graph["1"].inputs.file).toContain(TAKE);
       const files: string[] = [];
@@ -183,7 +183,10 @@ test("a local cutout joins the model's matte with the untouched take and lands b
       return files;
     },
   };
-  const result = await videoMatte.run(hooks as never);
+}
+
+test("a local cutout joins the model's matte with the untouched take and lands beside it as a transparent take", async () => {
+  const result = await videoMatte.run(localHooks() as never);
   expect(result.output_path).toBe("scenes/01-intro/shots/01-door/takes/take-02.webm");
   const sidecar = JSON.parse(await readFile(join(shotDir(), "takes", "take-02.json"), "utf8"));
   expect(sidecar).toMatchObject({
@@ -205,6 +208,25 @@ test("a local cutout joins the model's matte with the untouched take and lands b
   const { currentTake } = await import("../src/server/project-fs/scan");
   expect(currentTake(shot)?.path).toBe(TAKE);
 }, 60_000);
+
+test.each([
+  ["ends before", "atrim=end=1"],
+  ["runs past", "apad=whole_dur=3"],
+])(
+  "a take whose sound %s its picture is cut out at the picture's length",
+  async (_name, sound) => {
+    const take = join(root, TAKE);
+    await run("ffmpeg", ["-v", "error", "-i", take, "-map", "0", "-c:v", "copy", "-af", sound, `${take}.mp4`]);
+    await rename(`${take}.mp4`, take);
+    const { output_path } = await videoMatte.run(localHooks() as never);
+    const probe = ["-v", "error", "-count_packets", "-show_entries", "stream=codec_type,nb_read_packets:format=duration", "-of", "json"];
+    const { streams, format } = JSON.parse((await run("ffprobe", [...probe, join(root, output_path)])).stdout);
+    expect(streams.map((stream: any) => stream.codec_type).sort()).toEqual(["audio", "video"]);
+    expect(Number(streams.find((stream: any) => stream.codec_type === "video").nb_read_packets)).toBe(48);
+    expect(Number(format.duration)).toBeCloseTo(2, 1);
+  },
+  60_000,
+);
 
 /** A cutout of the take as remove_background leaves it: a red square on transparency, its sidecar naming the take. */
 async function makeCutout() {

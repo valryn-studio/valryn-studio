@@ -120,8 +120,13 @@ export function createBarPrices(input: CreateBarPriceInput, estimateKey: string 
 
   // Video on FAL is always a plugin, priced from its own published rate.
   const workflowRate = videoWorkflow?.per_second_usd?.[videoWorkflow.resolutions?.[projectVideoQuality] ?? ""];
+  const extraImages = videoWorkflow?.extra_images;
+  const extraImagesUsd =
+    extraImages && generatorKind === "references" ? Math.max(0, input.attachedReferences - extraImages.included) * extraImages.usd : 0;
   const videoUsd =
-    videoWorkflow?.runtime === "fal" && workflowRate !== undefined ? Number((workflowRate * Math.round(clip.requested)).toFixed(4)) : null;
+    videoWorkflow?.runtime === "fal" && workflowRate !== undefined
+      ? Number((workflowRate * Math.round(clip.requested) + extraImagesUsd).toFixed(4))
+      : null;
   // A still plugin's price is the image alone; what else it bills is known only afterwards.
   const imageUsd = imageWorkflow
     ? (imageWorkflow.per_image_usd?.[imageWorkflow.resolutions?.[input.falImageResolution] ?? ""] ?? null)

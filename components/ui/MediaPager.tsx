@@ -2,6 +2,7 @@
 
 import React, { useEffect, useRef, useState } from "react";
 import { Icon, ICON_STROKE } from "./icons";
+import { Tabs } from "./Tabs";
 import { useT } from "@/src/i18n";
 
 /**
@@ -77,8 +78,8 @@ export function pageWindow(page: number, pages: number): Array<number | "gap"> {
   return sorted.flatMap((index, position) => (position > 0 && index - sorted[position - 1] > 1 ? ["gap" as const, index] : [index]));
 }
 
-const SEGMENT = "bg-surface-2/60 p-0.5 rounded-block border border-hairline";
-const STEP = "px-2 py-1 rounded transition-colors text-ink-dim hover:text-ink disabled:opacity-40 disabled:hover:text-ink-dim";
+const SEGMENT = "bg-surface-1 p-0.5 rounded-full border border-hairline";
+const STEP = "px-2 py-1 rounded-full transition-colors text-ink-dim hover:text-ink disabled:opacity-40 disabled:hover:text-ink-dim";
 
 /**
  * The bar below a library's grid: a numbered pager and the card size. It is last in the library's column whatever its
@@ -136,7 +137,7 @@ export function MediaPager({
                   onClick={() => onPage(entry)}
                   aria-current={entry === page ? "page" : undefined}
                   aria-label={t("library.pager.page", { page: entry + 1 })}
-                  className={`min-w-[1.75rem] px-1.5 py-1 rounded font-mono tabular-nums transition-colors ${entry === page ? "bg-surface-1 text-ink shadow-sm font-medium" : "text-ink-dim hover:text-ink"}`}
+                  className={`min-w-[1.75rem] px-1.5 py-1 rounded-full font-mono tabular-nums transition-colors ${entry === page ? "bg-surface-2 text-ink font-medium" : "text-ink-dim hover:text-ink"}`}
                 >
                   {entry + 1}
                 </button>
@@ -168,24 +169,14 @@ export function MediaPager({
 export function DensityToggle({ density, onDensity }: { density: MediaDensity; onDensity: (next: MediaDensity) => void }) {
   const t = useT();
   return (
-    <div role="group" aria-label={t("library.density.label")} className={`flex flex-none items-center gap-0.5 text-2xs ${SEGMENT}`}>
-      {(["large", "small"] as const).map((size) => (
-        <button
-          key={size}
-          type="button"
-          aria-pressed={density === size}
-          onClick={() => onDensity(size)}
-          aria-label={t(size === "large" ? "library.density.large" : "library.density.small")}
-          title={t(size === "large" ? "library.density.large" : "library.density.small")}
-          className={`px-2 py-1 rounded transition-colors ${density === size ? "bg-surface-1 text-ink shadow-sm" : "text-ink-dim hover:text-ink"}`}
-        >
-          {size === "large" ? (
-            <Icon.cardsLarge size={13} strokeWidth={ICON_STROKE} />
-          ) : (
-            <Icon.cardsSmall size={13} strokeWidth={ICON_STROKE} />
-          )}
-        </button>
-      ))}
-    </div>
+    <Tabs
+      label={t("library.density.label")}
+      tabs={[
+        { value: "large", name: t("library.density.large"), label: <Icon.cardsLarge size={13} strokeWidth={ICON_STROKE} /> },
+        { value: "small", name: t("library.density.small"), label: <Icon.cardsSmall size={13} strokeWidth={ICON_STROKE} /> },
+      ]}
+      value={density}
+      onChange={onDensity}
+    />
   );
 }

@@ -55,6 +55,7 @@ async function generateVideosNow(
   }
   const quality = folderProjectRecord(ctx.scan).video_quality;
   const extraMediaReferences = videoReferenceAttachments(ctx, input.references);
+  const addedImages = extraMediaReferences.filter((ref) => ref.kind === "image").map((ref) => ref.file_path);
   const pending = pendingWork(ctx);
   const count = Math.max(1, Math.min(4, Math.trunc(input.count ?? 1)));
   const plan: GenerationItemResult[] = [];
@@ -92,7 +93,9 @@ async function generateVideosNow(
     const item: GenerationItemResult = {
       target,
       status: "queued",
-      estimate_usd: plugin ? workflowEstimate(plugin, provider, ctx, found, count) : videoEstimate(provider, ctx, found, count, turbo),
+      estimate_usd: plugin
+        ? workflowEstimate(plugin, provider, ctx, found, count, addedImages)
+        : videoEstimate(provider, ctx, found, count, turbo),
     };
     plan.push(item);
     enqueue.set(item, async () => {

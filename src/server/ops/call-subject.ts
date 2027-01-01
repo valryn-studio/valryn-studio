@@ -2,7 +2,7 @@ import path from "node:path";
 import type Database from "better-sqlite3";
 import type { AgentCall, CallSubject, SubjectKind } from "../logs";
 import { readCut, derivedItemId } from "../project-fs/cut";
-import { readNotes } from "../project-fs/drafts";
+import { readNotes } from "../project-fs/review-notes";
 import { allMedia, mediaId } from "../project-fs/model";
 import { currentTake, findScannedShot, type ProjectMedia, type ScannedProject } from "../project-fs/scan";
 

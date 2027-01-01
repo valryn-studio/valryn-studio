@@ -4,12 +4,12 @@ import { conflict, notFound, refused } from "../errors";
 import { probeVideoAsync } from "../media/probe";
 import { readTextSync } from "./atomic-write";
 import { CUT_FILE, resolveCut, type Timeline } from "./cut";
-import { editProject } from "./edit";
 import { filmOf } from "./export-series";
-import { reviewNotesSchema, type ReviewNote } from "./format";
+import type { ReviewNote } from "./format";
 import { parseSrt } from "./media-helpers";
 import { mediaId } from "./model";
 import { resolveNewProjectPath, resolveProjectPath } from "./paths";
+import { changeNotes, readNotes } from "./review-notes";
 import { scanProject, type ProjectMedia, type ScannedProject } from "./scan";
 
 /*
@@ -18,9 +18,9 @@ import { scanProject, type ProjectMedia, type ScannedProject } from "./scan";
   when the draft was made, so it still points at the right shot after the cut
   changes. Until the user accepts it, a note is carried onto the newest render of
   the film, where its shot plays there, so a new export never leaves it behind.
-  The notes are one file, review-notes.json, written only by these ops.
+  Once accepted it stays on the films that showed it then, and later ones start
+  without it. review-notes.ts keeps the file they are in.
 */
-export const REVIEW_NOTES_FILE = "review-notes.json";
 const round = (seconds: number) => Math.round(seconds * 1000) / 1000;
 
 /** Where an item sat in a rendered film, as its sidecar's `settings.placed` records it, in edit order. */
@@ -35,7 +35,6 @@ type Settings = {
   placed?: PlacedItem[];
   edit?: Array<{ in_s?: number; speed?: number }>;
   scene_id?: string;
-  scene_render?: { scenes?: string[] };
   language?: string;
   subtitles?: string | boolean | null;
   subtitles_burned?: boolean;
@@ -45,21 +44,14 @@ const settingsOf = (media: ProjectMedia | undefined) => (media?.sidecar?.setting
 /** A share copy plays the film it was made from. */
 const sourceOf = (media: ProjectMedia) => (media.sidecar as { delivery?: { source?: string } } | null)?.delivery?.source ?? null;
 
-/** The ids of the scenes a render of part of the film holds, or null for a whole film. */
-function sceneIdsOf(media: ProjectMedia): string[] | null {
-  const settings = settingsOf(media);
-  if (settings.scene_render) return settings.scene_render.scenes ?? [];
-  if (settings.scene_id) return [settings.scene_id];
-  return media.path.startsWith("exports/scenes/") ? [] : null;
-}
-/** Those scenes as the project has them now, in story order; a deleted one is left out. */
+/** The scene a render is of, or null for a whole film. */
+const sceneIdOf = (media: ProjectMedia) => settingsOf(media).scene_id ?? null;
+/** That scene as the project has it now, in a list, empty once it is deleted; null for a whole film. */
 const scenesOf = (scan: ScannedProject, media: ProjectMedia) => {
-  const ids = sceneIdsOf(media);
+  const id = sceneIdOf(media);
   return (
-    ids &&
-    scan.scenes.flatMap((scene, index) =>
-      ids.includes(scene.data.id) ? [{ id: scene.data.id, number: index + 1, name: scene.data.name }] : [],
-    )
+    id &&
+    scan.scenes.flatMap((scene, index) => (scene.data.id === id ? [{ id: scene.data.id, number: index + 1, name: scene.data.name }] : []))
   );
 };
 
@@ -127,6 +119,7 @@ export async function listDrafts(root: string, read?: ScannedProject) {
         cut_changed: cutAt !== null && cutAt > media.modifiedMs,
         newest: newestOfFilm(scan, media),
         notes: shown.length,
+        unfinished_notes: notes.filter((note) => note.export === media.path && !note.accepted).length,
         open_notes: shown.filter((note) => !note.done).length,
         fixed_notes: shown.filter((note) => noteState(note) === "fixed").length,
       };
@@ -216,7 +209,7 @@ function placedIn(scan: ScannedProject, media: ProjectMedia, timeline: Timeline 
       approximate: false,
     };
   // One scene, or an edit that was not the cut's, has no place on the film's clock.
-  if (sceneIdsOf(origin)) return { items: [], approximate: false };
+  if (sceneIdOf(origin)) return { items: [], approximate: false };
   return { items: timeline ? placedNow(timeline) : [], approximate: true };
 }
 
@@ -231,7 +224,7 @@ function momentOf(scan: ScannedProject, relative: string, at: number, timeline: 
 /** Open until the change is made, fixed until the user agrees, then accepted. */
 export const noteState = (note: Pick<ReviewNote, "done" | "accepted">) => (note.accepted ? "accepted" : note.done ? "fixed" : "open");
 
-/** Whether no newer render of the same film (the whole film or the same scenes, in one language version) is there. */
+/** Whether no newer render of the same film (the whole film or the same scene, in one language version) is there. */
 function newestOfFilm(scan: ScannedProject, media: ProjectMedia): boolean {
   const origin = originOf(scan, media);
   const film = filmOf(scan, origin);
@@ -241,8 +234,9 @@ function newestOfFilm(scan: ScannedProject, media: ProjectMedia): boolean {
 /**
  * The notes a draft shows, each with where it plays there: those written on it
  * and, on the newest render of a film, those not yet accepted from older or
- * deleted films. A scene render takes only the ones whose shot it holds; a
- * whole film also shows one whose shot is gone, with no place (`at` null).
+ * deleted films. An accepted one stays on the films that showed it then. A
+ * render of one scene takes only the ones whose shot it holds; a whole film also shows
+ * one whose shot is gone, with no place (`at` null).
  */
 function notesOn(scan: ScannedProject, media: ProjectMedia, notes: ReviewNote[], timeline: Timeline | null) {
   const films = filmsOf(scan);
@@ -253,11 +247,22 @@ function notesOn(scan: ScannedProject, media: ProjectMedia, notes: ReviewNote[],
     const from = films.find((film) => film.path === note.export);
     const source = from && originOf(scan, from);
     if (note.export === media.path || source === origin) return [{ note, carried: false, at: { at_s: note.at_s, same_take: true } }];
-    if (!newest || note.accepted || (source && films.indexOf(source) < films.indexOf(origin))) return [];
+    if (note.accepted) {
+      if (!note.accepted_on?.some((film) => film === media.path || film === origin.path)) return [];
+    } else if (!newest || (source && films.indexOf(source) < films.indexOf(origin))) return [];
     const found = note.item ? findMoment(note.item, items) : null;
-    if (!found && sceneIdsOf(origin)) return [];
+    if (!found && sceneIdOf(origin)) return [];
     return [{ note, carried: true, at: found && { at_s: found.at_s, same_take: found.same_take } }];
   });
+}
+
+/** Accept a note on every film that shows it now, so it stays there and no later one takes it; or take that back. */
+function setAccepted(scan: ScannedProject, note: ReviewNote, accepted: boolean) {
+  if (note.accepted === accepted) return;
+  const showing = accepted ? filmsOf(scan).filter((film) => film.path !== note.export && notesOn(scan, film, [note], null).length) : [];
+  note.accepted = accepted;
+  if (showing.length) note.accepted_on = showing.map((film) => film.path);
+  else delete note.accepted_on;
 }
 
 /** What of the cut plays at a time in a draft, and where that is in the cut now. */
@@ -266,51 +271,6 @@ export async function exportMoment(root: string, input: { export: string; at_s: 
   const timeline = await resolveCut(root, undefined, { scan });
   const { moment, approximate } = momentOf(scan, input.export, input.at_s, timeline);
   return { export: input.export, at_s: input.at_s, item: moment, cut: moment ? nowInCut(moment, timeline) : null, approximate };
-}
-
-/** The project's review notes, as written. */
-export async function readNotes(root: string): Promise<ReviewNote[]> {
-  let text: string;
-  try {
-    text = readTextSync(await resolveNewProjectPath(root, REVIEW_NOTES_FILE));
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
-    throw error;
-  }
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(text.replace(/^﻿/, ""));
-  } catch {
-    throw refused(`${REVIEW_NOTES_FILE} is not valid JSON.`);
-  }
-  const checked = reviewNotesSchema.safeParse(parsed);
-  if (!checked.success)
-    throw refused(`${REVIEW_NOTES_FILE}: ${checked.error.issues[0].path.join(".") || "file"} ${checked.error.issues[0].message}`);
-  return checked.data.notes;
-}
-
-/*
-  Each change reads the file, changes one note and writes it whole. Two requests
-  in flight together would both read the old file, so they go one at a time per
-  project; Valryn is one server process.
-*/
-const queues = new Map<string, Promise<unknown>>();
-async function changeNotes<T>(root: string, projectId: string, change: (notes: ReviewNote[]) => Promise<T> | T): Promise<T> {
-  const before = queues.get(root) ?? Promise.resolve();
-  const work = before
-    .catch(() => undefined)
-    .then(async () => {
-      const notes = await readNotes(root);
-      const result = await change(notes);
-      editProject(projectId).writeJson(REVIEW_NOTES_FILE, { notes } as Record<string, unknown>);
-      return result;
-    });
-  queues.set(root, work);
-  try {
-    return await work;
-  } finally {
-    if (queues.get(root) === work) queues.delete(root);
-  }
 }
 
 /** How near two notes with the same words are one note written twice. */
@@ -349,27 +309,42 @@ export async function addReviewNote(root: string, projectId: string, input: { ex
 export async function updateReviewNote(
   root: string,
   projectId: string,
-  input: { note_id: string; text?: string; done?: boolean; accepted?: boolean; reply?: string | null; follow_up?: string },
+  input: {
+    note_id: string;
+    text?: string;
+    done?: boolean;
+    accepted?: boolean;
+    reply?: string | null;
+    follow_up?: string;
+    follow_ups?: Array<{ at: string; text: string }>;
+  },
 ) {
   if (input.follow_up !== undefined && (input.done || input.accepted || input.reply))
     throw refused("follow_up sends the note back, so it takes no done, accepted or reply.");
   if (input.accepted && input.done === false) throw refused("A note that is not done cannot be accepted.");
+  const scan = input.accepted === undefined ? null : await scanProject(root);
   return changeNotes(root, projectId, (notes) => {
     const note = notes.find((entry) => entry.id === input.note_id);
     if (!note) throw notFound("No review note with that id. list_review_notes names them.");
     if (input.text !== undefined) note.text = input.text.trim();
+    for (const { at, text } of input.follow_ups ?? []) {
+      const sent = note.follow_ups?.find((entry) => entry.at === at);
+      if (!sent) throw notFound(`This note has no follow-up sent at ${at}. Nothing was changed.`);
+      sent.text = text.trim();
+    }
     const setDone = (done: boolean) => {
       if (done && !note.done) note.done_at = new Date().toISOString();
       if (!done) {
         delete note.done_at;
         note.accepted = false;
+        delete note.accepted_on;
       }
       note.done = done;
     };
     if (input.done !== undefined) setDone(input.done);
     if (input.accepted !== undefined) {
       if (input.accepted) setDone(true);
-      note.accepted = input.accepted;
+      setAccepted(scan!, note, input.accepted);
     }
     if (input.follow_up !== undefined) {
       const sent = { text: input.follow_up.trim(), at: new Date().toISOString(), ...(note.reply ? { reply: note.reply } : {}) };
@@ -385,6 +360,7 @@ export async function updateReviewNote(
 
 /** Accept several fixes at once, or take that back (each is then fixed, not checked, again): all of them, or none when one is gone. */
 export async function acceptReviewNotes(root: string, projectId: string, ids: string[], accepted: boolean) {
+  const scan = await scanProject(root);
   return changeNotes(root, projectId, (notes) => {
     const chosen = [...new Set(ids)].map((id) => {
       const note = notes.find((entry) => entry.id === id);
@@ -392,7 +368,7 @@ export async function acceptReviewNotes(root: string, projectId: string, ids: st
       if (!note.done) throw conflict(`Review note ${id} is open, not fixed. Nothing was changed.`);
       return note;
     });
-    for (const note of chosen) note.accepted = accepted;
+    for (const note of chosen) setAccepted(scan, note, accepted);
     return { notes: chosen };
   });
 }

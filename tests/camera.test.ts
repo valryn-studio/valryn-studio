@@ -274,10 +274,8 @@ test("a finish lands on its own items' frames only, under the layers, never on a
   expect(await spread(file, 0.5, WHITE)).toBeLessThan(1);
   const sidecar = JSON.parse(await readFile(join(root, film.sidecar_path), "utf8"));
   expect(sidecar.settings.item_cameras).toEqual([{ preset: "16mm", strength: 1 }, null, null]);
-  // Without an upscale the film is joined from scene renders, which each draw their own items' finish between the picture and the layers.
-  expect(film.scene_renders?.length).toBeGreaterThan(0);
-  const scene = JSON.parse(await readFile(join(root, film.scene_renders![0].path.replace(/\.mp4$/, ".json")), "utf8"));
-  expect(scene.settings.stages).toEqual(["picture", "camera", "layers"]);
+  // The finish is drawn between the picture and the layers.
+  expect(sidecar.settings.stages).toEqual(["picture", "camera", "layers"]);
 }, 120_000);
 
 test("the camera tiles are one frame plain and through every finish", async () => {

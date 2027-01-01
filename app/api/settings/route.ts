@@ -9,6 +9,7 @@ import { API_ORIGIN } from "@/src/server/project-fs/scaffold";
 /** Keys the UI is allowed to write. Anything else is app-managed. */
 const WRITABLE_KEYS = new Set([
   "dispatch_strict_order",
+  "auto_check_updates",
   // Modal credentials, entered by hand when the CLI config is not present.
   // Sign-in through the CLI is POST /api/compute/modal/authenticate.
   "modal_workspace",

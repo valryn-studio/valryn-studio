@@ -561,8 +561,8 @@ export default function ProjectsPage() {
                     onClick={() => setEditAspectRatio(ratio)}
                     className={`py-2 rounded-block text-xs font-mono border transition-all ${
                       editAspectRatio === ratio
-                        ? "bg-accent text-bg border-accent font-medium shadow-sm"
-                        : "bg-surface-2 text-ink-dim border-hairline hover:border-ink-faint"
+                        ? "bg-surface-2 text-ink border-ink-faint font-medium"
+                        : "text-ink-dim border-hairline hover:text-ink"
                     }`}
                   >
                     {ratio}
@@ -582,8 +582,8 @@ export default function ProjectsPage() {
                     onClick={() => setEditVideoQuality(tier)}
                     className={`py-2 rounded-block text-xs font-mono border transition-all ${
                       editVideoQuality === tier
-                        ? "bg-accent text-bg border-accent font-medium shadow-sm"
-                        : "bg-surface-2 text-ink-dim border-hairline hover:border-ink-faint"
+                        ? "bg-surface-2 text-ink border-ink-faint font-medium"
+                        : "text-ink-dim border-hairline hover:text-ink"
                     }`}
                   >
                     {tier}
@@ -603,8 +603,8 @@ export default function ProjectsPage() {
                     onClick={() => setEditImageQuality(tier)}
                     className={`py-2 rounded-block text-xs font-mono border transition-all ${
                       editImageQuality === tier
-                        ? "bg-accent text-bg border-accent font-medium shadow-sm"
-                        : "bg-surface-2 text-ink-dim border-hairline hover:border-ink-faint"
+                        ? "bg-surface-2 text-ink border-ink-faint font-medium"
+                        : "text-ink-dim border-hairline hover:text-ink"
                     }`}
                   >
                     {tier}

@@ -63,36 +63,6 @@ async function fixture() {
   return { root, projectId, sceneId, shotId };
 }
 
-test("generateContactSheet produces valid JPEG strip from frame buffers", async () => {
-  // Create two simple test PNG files
-  const img1 = await sharp({
-    create: { width: 320, height: 180, channels: 3, background: { r: 255, g: 0, b: 0 } },
-  })
-    .png()
-    .toBuffer();
-  const img2 = await sharp({
-    create: { width: 320, height: 180, channels: 3, background: { r: 0, g: 255, b: 0 } },
-  })
-    .png()
-    .toBuffer();
-
-  // Test composite strip generation logic using sharp directly
-  const combined = await sharp({
-    create: { width: 640, height: 180, channels: 3, background: { r: 0, g: 0, b: 0 } },
-  })
-    .composite([
-      { input: img1, left: 0, top: 0 },
-      { input: img2, left: 320, top: 0 },
-    ])
-    .jpeg()
-    .toBuffer();
-
-  const meta = await sharp(combined).metadata();
-  expect(meta.format).toBe("jpeg");
-  expect(meta.width).toBe(640);
-  expect(meta.height).toBe(180);
-});
-
 test("assembleProjectFilm reports missing shots when allow_partial is false", async () => {
   const { root, shotId } = await fixture();
   const result = await assembleProjectFilm(root, { allow_partial: false });

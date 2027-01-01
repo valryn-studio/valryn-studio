@@ -23,7 +23,7 @@ import { updateProject } from "../../db/accessors/projects";
 import { validateProject } from "../../project-fs/validate";
 import { cleanVersions, effectsVersions, readCut, resolveCut, subtitlePaths } from "../../project-fs/cut";
 import { findTake } from "../../project-fs/assembly/plan";
-import { exportCompanions, supersededExports } from "../../project-fs/export-series";
+import { exportCompanions, supersededExports, unacceptedNoteExports } from "../../project-fs/export-series";
 import { conflict, notFound, refused } from "../../errors";
 import { reviewPassed } from "../../../media/review";
 
@@ -777,7 +777,10 @@ export async function listMedia(
   const owner = options.owner;
   // Unused: not selected and named by nothing in the project. Of the exports, only renders a newer render of the same film replaces.
   const used = options.unused ? await usedPaths(root, scan) : null;
-  const superseded = new Set(used ? supersededExports(scan).map((media) => media.path) : []);
+  const unaccepted = used ? await unacceptedNoteExports(root) : null;
+  const superseded = new Set(
+    used && unaccepted !== null ? supersededExports(scan, 1, undefined, unaccepted).map((media) => media.path) : [],
+  );
   if (used) for (const entry of walkSources(used, rows, sources).keys()) used.add(entry);
   // A scene owns its shots' media too, so one scene id covers the whole scene.
   const sceneShots = new Set(scan.scenes.find((scene) => scene.data.id === owner)?.shots.map((shot) => shot.data.id) ?? []);

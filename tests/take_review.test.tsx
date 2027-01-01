@@ -136,11 +136,11 @@ describe("lightbox history branches", () => {
   });
 
   it("opens a long history on the version being shown, in the panel and the header strip", () => {
-    // jsdom has no layout, so the scroll itself is unobservable: assert which elements were asked to come into view.
+    // The test DOM has no layout, so the scroll itself is unobservable: assert which elements were asked to come into view.
     const scrolled: Element[] = [];
-    Element.prototype.scrollIntoView = function (this: Element) {
+    const scroll = vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(function (this: Element) {
       scrolled.push(this);
-    };
+    });
     try {
       const history = Array.from({ length: 20 }, (_, i) => ({
         id: `v${i + 1}`,
@@ -155,7 +155,7 @@ describe("lightbox history branches", () => {
       expect(targets).toHaveLength(2);
       expect(targets.every((el) => el.textContent?.includes("18") || el.getAttribute("title")?.includes("Take 18"))).toBe(true);
     } finally {
-      delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView;
+      scroll.mockRestore();
     }
   });
 });

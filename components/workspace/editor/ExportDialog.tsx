@@ -3,7 +3,7 @@
 import React, { useEffect, useState } from "react";
 import { Dialog } from "../../ui/Dialog";
 import { IntegerInput } from "../../ui/IntegerInput";
-import { Segmented } from "../create-bar/Segmented";
+import { Tabs } from "../../ui/Tabs";
 import { callOp } from "../../ui/ops";
 import { useT } from "@/src/i18n";
 import { DETAIL_OPTIONS, UPSCALER_OPTIONS, type DetailChoice, type UpscalerChoice } from "../../ui/upscalers";
@@ -158,8 +158,9 @@ export function ExportDialog({
       <div className="space-y-4 rounded-block border border-hairline bg-surface-1 p-6 shadow-2xl">
         <h3 className="text-base text-ink">{t("export.title")}</h3>
         <Field label={t("export.format")}>
-          <Segmented
-            options={formats}
+          <Tabs
+            fill
+            tabs={formats}
             value={format}
             onChange={(value) => {
               setFormat(value as ExportFormat);
@@ -168,7 +169,7 @@ export function ExportDialog({
           />
         </Field>
         <Field label={t("export.resolution")}>
-          <Segmented options={sizes} value={size} onChange={(value) => setSize(value as ExportSize)} />
+          <Tabs fill tabs={sizes} value={size} onChange={(value) => setSize(value as ExportSize)} />
           {targetsError !== null && (
             <p role="alert" className="pt-1 text-2xs text-fail">
               {t("export.sizesFailed", { reason: targetsError })}
@@ -182,7 +183,7 @@ export function ExportDialog({
                 aria-label={t("export.language")}
                 value={version}
                 onChange={(event) => setPicked(event.target.value)}
-                className="rounded-md border border-hairline bg-surface-2 px-2 py-1 text-xs text-ink"
+                className="rounded-full border border-hairline bg-surface-2 px-2.5 py-1 text-xs text-ink"
               >
                 {versions.map((option) => (
                   <option key={option.value} value={option.value}>
@@ -200,7 +201,7 @@ export function ExportDialog({
                 aria-label={t("export.shareTarget")}
                 value={preset}
                 onChange={(event) => setPreset(event.target.value)}
-                className="rounded-md border border-hairline bg-surface-2 px-2 py-1 text-xs text-ink"
+                className="rounded-full border border-hairline bg-surface-2 px-2.5 py-1 text-xs text-ink"
               >
                 {SHARE_OPTIONS.map((option) => (
                   <option
@@ -241,7 +242,7 @@ export function ExportDialog({
                   aria-label={t("upscale.upscaler")}
                   value={upscaler}
                   onChange={(event) => setUpscaler(event.target.value as UpscalerChoice)}
-                  className="rounded-md border border-hairline bg-surface-2 px-2 py-1 text-xs text-ink"
+                  className="rounded-full border border-hairline bg-surface-2 px-2.5 py-1 text-xs text-ink"
                 >
                   {UPSCALER_OPTIONS.map((option) => (
                     <option key={option.value} value={option.value}>
@@ -257,7 +258,7 @@ export function ExportDialog({
                   aria-label={t("upscale.detail")}
                   value={detail}
                   onChange={(event) => setDetail(event.target.value as DetailChoice)}
-                  className="rounded-md border border-hairline bg-surface-2 px-2 py-1 text-xs text-ink"
+                  className="rounded-full border border-hairline bg-surface-2 px-2.5 py-1 text-xs text-ink"
                 >
                   {DETAIL_OPTIONS.map((option) => (
                     <option key={option.value} value={option.value}>

@@ -15,7 +15,6 @@ import { MediaCard } from "../components/ui/MediaCard";
 import { clearDraft, draftKey } from "../components/workspace/prompt-drafts";
 import { getDb } from "../src/server/db/connection";
 import { migrate } from "../src/server/db/migrate";
-import * as settingsAccessor from "../src/server/db/accessors/settings";
 import { getRememberedProvider, listProviders } from "../src/server/providers/routing";
 
 vi.mock("next/navigation", () => ({
@@ -732,12 +731,11 @@ describe("model manifest defaults", () => {
     const db = getDb(":memory:");
     try {
       migrate(db);
-      const setSettingSpy = vi.spyOn(settingsAccessor, "setSetting");
-      // Read settings through getter and resolver
-      getRememberedProvider(db);
-      listProviders(db);
-      expect(setSettingSpy).not.toHaveBeenCalled();
-      setSettingSpy.mockRestore();
+      // SQLite itself refuses any write from here on, whichever function makes it.
+      db.pragma("query_only = ON");
+      expect(() => db.prepare("INSERT INTO settings (key, value) VALUES ('x', 'y')").run()).toThrow(/readonly/);
+      expect(() => getRememberedProvider(db)).not.toThrow();
+      expect(() => listProviders(db)).not.toThrow();
     } finally {
       db.close();
     }

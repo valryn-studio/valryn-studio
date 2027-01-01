@@ -271,7 +271,7 @@ test("Isolate voice separates the voice the first time and then plays it, with t
   act(() => {
     window.dispatchEvent(new PointerEvent("pointerup", { clientX: 2 }));
   });
-  fireEvent.click(screen.getByRole("tab", { name: "Audio" }));
+  fireEvent.click(within(screen.getByRole("group", { name: "Inspector" })).getByRole("button", { name: "Audio" }));
   // The job's answer moves the cut on; the voice is chosen on the cut as read after it.
   readBase = "base-3";
   fireEvent.click(screen.getByRole("switch", { name: /Isolate voice/ }));
@@ -333,7 +333,11 @@ test("a take's sound is its own clip on the Sound track: clicking it selects the
   await openEditor();
   fireEvent.pointerDown(screen.getByRole("button", { name: "Sound of Shot 2" }), { clientX: 12, button: 0 });
   // A click on its sound opens the shot's Audio tab.
-  expect(screen.getByRole("tab", { name: "Audio" }).getAttribute("aria-selected")).toBe("true");
+  expect(
+    within(screen.getByRole("group", { name: "Inspector" }))
+      .getByRole("button", { name: "Audio" })
+      .getAttribute("aria-pressed"),
+  ).toBe("true");
   fireEvent.click(await screen.findByRole("button", { name: "Separate audio" }));
   await waitFor(() => expect(edits()).toEqual([{ op: "separate_audio", input: { item_ids: [ITEM_B], base: "base-1" } }]));
 });
@@ -415,7 +419,7 @@ test("a camera finish is chosen for the film by tile, and a clip takes the film'
   act(() => {
     window.dispatchEvent(new PointerEvent("pointerup", { clientX: 2 }));
   });
-  fireEvent.click(screen.getByRole("tab", { name: "Color" }));
+  fireEvent.click(within(screen.getByRole("group", { name: "Inspector" })).getByRole("button", { name: "Color" }));
   const own = screen.getByRole("combobox", { name: "Camera for this clip" });
   fireEvent.change(own, { target: { value: "none" } });
   await waitFor(() => expect(edits()[1]).toMatchObject({ op: "set_camera", input: { item_ids: [ITEM_A], camera: { preset: null } } }));
@@ -604,8 +608,8 @@ test("Assembly opens on the newest film, and a listing that comes back never mov
   expect(screen.getByRole("button", { name: "Edit cut" }).getAttribute("aria-pressed")).toBe("true");
 });
 
-test("with only scene renders Assembly opens on the cut, and Review opened by hand stays open", async () => {
-  films = [film("exports/scenes/scene-01.mp4", [{ id: "scene-1", number: 1, name: "Opening" }])];
+test("with only renders of one scene Assembly opens on the cut, and Review opened by hand stays open", async () => {
+  films = [film("exports/scene-01.mp4", [{ id: "scene-1", number: 1, name: "Opening" }])];
   await openEditor();
   fireEvent.click(screen.getByRole("button", { name: "Review" }));
   await screen.findByText("No exports yet. Exported films appear here.");
@@ -641,11 +645,11 @@ test("the last render is let go under Review, and read again once its film is de
   await screen.findByText("Films (1)");
   fireEvent.click(screen.getByRole("button", { name: "Edit cut" }));
   fireEvent.click(await screen.findByRole("button", { name: "Last render" }));
-  await waitFor(() => expect(document.querySelectorAll("video[controls]").length).toBe(1));
+  await waitFor(() => expect(screen.queryAllByRole("button", { name: "Full screen" }).length).toBe(1));
   fireEvent.click(screen.getByRole("button", { name: "Review" }));
   await screen.findByText("Films (1)");
   // Only the film in Review is open.
-  expect(document.querySelectorAll("video[controls]").length).toBe(1);
+  expect(screen.queryAllByRole("button", { name: "Full screen" }).length).toBe(1);
 
   const answer = global.fetch;
   global.fetch = vi.fn(async (url: any, init?: any) => {
@@ -659,5 +663,5 @@ test("the last render is let go under Review, and read again once its film is de
   fireEvent.click(screen.getByRole("button", { name: "Delete (1)" }));
   await screen.findByText("No exports yet. Exported films appear here.");
   fireEvent.click(screen.getByRole("button", { name: "Edit cut" }));
-  await waitFor(() => expect(document.querySelectorAll("video[controls]").length).toBe(0));
+  await waitFor(() => expect(screen.queryAllByRole("button", { name: "Full screen" }).length).toBe(0));
 });

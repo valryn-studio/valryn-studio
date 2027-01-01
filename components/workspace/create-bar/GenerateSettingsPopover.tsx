@@ -1,6 +1,6 @@
 import React from "react";
 import { ASPECT_RATIOS, IMAGE_QUALITIES, MAX_DURATION_S, MIN_DURATION_S } from "@/src/media/dims";
-import { Segmented } from "./Segmented";
+import { Tabs } from "../../ui/Tabs";
 import { useT } from "@/src/i18n";
 
 export type BatchCount = 1 | 2 | 3 | 4;
@@ -65,8 +65,9 @@ export function GenerateSettingsPopover({
         <>
           <div className="space-y-1">
             <span className="text-2xs text-ink-dim">{t("createBar.resolution")}</span>
-            <Segmented
-              options={falImageTiers ?? IMAGE_QUALITIES.map((q) => ({ value: q, label: qualityLabel(q) }))}
+            <Tabs
+              fill
+              tabs={falImageTiers ?? IMAGE_QUALITIES.map((q) => ({ value: q, label: qualityLabel(q) }))}
               value={falImageResolution}
               onChange={(val) => onFalImageResolutionChange(val as "1080p" | "2K")}
             />
@@ -74,8 +75,9 @@ export function GenerateSettingsPopover({
           {!falImageTiers && (
             <div className="space-y-1">
               <span className="text-2xs text-ink-dim">{t("createBar.quality")}</span>
-              <Segmented
-                options={[
+              <Tabs
+                fill
+                tabs={[
                   { value: "low", label: t("quality.low") },
                   { value: "medium", label: t("quality.medium") },
                   { value: "high", label: t("quality.high") },
@@ -89,8 +91,9 @@ export function GenerateSettingsPopover({
       )}
 
       {/* Aspect Ratio */}
-      <Segmented
-        options={ASPECT_RATIOS.map((r) => ({
+      <Tabs
+        fill
+        tabs={ASPECT_RATIOS.map((r) => ({
           value: r,
           label: (
             <span className="flex items-center justify-center gap-1.5">
@@ -105,11 +108,12 @@ export function GenerateSettingsPopover({
 
       {/* Video tiers on every provider; Local/Modal image tiers (FAL's are above). */}
       {isVideoMode ? (
-        <Segmented options={videoQualities} value={qualityValue} onChange={onQualityChange} />
+        <Tabs fill tabs={videoQualities} value={qualityValue} onChange={onQualityChange} />
       ) : (
         !isFal && (
-          <Segmented
-            options={IMAGE_QUALITIES.map((q) => ({ value: q, label: qualityLabel(q) }))}
+          <Tabs
+            fill
+            tabs={IMAGE_QUALITIES.map((q) => ({ value: q, label: qualityLabel(q) }))}
             value={qualityValue}
             onChange={onQualityChange}
           />
@@ -139,8 +143,9 @@ export function GenerateSettingsPopover({
       )}
 
       {/* Batch Multiplier (x1–x4) */}
-      <Segmented
-        options={[
+      <Tabs
+        fill
+        tabs={[
           { value: "1", label: "x1" },
           { value: "2", label: "x2" },
           { value: "3", label: "x3" },

@@ -333,7 +333,6 @@ export type AssembleRequest =
       delivery?: DeliveryTarget;
       language?: string;
       versions?: "separate" | "tracks";
-      scenes?: string[];
     }
   | { mode: "edit"; options: Record<string, unknown> };
 

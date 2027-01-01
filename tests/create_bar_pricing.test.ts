@@ -105,6 +105,20 @@ describe("createBarPrices", () => {
     expect(createBarPrices({ ...base, provider: "fal", videoWorkflow: other }, null, null).generatePrice).toBe("Pick 720p / 1080p");
   });
 
+  it("adds the images a FAL plugin bills past those it includes, for references only", () => {
+    const plugin = {
+      id: "p",
+      name: "P",
+      runtime: "fal" as const,
+      resolutions: { "480p": "480P" },
+      per_second_usd: { "480p": 0, "480P": 0.05 },
+      extra_images: { included: 5, usd: 0.08 },
+    };
+    const bar = { ...base, provider: "fal" as const, batchCount: 1 as const, videoWorkflow: plugin, attachedReferences: 7 };
+    expect(createBarPrices({ ...bar, generatorKind: "references" }, null, null).generatePrice).toBe("~$0.41");
+    expect(createBarPrices(bar, null, null).generatePrice).toBe("~$0.25");
+  });
+
   it("prices a FAL still plugin at its own rate for the tier it sends, as a floor, never at GPT Image's", () => {
     const plugin = {
       id: "p",

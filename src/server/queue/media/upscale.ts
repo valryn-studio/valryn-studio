@@ -4,7 +4,8 @@ import crypto from "node:crypto";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { probeVideoAsync } from "../../media/probe";
-import { resolveUpscaleDimensions, UPSCALE_TARGETS, type UpscaleTarget } from "../../../media/dims";
+import { streamLength } from "../../project-fs/assembly/ffmpeg";
+import { resolveClipUpscaleDimensions, resolveUpscaleDimensions, UPSCALE_TARGETS, type UpscaleTarget } from "../../../media/dims";
 import { buildRtxVsrGraph, rtxVsrSize } from "../../comfy/graphs/rtx_vsr";
 import { buildSeedVR2Graph, detailPadding } from "../../comfy/graphs/seedvr2";
 import { storedFolderMediaPath } from "../../media/paths";
@@ -447,15 +448,17 @@ export function leadInFrames(segments: Segment[], index: number, cuts: number[] 
   return Math.min(LEAD_IN_FRAMES, before.to - before.from);
 }
 
-/** Upscale a video segment by segment, resuming from its kept segments; returns the silent upscaled picture. */
+/** Upscale a video segment by segment, resuming from its kept segments; returns the silent upscaled picture and its length. */
 export async function upscaleVideo(
   hooks: MediaJobHooks,
   options: UpscaleOptions & { onFolder?: (relative: string) => void },
   work: string,
-): Promise<string> {
+): Promise<UpscaledPicture> {
   const probe = await probeVideoAsync(options.source);
   const fps = probe.fps || 24;
-  const frames = options.frames ?? Math.round((probe.duration_s ?? 0) * fps);
+  // The picture's own length: the file is as long as its sound when that runs past the picture. WebM states none per stream.
+  const pictureS = await streamLength(options.source, "v:0");
+  const frames = options.frames ?? Math.round((pictureS || probe.duration_s || 0) * fps);
   if (!(frames > 0)) throw new Error("The video has no frames to upscale.");
   if (!probe.width || !probe.height) throw new Error("The video has no picture size to upscale from.");
   const sourceFrame = { width: probe.width, height: probe.height };
@@ -487,7 +490,9 @@ export async function upscaleVideo(
       const actual = await videoFrameCount(partial);
       if (actual !== count) {
         await fs.promises.rm(partial, { force: true });
-        throw new Error(`Upscale segment ${name} came out ${actual ?? 0} frames long, not the planned ${count}.`);
+        throw new Error(
+          `Upscale segment ${name} of ${path.basename(options.source)} came out ${actual ?? 0} frames long, not the planned ${count}.`,
+        );
       }
       await fs.promises.rename(partial, done);
       await fs.promises.rm(input, { force: true });
@@ -500,7 +505,32 @@ export async function upscaleVideo(
   await fs.promises.writeFile(list, outputs.map((file) => `file '${file.replaceAll("\\", "/").replaceAll("'", "'\\''")}'`).join("\n"));
   const joined = path.join(work, "upscaled.mp4");
   await runTool(hooks, ffmpegPath(), ["-v", "error", "-y", "-f", "concat", "-safe", "0", "-i", list, "-c", "copy", joined]);
-  return joined;
+  return { file: joined, frames, fps };
+}
+
+interface UpscaledPicture {
+  file: string;
+  frames: number;
+  fps: number;
+}
+
+/**
+ * Lay the source's own sound, untouched, under its upscaled picture. The
+ * picture sets the length: a take's sound may end before it or run past it.
+ * Refused when a frame is missing, before the finished segments are cleared.
+ */
+export async function addSourceSound(hooks: MediaJobHooks, picture: UpscaledPicture, source: string, output: string): Promise<void> {
+  await runTool(hooks, ffmpegPath(), [
+    ...["-v", "error", "-y", "-i", picture.file, "-i", source],
+    ...["-map", "0:v:0", "-map", "1:a?", "-c", "copy"],
+    ...["-t", String(picture.frames / picture.fps), "-movflags", "+faststart", output],
+  ]);
+  const actual = await videoFrameCount(output);
+  if (actual !== picture.frames) {
+    throw new Error(
+      `The upscale of ${path.basename(source)} came out ${actual ?? 0} frames long, not the planned ${picture.frames}. Its finished segments are kept: queue it again.`,
+    );
+  }
 }
 
 /** What the job is called in the resume folder: the source's identity and every setting that changes the result. */
@@ -579,6 +609,7 @@ export const videoUpscale: MediaJobHandler = {
             explicitDetail,
             sourceHash: hash,
             fit,
+            frame,
           });
           if (existingChild) {
             const childAbs = await resolveProjectPath(root, existingChild.path).catch(() => null);
@@ -623,25 +654,7 @@ export const videoUpscale: MediaJobHandler = {
               stageWork,
             );
             const output = path.join(stageWork, `${crypto.randomUUID()}.mp4`);
-            await runTool(hooks, ffmpegPath(), [
-              "-v",
-              "error",
-              "-y",
-              "-i",
-              upscaled,
-              "-i",
-              source,
-              "-map",
-              "0:v:0",
-              "-map",
-              "1:a?",
-              "-c",
-              "copy",
-              "-shortest",
-              "-movflags",
-              "+faststart",
-              output,
-            ]);
+            await addSourceSound(hooks, upscaled, source, output);
             hooks.assertLive();
             const shotSource = /^scenes\/[^/]+\/shots\/[^/]+\/takes\//.test(takePath);
             const landed = landFolderMedia(root, besideSource(root, takePath, shotSource ? "takes" : "videos", "take"), output, {
@@ -665,9 +678,7 @@ export const videoUpscale: MediaJobHandler = {
         },
       };
       const which = { language: params.language, versions: params.versions };
-      const film = params.zip
-        ? await exportCutStems(root, upscaleOpt, which, frame)
-        : await assembleCut(root, upscaleOpt, which, undefined, frame);
+      const film = params.zip ? await exportCutStems(root, upscaleOpt, which, frame) : await assembleCut(root, upscaleOpt, which, frame);
       if (usedFolders.size) await clearSupersededFilms(root, usedFolders);
       const result: Record<string, unknown> = {
         path: film.path,
@@ -692,14 +703,33 @@ export const videoUpscale: MediaJobHandler = {
     if (isUpscaledMedia(sourceMedia)) throw new Error(`${params.source} is already an upscale. Upscale its original source instead.`);
     const source = await resolveProjectPath(root, params.source);
     const probe = await probeVideoAsync(source);
+    if (!probe.width || !probe.height) throw new Error("The video has no picture size to upscale from.");
+    const clipFrame = resolveClipUpscaleDimensions({ width: probe.width, height: probe.height }, target);
+    const clipSettings = {
+      target,
+      upscaler,
+      detail,
+      provider: params.routing.provider,
+      width: clipFrame.width,
+      height: clipFrame.height,
+      fit: "source" as const,
+    };
+    const clipKeySettings = {
+      target,
+      upscaler,
+      detail: detail === SEEDVR2_MODEL ? true : detail,
+      provider: params.routing.provider,
+      width: clipFrame.width,
+      height: clipFrame.height,
+    };
     const sourceHash = await hashFileAsync(source);
     return inStaging(async (work) => {
-      const key = resumeKey(params.source, await fs.promises.stat(source), keySettings);
+      const key = resumeKey(params.source, await fs.promises.stat(source), clipKeySettings);
       const upscaled = await upscaleVideo(
         hooks,
         {
           source,
-          frame,
+          frame: clipFrame,
           target,
           upscaler,
           detail,
@@ -712,25 +742,7 @@ export const videoUpscale: MediaJobHandler = {
       );
       // The source's own sound, copied back untouched.
       const output = path.join(work, `${crypto.randomUUID()}.mp4`);
-      await runTool(hooks, ffmpegPath(), [
-        "-v",
-        "error",
-        "-y",
-        "-i",
-        upscaled,
-        "-i",
-        source,
-        "-map",
-        "0:v:0",
-        "-map",
-        "1:a?",
-        "-c",
-        "copy",
-        "-shortest",
-        "-movflags",
-        "+faststart",
-        output,
-      ]);
+      await addSourceSound(hooks, upscaled, source, output);
       hooks.assertLive();
       const shotSource = /^scenes\/[^/]+\/shots\/[^/]+\/takes\//.test(params.source);
       const landed = landFolderMedia(root, besideSource(root, params.source, shotSource ? "takes" : "videos", "take"), output, {
@@ -741,9 +753,9 @@ export const videoUpscale: MediaJobHandler = {
         parent: params.source,
         prompt_mode: "upscale",
         has_audio: probe.has_audio,
-        prompt: `Upscaled ${params.source} to ${frame.width}x${frame.height} with ${UPSCALER_NAMES[upscaler]}${detail === STARLIGHT_MODEL ? " after Topaz Starlight 2.6 detail" : detail === SEEDVR2_MODEL ? " after SeedVR2 7B detail" : ""}`,
+        prompt: `Upscaled ${params.source} to ${clipFrame.width}x${clipFrame.height} with ${UPSCALER_NAMES[upscaler]}${detail === STARLIGHT_MODEL ? " after Topaz Starlight 2.6 detail" : detail === SEEDVR2_MODEL ? " after SeedVR2 7B detail" : ""}`,
         settings: {
-          ...settings,
+          ...clipSettings,
           duration_s: probe.duration_s ?? null,
           source: params.source,
           ...(sourceHash ? { source_sha256: sourceHash } : {}),
@@ -752,7 +764,7 @@ export const videoUpscale: MediaJobHandler = {
       });
       // The upscaled video and its sidecar exist, and the same video is never upscaled again at this target.
       if (folder) await clearResumeFolder(root, folder);
-      return { output_path: landed.path, result: { path: landed.path, resolution: `${frame.width}x${frame.height}` } };
+      return { output_path: landed.path, result: { path: landed.path, resolution: `${clipFrame.width}x${clipFrame.height}` } };
     });
   },
   async recover() {

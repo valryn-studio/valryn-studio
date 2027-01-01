@@ -175,7 +175,14 @@ export interface Timeline {
   cues: TimelineCue[];
   layers: TimelineLayer[];
   missing_shots: Array<{ shot_id: string; label: string }>;
-  issues: Array<{ cue_id?: string; clip_id?: string; item_id?: string; message: string }>;
+  issues: Array<{
+    cue_id?: string;
+    clip_id?: string;
+    item_id?: string;
+    message: string;
+    /** The update_cue that ends a cut-off voice in a pause. */
+    fix?: { cue_id: string; duration_s: number };
+  }>;
   mix: {
     lufs: number;
     profile: string | null;

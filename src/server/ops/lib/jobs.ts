@@ -4,6 +4,7 @@ import { notFound, refused } from "../../errors";
 import { allMedia } from "../../project-fs/model";
 import { currentTake, type ScannedProject, scanProject } from "../../project-fs/scan";
 import { redactProviderMessage } from "../../providers/redact";
+import { laneOf } from "../../queue/lanes";
 import { getQueueWorker, runningQueueWorker } from "../../queue/worker";
 import { folderContext, type FolderContext } from "../generation/context";
 
@@ -70,12 +71,15 @@ function jobView(row: JobRow) {
     !stalled && row.status === "running" && elapsed !== null && (row.progress ?? 0) > 0 && (row.progress ?? 0) < 1
       ? (elapsed * (1 - row.progress!)) / row.progress!
       : null;
+  const laneState = row.status === "queued" ? runningQueueWorker()?.getLaneBackendState(laneOf(row.type, row.provider)) : null;
+  const waitingReason = laneState && !laneState.available && laneState.reason ? laneState.reason : null;
   return {
     id: row.id,
     type: row.type,
     status: row.status,
     ...(row.provider ? { provider: row.provider } : {}),
     ...(row.batch_id ? { batch_id: row.batch_id } : {}),
+    ...(waitingReason ? { waiting_reason: waitingReason } : {}),
     progress: row.status === "running" ? (row.progress ?? 0) : undefined,
     ...(stalled
       ? {

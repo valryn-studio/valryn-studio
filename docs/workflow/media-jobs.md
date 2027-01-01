@@ -16,6 +16,12 @@ Work on media a project already has. All of it is free and runs on this computer
 - Its ComfyUI nodes keep the model loaded until ComfyUI restarts, so it runs as a process of its own where it can, and all its memory goes when it exits.
 - An excerpt (`excerpt_audio`) becomes a shot's current speech by being newest; a favorite still wins.
 
+## Speech joins and clicks
+
+- Qwen3-TTS's node decodes sample and line together, 300 codes (24 s) at a time, so its first join falls at 24 s less the sample's length in every line of a voice. As shipped it lost 23 ms there; the install patches it (`patches` in `config/models.json`). RunningHub runs its own copy, unpatched, which cannot be mended from here, so every line is tested at its joins and the job reports a break, never failing for one.
+- Breeze TTS 2 vendors the same decoder without the lost samples, and decodes the line alone, so its first join is 24 s in.
+- `repair_click` writes a copy and swaps nothing: whether the repair is good is for an ear.
+
 ## Cutouts
 
 - BiRefNet to a transparent WebM beside the source. FAL bills it per compute second, so its cost is unknown. Modal is refused.

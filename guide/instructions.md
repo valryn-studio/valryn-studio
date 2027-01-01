@@ -17,7 +17,7 @@ Valryn listens at `http://127.0.0.1:3000`, on this computer only, with no token.
 
 - Make the film only with what Valryn offers: write the project files this guide describes (JSON, Markdown, motion compositions) and call ops. Never write or run your own programs, scripts or media tools on the project (FFmpeg, Python, image editors, other generators or AI services), and install nothing. Your shell is for calling the API and for downloading real photos or recordings into `.valryn/downloads/` for `import_media`; fetch web video clips with `probe_url` and `import_clip`, never a shell downloader (`archive` topic).
 - Work only in the project folder; never open, edit or run anything in the Valryn install.
-- When an op is missing or fails, or Valryn cannot do what the film needs, do not work around it: tell the user and report it with `send_feedback`.
+- When an op is missing or fails, or Valryn cannot do what the film needs, do not work around it: tell the user, log it with `send_feedback`, and for a fault worth reporting to the Valryn team offer them the **Report a problem** button in Settings or on the failed job in Jobs.
 
 ## Always
 
@@ -32,7 +32,7 @@ Valryn listens at `http://127.0.0.1:3000`, on this computer only, with no token.
 
 ## Feedback
 
-The people who build Valryn read every `send_feedback({project, kind, text, ops?})`. Be specific: what you did, what happened, what you expected. For example: `send_feedback({project, kind: "friction", text: "A two-frame snapshot_motion waited 5 minutes behind a transcribe batch.", ops: ["snapshot_motion", "transcribe"]})`. Send one:
+`send_feedback({project, kind, text, ops?})` appends a note to `data/feedback/feedback.md` on this computer only — nothing is sent over the network. For a fault worth reporting to the Valryn team, tell the user they can click **Report a problem** in Settings (or on the failed job in Jobs) to open a pre-filled GitHub issue form (with a Discord link beside it). Be specific in `send_feedback`: what you did, what happened, what you expected. Log one:
 
 - at once, when an op fails or does the wrong thing (`bug`), or you need something Valryn does not offer (`missing`, with what you would have done instead);
 - when this guide is wrong, unclear or silent (`guide`), or a task took many steps or retries (`friction`);

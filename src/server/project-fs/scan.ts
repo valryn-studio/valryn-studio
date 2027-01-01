@@ -451,11 +451,7 @@ export function scanProjectSync(root: string): ScannedProject {
   result.overlays = cut ? mediaIn(walker, walker.child(cut, "cut/overlays", "overlays"), "cut/overlays") : [];
   result.voices = mediaIn(walker, walker.child(rootListing, "voices", "voices"), "voices");
   const exportsListing = walker.child(rootListing, "exports", "exports");
-  // Scene renders live a folder down, so exports/ keeps the finished films.
-  result.exports = [
-    ...mediaIn(walker, exportsListing, "exports"),
-    ...(exportsListing ? mediaIn(walker, walker.child(exportsListing, "exports/scenes", "scenes"), "exports/scenes") : []),
-  ];
+  result.exports = mediaIn(walker, exportsListing, "exports");
   separateSharedIds(result);
   return result;
 }

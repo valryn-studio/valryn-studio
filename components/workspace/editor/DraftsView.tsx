@@ -3,7 +3,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Icon, ICON_STROKE } from "../../ui/icons";
 import { TakeCompare, COMPARE_MAX } from "../../ui/TakeCompare";
-import { FilmVideo } from "../../ui/FilmVideo";
+import { FilmPlayer } from "../../ui/FilmPlayer";
 import { callOp } from "../../ui/ops";
 import { BulkConfirmModal } from "../../ui/bulkSelection";
 import { useMediaActions } from "../../ui/useMediaActions";
@@ -19,7 +19,8 @@ import { useT } from "@/src/i18n";
   four side by side, delete the ones ticked, see which cut item a moment plays, and leave
   notes pinned to a time, which the film agent reads (list_review_notes). Notes
   not yet accepted follow the film onto its newest render, where the fixed ones
-  are checked beside the film they were written on (NoteCheck).
+  are checked beside the film they were written on (NoteCheck). An accepted one
+  stays on the film it was accepted on.
 */
 
 export interface Draft {
@@ -29,17 +30,19 @@ export interface Draft {
   duration_s: number | null;
   resolution: string | null;
   size_bytes: number;
-  /** The scenes a scene render holds; null for a whole film. */
+  /** The scene a render of one scene holds; null for a whole film. */
   scenes: Array<{ id: string; number: number; name: string }> | null;
   languages: string[];
   share_copy_of: string | null;
   subtitles: { burned: boolean; files: Array<{ language: string | null; path: string }> };
   cut_changed: boolean;
-  /** The newest render of its film, or of its scenes: the one unaccepted notes are carried onto. */
+  /** The newest render of its film, or of its scene: the one unaccepted notes are carried onto. */
   newest: boolean;
   notes: number;
   open_notes: number;
   fixed_notes: number;
+  /** Written on this very film and not accepted: what deleting it can take along. */
+  unfinished_notes: number;
 }
 export interface CutMoment {
   item_id: string;
@@ -100,9 +103,25 @@ export function vttOf(lines: Line[]): string {
 const inOrder = (notes: DraftNote[]) => notes.sort((a, b) => (a.at?.at_s ?? 1e9) - (b.at?.at_s ?? 1e9));
 /** Starts the id of a note still being saved, which cannot be changed yet. */
 const UNSAVED = "unsaved:";
+/** Stands for the note itself among its words being edited. */
+const NOTE_TEXT = "note";
 
 const BUTTON =
   "inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border border-hairline px-3 py-1 text-xs text-ink hover:bg-surface-2 disabled:opacity-40 cursor-pointer";
+const WORDS_BOX = "w-full rounded-md border border-hairline bg-surface-1 p-2 text-xs text-ink outline-none focus:border-accent";
+
+/** What update_review_note takes for the words changed on a note, or null when none were. */
+function changedWords(
+  note: DraftNote,
+  words: Record<string, string>,
+): { text?: string; follow_ups?: Array<{ at: string; text: string }> } | null {
+  const changed = (key: string, text: string) => words[key] !== undefined && words[key].trim() !== text;
+  const follow_ups = (note.follow_ups ?? [])
+    .filter((sent) => changed(sent.at, sent.text))
+    .map((sent) => ({ at: sent.at, text: words[sent.at].trim() }));
+  const text = changed(NOTE_TEXT, note.text) ? { text: words[NOTE_TEXT].trim() } : null;
+  return text || follow_ups.length ? { ...text, ...(follow_ups.length ? { follow_ups } : {}) } : null;
+}
 
 export function DraftsView({
   projectId,
@@ -123,17 +142,21 @@ export function DraftsView({
   const [chosen, setChosen] = useState<string[]>([]);
   const [comparing, setComparing] = useState(false);
   const [confirming, setConfirming] = useState(false);
+  const [withNotes, setWithNotes] = useState(false);
   const [notes, setNotes] = useState<DraftNote[]>([]);
-  const [hideAccepted, setHideAccepted] = useState(false);
+  const [hideAccepted, setHideAccepted] = useState(true);
   const [lines, setLines] = useState<Line[]>([]);
   const [subtitles, setSubtitles] = useState(true);
   const [srt, setSrt] = useState<string | null>(null);
   const [time, setTime] = useState(0);
   const [moment, setMoment] = useState<{ at: number; cut: CutMoment | null; approximate: boolean } | null>(null);
   const [writing, setWriting] = useState("");
-  const [editing, setEditing] = useState<{ id: string; text: string; sendBack: boolean } | null>(null);
+  /** Sending a fix back with new words, or changing words already written: by follow-up `at`, NOTE_TEXT for the note itself. */
+  const [editing, setEditing] = useState<
+    { id: string; sendBack: true; text: string } | { id: string; sendBack: false; words: Record<string, string> } | null
+  >(null);
   const [checking, setChecking] = useState(false);
-  /** The fixes Accept all just accepted, which leave the list: kept so one click puts them back. */
+  /** The fixes Accept all just accepted, kept so one click takes it back. */
   const [cleared, setCleared] = useState<string[]>([]);
   /** Notes removed here: a read that began before the removal never brings one back. */
   const removed = useRef(new Set<string>());
@@ -152,7 +175,7 @@ export function DraftsView({
     try {
       const read = await callOp<{ exports: Draft[] }>(projectId, "list_exports");
       if (request !== asked.current) return;
-      // A scene render is a part an export is built from, not a film to review.
+      // A render of one scene is not a film to review.
       const listed = { exports: read.exports.filter((entry) => !entry.scenes) };
       setDrafts(listed.exports);
       onListed?.(!!latestFilm(listed.exports));
@@ -280,6 +303,15 @@ export function DraftsView({
     if (open.current === film) setNotes((all) => (all.some((entry) => entry.id === note.id) ? all : inOrder([...all, note])));
     void load();
   };
+  const saveWords = async (note: DraftNote, words: Record<string, string>) => {
+    const change = changedWords(note, words);
+    if (change && !(await act("update_review_note", { note_id: note.id, ...change }))) return;
+    setEditing(null);
+    if (!change) return;
+    // Shown now: the old words, until the next read, would look like a lost edit.
+    const follow_ups = note.follow_ups?.map((sent) => ({ ...sent, ...change.follow_ups?.find((edited) => edited.at === sent.at) }));
+    setNotes((all) => all.map((entry) => (entry.id === note.id ? { ...entry, text: change.text ?? entry.text, follow_ups } : entry)));
+  };
   const acceptNote = async (note: DraftNote) => {
     setNotes((all) => all.map((entry) => (entry.id === note.id ? { ...entry, state: "accepted" } : entry)));
     if (await act("update_review_note", { note_id: note.id, accepted: true })) return;
@@ -363,6 +395,7 @@ export function DraftsView({
     );
   if (!drafts.length) return <p className="p-2 text-xs text-ink-dim">{t("drafts.none")}</p>;
 
+  const accepted = notes.filter((note) => note.state === "accepted").length;
   const shownNotes = notes.filter((note) => !hideAccepted || note.state !== "accepted");
   const pinned = shownNotes.filter((note): note is DraftNote & { at: { at_s: number } } => !!note.at);
   // A note written on this very film has no newer picture to check yet.
@@ -373,6 +406,17 @@ export function DraftsView({
   const src = (path: string) => mediaRequestUrl(`/project-media/${projectId}/${path}`);
   const length = draft?.duration_s || 0;
   const latest = latestFilm(drafts);
+  // Share copies go with their film, so what was written on them counts too.
+  const unfinished = drafts
+    .filter((entry) => chosen.includes(entry.path) || (entry.share_copy_of && chosen.includes(entry.share_copy_of)))
+    .reduce((sum, entry) => sum + entry.unfinished_notes, 0);
+  /** The older film a carried note was written on, named as the list names it; once it is gone, when the note was written. */
+  const writtenOn = (note: DraftNote) => {
+    const film = drafts.find((entry) => entry.path === note.export);
+    return t(film ? "drafts.carried" : "drafts.carriedDeleted", {
+      when: formatMediaTimestamp(film?.created_at ?? note.created_at) ?? name(note.export),
+    });
+  };
 
   const row = (entry: Draft) => {
     const made = formatMediaTimestamp(entry.created_at) ?? name(entry.path);
@@ -389,7 +433,7 @@ export function DraftsView({
           onChange={() =>
             setChosen((paths) => (paths.includes(entry.path) ? paths.filter((path) => path !== entry.path) : [...paths, entry.path]))
           }
-          className="mt-1 flex-none accent-accent"
+          className="mt-1 flex-none"
         />
         <button
           type="button"
@@ -413,7 +457,9 @@ export function DraftsView({
               {[
                 entry.share_copy_of ? t("drafts.shareCopy") : null,
                 ...entry.languages.map(languageLabel),
-                entry.notes ? t("drafts.notesCount", { open: entry.open_notes, total: entry.notes }) : null,
+                entry.open_notes
+                  ? t(entry.open_notes === 1 ? "drafts.openCount_one" : "drafts.openCount_other", { count: entry.open_notes })
+                  : null,
                 entry.newest && entry.fixed_notes ? t("drafts.toCheck", { count: entry.fixed_notes }) : null,
               ]
                 .filter(Boolean)
@@ -447,7 +493,10 @@ export function DraftsView({
           <button
             type="button"
             disabled={!compared.length}
-            onClick={() => setConfirming(true)}
+            onClick={() => {
+              setWithNotes(false);
+              setConfirming(true);
+            }}
             aria-label={t("library.deleteSelected")}
             title={t("library.deleteSelected")}
             className="rounded-full border border-hairline p-1.5 text-ink hover:bg-surface-2 hover:text-fail disabled:opacity-40 cursor-pointer"
@@ -468,12 +517,38 @@ export function DraftsView({
           <span className="min-w-0 truncate font-mono text-2xs text-ink-dim">{draft ? name(draft.path) : ""}</span>
           {draft?.cut_changed && <span className="rounded-full bg-warn-soft px-2 py-0.5 text-2xs text-warn">{t("drafts.cutChanged")}</span>}
           <div className="flex-1" />
+          {draft && (
+            <>
+              <a href={`${src(draft.path)}?download=1`} download={name(draft.path)} className={BUTTON}>
+                <Icon.download size={13} strokeWidth={ICON_STROKE} />
+                {t("drafts.download")}
+              </a>
+              <button
+                type="button"
+                onClick={() => void callOp(projectId, "show_in_folder", { path: draft.path }).catch(failed)}
+                className={BUTTON}
+              >
+                <Icon.folder size={13} strokeWidth={ICON_STROKE} />
+                {t("drafts.showInFolder")}
+              </button>
+            </>
+          )}
+          {draft && draft.subtitles.files.length > 0 && (
+            <a
+              href={`${src(srt ?? draft.subtitles.files[0].path)}?download=1`}
+              download={name(srt ?? draft.subtitles.files[0].path)}
+              className={BUTTON}
+            >
+              <Icon.download size={13} strokeWidth={ICON_STROKE} />
+              {t("drafts.downloadSubtitles")}
+            </a>
+          )}
           {draft && draft.subtitles.files.length > 1 && !draft.subtitles.burned && (
             <select
               aria-label={t("drafts.subtitleLanguage")}
               value={srt ?? ""}
               onChange={(event) => setSrt(event.target.value)}
-              className="rounded-md border border-hairline bg-surface-2 px-2 py-0.5 text-xs text-ink"
+              className="rounded-full border border-hairline bg-surface-2 px-2.5 py-1 text-xs text-ink"
             >
               {draft.subtitles.files.map((file) => (
                 <option key={file.path} value={file.path}>
@@ -496,18 +571,17 @@ export function DraftsView({
         </div>
         <div className="flex min-h-[200px] flex-1 items-center justify-center overflow-hidden rounded-block bg-black">
           {draft && (
-            <FilmVideo
+            <FilmPlayer
               key={draft.path}
               ref={video}
               src={src(draft.path)}
-              controls
               preload="metadata"
-              className="h-full w-full object-contain"
+              keys={!checking && !comparing && !confirming}
               onPause={(event) => setTime(event.currentTarget.currentTime)}
               onSeeked={(event) => setTime(event.currentTarget.currentTime)}
             >
               {vtt && <track key={srt ?? ""} kind="subtitles" src={vtt} default={subtitles} label={t("drafts.subtitles")} />}
-            </FilmVideo>
+            </FilmPlayer>
           )}
         </div>
         {length > 0 && pinned.length > 0 && (
@@ -548,14 +622,15 @@ export function DraftsView({
         <div className="flex flex-none items-center gap-2 p-2">
           <span className="text-xs text-ink">{t("drafts.notes")}</span>
           <div className="flex-1" />
-          <button
-            type="button"
-            aria-pressed={hideAccepted}
-            onClick={() => setHideAccepted((on) => !on)}
-            className={`rounded-full px-2.5 py-0.5 text-2xs cursor-pointer ${hideAccepted ? "bg-surface-2 text-ink" : "text-ink-dim hover:text-ink"}`}
-          >
-            {t("drafts.hideAccepted")}
-          </button>
+          {accepted > 0 && (
+            <button
+              type="button"
+              onClick={() => setHideAccepted((on) => !on)}
+              className="whitespace-nowrap rounded-full px-2.5 py-0.5 text-2xs text-ink-dim hover:text-ink cursor-pointer"
+            >
+              {t(hideAccepted ? "drafts.showAccepted" : "drafts.hideAccepted", { count: accepted })}
+            </button>
+          )}
         </div>
         {toCheck.length > 0 && (
           <div className="flex flex-none gap-1.5 px-2 pb-2">
@@ -593,7 +668,7 @@ export function DraftsView({
           </p>
         )}
         <ul className="min-h-0 flex-1 space-y-2 overflow-y-auto px-2 pb-2">
-          {shownNotes.length === 0 && <li className="text-xs text-ink-dim">{t("drafts.noNotes")}</li>}
+          {notes.length === 0 && <li className="text-xs text-ink-dim">{t("drafts.noNotes")}</li>}
           {shownNotes.map((note) => (
             <li key={note.id} className="space-y-1 rounded-block bg-surface-2 p-2">
               <div className="flex items-center gap-1.5">
@@ -626,7 +701,7 @@ export function DraftsView({
                   aria-label={t("drafts.editNote")}
                   title={t("drafts.editNote")}
                   disabled={note.id.startsWith(UNSAVED)}
-                  onClick={() => setEditing({ id: note.id, text: note.text, sendBack: false })}
+                  onClick={() => setEditing({ id: note.id, sendBack: false, words: {} })}
                   className="rounded-full p-1 text-ink-dim hover:text-ink disabled:opacity-40 cursor-pointer"
                 >
                   <Icon.edit size={12} strokeWidth={ICON_STROKE} />
@@ -646,27 +721,51 @@ export function DraftsView({
                 <form
                   onSubmit={(event) => {
                     event.preventDefault();
+                    if (!editing.sendBack) return void saveWords(note, editing.words);
                     const words = editing.text.trim();
-                    if (!words && !editing.sendBack) return;
-                    void act("update_review_note", {
-                      note_id: note.id,
-                      ...(!editing.sendBack ? { text: words } : words ? { follow_up: words } : { done: false }),
-                    }).then((ok) => ok && setEditing(null));
+                    void act("update_review_note", { note_id: note.id, ...(words ? { follow_up: words } : { done: false }) }).then(
+                      (ok) => ok && setEditing(null),
+                    );
                   }}
                   className="space-y-1"
                 >
-                  {editing.sendBack && <NoteWords note={note} />}
-                  <textarea
-                    autoFocus
-                    value={editing.text}
-                    aria-label={t(editing.sendBack ? "drafts.followUp" : "drafts.editNote")}
-                    placeholder={editing.sendBack ? t("drafts.followUpHint") : undefined}
-                    onChange={(event) => setEditing({ ...editing, text: event.target.value })}
-                    rows={3}
-                    className="w-full rounded-md border border-hairline bg-surface-1 p-2 text-xs text-ink outline-none focus:border-accent"
-                  />
+                  {editing.sendBack ? (
+                    <>
+                      <NoteWords note={note} />
+                      <textarea
+                        autoFocus
+                        value={editing.text}
+                        aria-label={t("drafts.followUp")}
+                        placeholder={t("drafts.followUpHint")}
+                        onChange={(event) => setEditing({ ...editing, text: event.target.value })}
+                        rows={3}
+                        className={WORDS_BOX}
+                      />
+                    </>
+                  ) : (
+                    <NoteWords
+                      note={note}
+                      edit={(text, at) => (
+                        <textarea
+                          // The last thing said is what is most often corrected.
+                          autoFocus={at === (note.follow_ups?.at(-1)?.at ?? null)}
+                          value={editing.words[at ?? NOTE_TEXT] ?? text}
+                          aria-label={t(at ? "drafts.editFollowUp" : "drafts.editNote")}
+                          onChange={(event) =>
+                            setEditing({ ...editing, words: { ...editing.words, [at ?? NOTE_TEXT]: event.target.value } })
+                          }
+                          rows={3}
+                          className={WORDS_BOX}
+                        />
+                      )}
+                    />
+                  )}
                   <div className="flex gap-1.5">
-                    <button type="submit" className={BUTTON}>
+                    <button
+                      type="submit"
+                      disabled={!editing.sendBack && Object.values(editing.words).some((words) => !words.trim())}
+                      className={BUTTON}
+                    >
                       {t(editing.sendBack ? "drafts.sendBack" : "common.save")}
                     </button>
                     <button type="button" onClick={() => setEditing(null)} className={BUTTON}>
@@ -677,11 +776,11 @@ export function DraftsView({
               ) : (
                 <NoteWords note={note} />
               )}
-              {note.carried && <p className="text-2xs text-ink-dim">{t("drafts.carried")}</p>}
+              {note.carried && <p className="text-2xs text-ink-dim">{writtenOn(note)}</p>}
               {note.state === "fixed" && note.fixed_after && <p className="text-2xs text-warn">{t("drafts.fixedAfter")}</p>}
               <div className="flex items-center gap-2 text-2xs">
                 <span className={note.state === "open" ? "text-warn" : note.state === "fixed" ? "text-ink" : "text-ink-dim"}>
-                  {t(`drafts.${note.state}`)}
+                  {t(note.state === "fixed" && note.fixed_after ? "drafts.fixedLater" : `drafts.${note.state}`)}
                 </span>
                 <div className="flex-1" />
                 {note.state !== "open" && (
@@ -762,9 +861,17 @@ export function DraftsView({
             void trash(
               compared.map((entry) => entry.path),
               t("drafts.deleteFailed"),
+              withNotes && unfinished > 0 ? { with_notes: true } : undefined,
             );
           }}
-        />
+        >
+          {unfinished > 0 && (
+            <label className="flex items-center gap-2 text-xs text-ink cursor-pointer">
+              <input type="checkbox" checked={withNotes} onChange={(event) => setWithNotes(event.target.checked)} className="flex-none" />
+              {t(unfinished === 1 ? "drafts.deleteNotes_one" : "drafts.deleteNotes_other", { count: unfinished })}
+            </label>
+          )}
+        </BulkConfirmModal>
       )}
       {comparing && compared.length >= 2 && (
         <TakeCompare

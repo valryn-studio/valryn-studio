@@ -172,7 +172,7 @@ export function CaptionsBin({
             onChange={(event) => {
               if (event.target.value) void runOp("set_languages", { languages: [...timeline.languages, event.target.value] });
             }}
-            className="rounded-md border border-hairline bg-surface-2 px-2 py-0.5 text-xs text-ink"
+            className="rounded-full border border-hairline bg-surface-2 px-2.5 py-1 text-xs text-ink"
           >
             <option value="">{t("captions.addLanguage")}</option>
             {LANGUAGES.filter((tag) => !timeline.languages.includes(tag)).map((tag) => (

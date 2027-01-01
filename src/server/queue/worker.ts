@@ -42,6 +42,8 @@ import { recoverFalRun, runFalJob } from "./run-fal";
 import { processAssembleJob, processMediaJob } from "./run-local";
 import { cancelModalCall, findInterruptedModalCall, recoverModalRun, retryPendingReleases, runDurableModalJob } from "./run-modal";
 import { cancelRunningHubTask, recoverRunningHubRun, runRunningHubJob } from "./run-runninghub";
+import { hasActiveQueueWork, KeepAwake } from "./keep-awake";
+import { startAutoUpdateCheck } from "../update/updater";
 
 /** Whether a restart already started this job again; its result, once it finishes, takes the mark's place. */
 function wasInterrupted(db: Database.Database, id: string): boolean {
@@ -53,8 +55,11 @@ const JOB_COLUMNS = `id, project_id, backend_id, type, status, params_json,
    remote_id, progress, error, created_at, started_at, finished_at,
    wake_ms, exec_ms`;
 
-/** A queued video that has waited this long runs before stills and other short jobs queued after it. */
+/** A queued video or other long GPU job that has waited this long since the lane last ran one goes next before short jobs. */
 export const VIDEO_WAIT_MS = 20 * 60_000;
+
+/** Long-running job types that yield to short jobs (speech, stills) within a lane until VIDEO_WAIT_MS passes since the lane last ran one. */
+const LONG_JOB_TYPES = new Set(["video_generate", "video_upscale", "face_fix", "video_matte"]);
 
 export class JobQueueWorker implements WorkerContext {
   /** When this instance was created; it runs the code of that moment (see getQueueWorker). */
@@ -132,6 +137,11 @@ export class JobQueueWorker implements WorkerContext {
   private readonly heldJobs = new Map<string, JobQueueWorker>();
   /** When this worker's backend state last changed, so the server reports the newest. */
   private backendChangedAt = 0;
+
+  /** Keeps the computer awake (display still sleeps) while the queue owner has active runnable/running work. */
+  private readonly keepAwake = new KeepAwake(
+    process.env.VITEST ? () => ({ kill: () => true, stdin: null, unref: () => undefined, on: () => undefined }) as any : undefined,
+  );
 
   constructor(
     poll = true,
@@ -312,12 +322,28 @@ export class JobQueueWorker implements WorkerContext {
     };
   }
 
+  /** Current availability of one lane's backend (in-memory only, never probes). Uses the lane's newest reported slot state. */
+  public getLaneBackendState(lane: QueueLane): { available: boolean; reason: string | null } {
+    if (this.lanes.length) {
+      const spoken = this.lanes
+        .filter((worker) => worker.lane === lane && worker.backendChangedAt > 0)
+        .sort((x, y) => y.backendChangedAt - x.backendChangedAt);
+      if (!spoken.length) return { available: true, reason: null };
+      const latest = spoken[0];
+      return { available: latest.backendAvailable, reason: latest.backendAvailable ? null : latest.backendReason };
+    }
+    return { available: this.backendAvailable, reason: this.backendReason };
+  }
+
   public setBackendAvailability(available: boolean, name?: string, url?: string, reason?: string, kind?: ProviderKind) {
     reason = reason === undefined ? undefined : redactSecrets(reason);
-    if (this.backendAvailable === available && this.backendReason === (reason || null)) return;
-    this.backendAvailable = available;
+    const nextReason = reason || null;
+    const changed = this.backendAvailable !== available || this.backendReason !== nextReason;
+    // Always stamp when this slot spoke so a newer success supersedes an older failure on a sibling slot.
     this.backendChangedAt = Date.now();
-    this.backendReason = reason || null;
+    if (!changed) return;
+    this.backendAvailable = available;
+    this.backendReason = nextReason;
     if (kind) this.backendKind = kind;
     if (name) this.backendName = name;
     this.notify({ backend: { available, name, url, reason, kind } });
@@ -339,6 +365,7 @@ export class JobQueueWorker implements WorkerContext {
       clearInterval(this.pollInterval);
       this.pollInterval = null;
     }
+    this.keepAwake.release();
   }
 
   public getClient(backend: { url: string; kind?: string }, db: Database.Database): ComfyClient {
@@ -415,11 +442,28 @@ export class JobQueueWorker implements WorkerContext {
 
   public async tick() {
     if (this.lanes.length) {
+      // Only the server that owns the queue keeps the computer awake.
+      if (this.ownsQueue()) {
+        try {
+          this.keepAwake.sync(hasActiveQueueWork(getDb(), (lane) => this.getLaneBackendState(lane).available));
+        } catch {}
+      } else {
+        this.keepAwake.release();
+        return;
+      }
       // Each lane guards its own slot; one that fails must not stop the others.
       await Promise.all(this.lanes.map((worker) => worker.tick().catch((err) => console.error(`Queue tick error (${worker.lane}):`, err))));
       return;
     }
-    if (!this.ownsQueue()) return;
+    if (!this.ownsQueue()) {
+      if (!this.parent) this.keepAwake.release();
+      return;
+    }
+    if (!this.parent) {
+      try {
+        this.keepAwake.sync(hasActiveQueueWork(getDb(), (lane) => this.getLaneBackendState(lane).available));
+      } catch {}
+    }
     if (this.isProcessing) return;
     // Slots past the lane's concurrency setting stay idle.
     if (this.lane && this.slot >= laneConcurrency(getDb(), this.lane)) return;
@@ -672,6 +716,24 @@ export class JobQueueWorker implements WorkerContext {
     await this.processJob(nextJob, db, client, backend.id, targetProvider);
   }
 
+  /** When this lane last ran a long job (video, upscale, face fix, matte), read from SQLite so it survives restarts. */
+  private lastLongJobMs(db: Database.Database): number | null {
+    const stmt = db.prepare(
+      `SELECT type, ${JOB_PROVIDER_SQL} AS provider, COALESCE(finished_at, started_at) AS at
+       FROM jobs
+       WHERE type IN ('video_generate', 'video_upscale', 'face_fix', 'video_matte')
+         AND status IN ('running', 'done', 'failed')
+         AND COALESCE(finished_at, started_at) IS NOT NULL
+       ORDER BY COALESCE(finished_at, started_at) DESC`,
+    );
+    for (const row of stmt.iterate() as Iterable<{ type: string; provider: string | null; at: string }>) {
+      if (!this.mine(row)) continue;
+      const ms = Date.parse(row.at);
+      if (Number.isFinite(ms)) return ms;
+    }
+    return null;
+  }
+
   /**
    * Only this worker's lane is considered. Dispatch order is grouped by checkpoint, default on. Ref2VA, FL2VA and
    * Qwen Image are separate 33B-class checkpoints and a swap costs 30–60s, so a
@@ -680,9 +742,11 @@ export class JobQueueWorker implements WorkerContext {
    * This reorders the QUEUE only. The shot list stays in story order.
    */
   /*
-    Videos go last in a lane: a still, a line or any other short job queued
-    after a take runs before it, so storyboards never wait an hour behind a
-    video. A video that has waited VIDEO_WAIT_MS goes next anyway.
+    Long jobs (videos, upscales, face fixes, mattes) yield to short jobs
+    (stills, speech) within a lane so short work never starves behind a long
+    backlog. Once VIDEO_WAIT_MS has passed since this lane last ran a long job
+    (and since the oldest queued long job was created), one long job runs so
+    backlogs still progress under a steady stream of short jobs.
   */
   private selectNextJob(db: Database.Database): QueueJob | undefined {
     // Routing and checkpoint decide the order. The graphs in params_json stay in SQLite until one job is chosen.
@@ -731,10 +795,15 @@ export class JobQueueWorker implements WorkerContext {
       return undefined;
     }
 
-    const oldestVideo = eligible.find((job) => job.type === "video_generate");
-    const videoWaited = oldestVideo && Date.now() - Date.parse(oldestVideo.created_at) >= VIDEO_WAIT_MS;
-    const others = eligible.filter((job) => job.type !== "video_generate");
-    const pool = videoWaited ? [oldestVideo] : others.length ? others : eligible;
+    const longJobs = eligible.filter((job) => LONG_JOB_TYPES.has(job.type));
+    const shortJobs = eligible.filter((job) => !LONG_JOB_TYPES.has(job.type));
+    const oldestLong = longJobs[0];
+    let longWaited = false;
+    if (oldestLong && shortJobs.length > 0) {
+      const waitSince = Math.max(Date.parse(oldestLong.created_at), this.lastLongJobMs(db) ?? 0);
+      longWaited = Date.now() - waitSince >= VIDEO_WAIT_MS;
+    }
+    const pool = longWaited ? [oldestLong] : shortJobs.length ? shortJobs : longJobs;
 
     if (!this.lastCheckpoint) return load(pool[0]);
 
@@ -1214,7 +1283,11 @@ declare global {
 }
 
 export function getQueueWorker(): JobQueueWorker {
-  return (globalThis.__valrynQueueWorker ??= JobQueueWorker.withLanes());
+  if (!globalThis.__valrynQueueWorker) {
+    globalThis.__valrynQueueWorker = JobQueueWorker.withLanes();
+    if (!process.env.VITEST && process.env.NODE_ENV !== "test") startAutoUpdateCheck(getDb());
+  }
+  return globalThis.__valrynQueueWorker;
 }
 
 /** The server's worker if it runs, without creating one. */

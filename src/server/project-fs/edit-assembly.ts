@@ -6,15 +6,13 @@ import { FPS } from "./assembly/clock";
 import { deliver, type FinishedPicture, linesOf } from "./assembly/deliver";
 import { ITEM_ENCODES, videoCodec } from "./assembly/ffmpeg";
 import { encodeItems, type Segment } from "./assembly/items";
-import { joinItems, joinSceneParts, muxJoined } from "./assembly/join";
+import { joinItems, muxJoined } from "./assembly/join";
 import { finishCamera, layersShown, layOver } from "./assembly/layers";
 import { mixVersions, soundsOf } from "./assembly/mix";
 import { planEdit } from "./assembly/plan";
 import type { Render } from "./assembly/render";
-import { checkWindow, windowed, windowKeys } from "./assembly/scene-window";
 import { writeStems } from "./assembly/stems";
 import type { EditOptions, FilmVersion } from "./assembly/types";
-import { keepSound } from "./piece-cache";
 
 /** True when the call asks for more than joining whole current takes. */
 export function needsEditAssembly(options: EditOptions): boolean {
@@ -54,31 +52,10 @@ export async function assembleEdit(root: string, options: EditOptions) {
  * upscaler; then graded and joined at the delivered size, and given their
  * camera finish, layers, subtitles and mix.
  */
-async function assembleWith(root: string, asked: EditOptions, encoder: ExportEncoder) {
-  const plan = await planEdit(root, asked);
+async function assembleWith(root: string, options: EditOptions, encoder: ExportEncoder) {
+  const plan = await planEdit(root, options);
   if ("missing" in plan) return { assembled: false as const, missing_shots: plan.missing };
-  if ((asked.window || asked.scene_parts) && (asked.upscale || asked.stems || asked.music || asked.speech || asked.subtitles)) {
-    throw new Error("A scene render, and a film joined from them, take a cut: no upscale, zip, music bed, speech or dialogue subtitles.");
-  }
-  const window = asked.window;
-  if (window) checkWindow(plan, window);
-  const { planned, bounds } = plan;
-  // The items this render encodes, and where its own clock starts on the film's.
-  const [firstItem, lastItem] = window ? [window.first, window.last] : [0, planned.length - 1];
-  const offsetFrame = bounds[firstItem].first;
-  const offset = offsetFrame / FPS;
-  const totalFrames = bounds[lastItem].last - offsetFrame;
-  const total = totalFrames / FPS;
-  const keys = window ? await windowKeys(root, plan, asked, encoder, window.first, window.last) : null;
-  const options: EditOptions = window
-    ? {
-        ...windowed(asked, offset, offset + total),
-        placed: asked.placed
-          ?.slice(firstItem, lastItem + 1)
-          .map((entry) => ({ ...entry, start_s: Math.round((entry.start_s - offset) * 1e4) / 1e4 })),
-      }
-    : asked;
-  const indices = Array.from({ length: lastItem - firstItem + 1 }, (_, at) => firstItem + at);
+  const { planned, total } = plan;
 
   const work = await mkdtemp(path.join(os.tmpdir(), "valryn-edit-"));
   try {
@@ -90,32 +67,25 @@ async function assembleWith(root: string, asked: EditOptions, encoder: ExportEnc
       codec: videoCodec(encoder),
       encodes: encodesAtOnce(encoder, ITEM_ENCODES),
       plan,
-      indices,
-      firstItem,
-      lastItem,
-      offsetFrame,
-      offset,
-      totalFrames,
       total,
       delivered: options.upscale ? options.upscale.frame : plan.frame,
     };
-    // Joined scene renders already carry their camera finish, layers and burned subtitles.
-    const segments: Segment[] = options.scene_parts ? [] : await encodeItems(render);
-    const joined = options.scene_parts ? await joinSceneParts(render, options.scene_parts) : await joinItems(render, segments);
+    const segments: Segment[] = await encodeItems(render);
+    const joined = await joinItems(render, segments);
     const { takeSound } = joined;
     const picture: FinishedPicture = {
       film: await muxJoined(render, joined),
-      stages: [options.scene_parts ? "scenes" : "picture", ...(options.upscale ? ["upscale"] : [])],
+      stages: ["picture", ...(options.upscale ? ["upscale"] : [])],
       layers: layersShown(render),
-      subtitlesBurned: !!options.scene_parts,
+      subtitlesBurned: false,
     };
-    const finished = options.scene_parts ? null : await finishCamera(render, picture.film);
+    const finished = await finishCamera(render, picture.film);
     if (finished) {
       picture.film = finished;
       picture.stages.push("camera");
     }
     const layer = async (burn?: Parameters<typeof layOver>[3]) => {
-      if (options.scene_parts || !picture.layers.length) return;
+      if (!picture.layers.length) return;
       picture.film = await layOver(render, picture.film, picture.layers, burn);
       picture.stages.push("layers");
       picture.subtitlesBurned = !!burn?.lines.length;
@@ -154,33 +124,18 @@ async function assembleWith(root: string, asked: EditOptions, encoder: ExportEnc
       for (const group of groups) {
         const mixes = [];
         for (const version of group) mixes.push(await mixing.get(version)!);
-        files.push(await deliver(render, picture, group, versions.indexOf(group[0]) + 1, segments, mixes, keys));
+        files.push(await deliver(render, picture, group, versions.indexOf(group[0]) + 1, segments, mixes));
       }
     } catch (error) {
       await Promise.allSettled(mixing.values());
       throw error;
     }
     const [main] = files;
-    // A scene render keeps its take sound, unmixed, for the film that joins it.
-    if (window && keys) await keepSound(takeSound, keys.picture);
-    const fps_conversions = indices.flatMap((index) => {
-      const tk = planned[index].take;
+    const fps_conversions = planned.flatMap(({ take: tk }, index) => {
       if (!tk?.sourceFps || Math.abs(tk.sourceFps - FPS) <= 0.05) return [];
       return [{ index, path: tk.take.path, from_fps: Math.round(tk.sourceFps * 100) / 100, to_fps: FPS }];
     });
     return {
-      scene_render:
-        window && keys
-          ? {
-              key: window.key,
-              scenes: window.scenes,
-              picture_key: keys.picture,
-              whole_key: keys.whole,
-              film_from_s: keys.from_s,
-              film_to_s: keys.to_s,
-              encoder,
-            }
-          : undefined,
       assembled: main.assembled,
       path: main.path,
       sidecar_path: main.sidecar_path,

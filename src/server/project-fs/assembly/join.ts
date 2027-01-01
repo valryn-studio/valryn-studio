@@ -1,4 +1,3 @@
-import { writeFile } from "node:fs/promises";
 import path from "node:path";
 import { FFMPEG_TIMEOUT_MS } from "../../assemble";
 import { ffmpegPath } from "../../media/ffmpeg";
@@ -8,7 +7,7 @@ import { concatFiles, FRAME_SAMPLES, JOIN_RATE, run, WAV_CODEC } from "./ffmpeg"
 import type { Segment } from "./items";
 import { checkLength, type Render } from "./render";
 
-/* Items, or earlier scene renders, joined end to end into one film. */
+/* Items joined end to end into one film. */
 
 type Piece = { video: string; audio: string };
 /** The film's silent picture and its takes' sound, still apart. */
@@ -18,25 +17,6 @@ export interface Joined {
 }
 
 const joinedPaths = (work: string): Joined => ({ picture: path.join(work, "picture.mp4"), takeSound: path.join(work, "take-sound.wav") });
-
-/** Each scene render's picture, copied as it was encoded, and its take sound as it was kept. */
-export async function joinSceneParts({ work }: Render, parts: NonNullable<Render["options"]["scene_parts"]>): Promise<Joined> {
-  const joined = joinedPaths(work);
-  const manifest = path.join(work, "parts.txt");
-  await writeFile(manifest, parts.map((part) => `file '${part.video.replace(/\\/g, "/").replace(/'/g, "'\\''")}'`).join("\n"));
-  await run(
-    ffmpegPath(),
-    ["-v", "error", "-y", "-f", "concat", "-safe", "0", "-i", manifest, "-map", "0:v:0", "-an", "-c", "copy", joined.picture],
-    { timeout: FFMPEG_TIMEOUT_MS },
-  );
-  await concatFiles(
-    work,
-    "sound",
-    parts.map((part) => part.sound),
-    joined.takeSound,
-  );
-  return joined;
-}
 
 /** One item's frames `from`..`to`: the item itself when that is all of it. */
 async function body({ work, codec }: Render, index: number, segment: Segment, from: number, to: number): Promise<Piece> {
@@ -128,19 +108,14 @@ export async function joinItems(render: Render, segments: Segment[]): Promise<Jo
   const {
     work,
     encodes,
-    indices,
-    firstItem,
-    lastItem,
     plan: { overlap },
   } = render;
   // The pieces in film order, each made by its own encode; they are made several at a time.
   const makers: Array<() => Promise<Piece>> = [];
-  for (const index of indices) {
-    const segment = segments[index];
-    // checkWindow keeps dissolves off a window's edges.
-    const into = index === firstItem ? 0 : overlap[index];
+  for (const [index, segment] of segments.entries()) {
+    const into = overlap[index] ?? 0;
     if (into) makers.push(() => dissolve(render, index, segments[index - 1], segment, into));
-    const to = segment.frames - (index === lastItem ? 0 : (overlap[index + 1] ?? 0));
+    const to = segment.frames - (overlap[index + 1] ?? 0);
     if (to > into) makers.push(() => body(render, index, segment, into, to));
   }
   const pieces = await inParallel(makers, encodes, (make) => make());

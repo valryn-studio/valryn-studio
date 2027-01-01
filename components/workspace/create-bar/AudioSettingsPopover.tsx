@@ -1,6 +1,6 @@
 import React from "react";
 import { AUDIO_GENERATION } from "@/src/providers/fixtures";
-import { Segmented } from "./Segmented";
+import { Tabs } from "../../ui/Tabs";
 import { IntegerInput } from "../../ui/IntegerInput";
 import type { MessageKey } from "@/src/i18n";
 import { t } from "@/src/i18n";
@@ -61,15 +61,17 @@ export function AudioSettingsPopover({
   const max = maxDuration ? Math.min(longest, maxDuration) : longest;
   return (
     <div className="absolute bottom-full right-0 mb-2 w-60 p-2.5 rounded-2xl bg-surface-2 border border-hairline shadow-2xl space-y-2.5 z-50">
-      <Segmented
-        options={AUDIO_KINDS.map((value) => ({ value, label: audioKindLabel(value) }))}
+      <Tabs
+        fill
+        tabs={AUDIO_KINDS.map((value) => ({ value, label: audioKindLabel(value) }))}
         value={kind}
         onChange={(value) => onKindChange(value as AudioCreateKind)}
       />
 
       {kind === "music" && !promptOnly && (
-        <Segmented
-          options={[
+        <Tabs
+          fill
+          tabs={[
             { value: "instrumental", label: t("audio.instrumental") },
             { value: "lyrics", label: t("audio.lyrics") },
           ]}

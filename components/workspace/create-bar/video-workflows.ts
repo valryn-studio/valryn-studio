@@ -12,6 +12,8 @@ export interface VideoWorkflowPlugin {
   duration_s?: [number, number];
   resolutions?: Record<string, string>;
   per_second_usd?: Record<string, number> | null;
+  /** Image references past `included` cost `usd` each. */
+  extra_images?: { included: number; usd: number } | null;
   /** A still plugin's price by sent resolution, before the tokens it bills on top. */
   per_image_usd?: Record<string, number> | null;
 }

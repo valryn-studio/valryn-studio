@@ -4,6 +4,7 @@ import { logWarn } from "../logs";
 import { readCut, subtitlePaths } from "./cut";
 import { editProject } from "./edit";
 import { resolveProjectPath } from "./paths";
+import { clearNotesOf, readNotes } from "./review-notes";
 import { scanProject, type ProjectMedia, type ScannedProject } from "./scan";
 
 /*
@@ -16,9 +17,7 @@ import { scanProject, type ProjectMedia, type ScannedProject } from "./scan";
 */
 
 const sourceOf = (media: ProjectMedia) => (media.sidecar as { delivery?: { source?: unknown } } | null)?.delivery?.source;
-/** A render of one scene, or a scene render of a stretch of the cut by its key (`scene_render.key`, its scenes' ids joined by +). */
-const sceneOf = (media: ProjectMedia) =>
-  (media.sidecar?.settings as { scene_render?: { key?: unknown } } | undefined)?.scene_render?.key ?? media.sidecar?.settings?.scene_id;
+const sceneOf = (media: ProjectMedia) => media.sidecar?.settings?.scene_id;
 const versionOf = (media: ProjectMedia) => {
   const settings = media.sidecar?.settings as { language?: unknown; tracks?: Array<{ language?: unknown }> } | undefined;
   return settings?.tracks?.length
@@ -29,27 +28,76 @@ const versionOf = (media: ProjectMedia) => {
 };
 const madeAt = (media: ProjectMedia) => Date.parse(media.sidecar?.created_at ?? "") || media.modifiedMs;
 
+function parseResolution(value: unknown): { width: number; height: number } | null {
+  if (typeof value !== "string") return null;
+  const match = /^(\d+)\s*[x×]\s*(\d+)$/i.exec(value.trim());
+  if (!match) return null;
+  const width = Number(match[1]);
+  const height = Number(match[2]);
+  return width > 0 && height > 0 ? { width, height } : null;
+}
+
+/**
+ * Whether an export is 1080p or larger — or its resolution cannot be told from
+ * its sidecar. Finals and unsure older exports are never retired automatically.
+ */
+export function isProtectedResolution(media: ProjectMedia): boolean {
+  const res = parseResolution((media.sidecar as { resolution?: unknown } | null)?.resolution);
+  return res ? Math.min(res.width, res.height) >= 1080 : true;
+}
+
+/** Exports that have unaccepted review notes written on them, or null if review-notes.json cannot be read. */
+export async function unacceptedNoteExports(root: string): Promise<Set<string> | null> {
+  try {
+    const notes = await readNotes(root);
+    return new Set(notes.filter((note) => !note.accepted).map((note) => note.export));
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Exports a newer render of the same film replaces: in each film (the whole
- * film, or one scene, in one language version), every render but the newest
- * `keep`. A delivery copy goes with its render and is never listed here; one
- * whose render is gone stands in for it.
+ * film, or one scene, in one language version), every preview render older
+ * than the newest `keep`. Exports of 1080p or larger, older sidecars with
+ * unknown resolution, and exports named in `protectedPaths` (such as those
+ * with unaccepted review notes) are never returned. A delivery copy goes with
+ * its render and is never listed here; one whose render is gone stands in for it.
  */
-export function supersededExports(scan: ScannedProject, keep = 1, only?: Set<string>): ProjectMedia[] {
+export function supersededExports(scan: ScannedProject, keep = 1, only?: Set<string>, protectedPaths?: Set<string>): ProjectMedia[] {
   const films = new Map<string, ProjectMedia[]>();
   for (const media of scan.exports) {
     const key = filmOf(scan, media);
     if (key === null || (only && !only.has(key))) continue;
     films.set(key, [...(films.get(key) ?? []), media]);
   }
-  return [...films.values()].flatMap((renders) => renders.sort((a, b) => madeAt(b) - madeAt(a)).slice(keep));
+  return [...films.values()].flatMap((renders) =>
+    renders
+      .filter((media) => !isProtectedResolution(media) && !protectedPaths?.has(media.path))
+      .sort((a, b) => madeAt(b) - madeAt(a))
+      .slice(keep),
+  );
 }
 
-/** The film a render is of (the whole film or a scene, in one language version), or null for a file that is no render: imported, a delivery copy of one, a zip. */
+/**
+ * The film a render is of (the whole film or a scene, in one language
+ * version), or null for a file that is no cut/film render: imported, a
+ * delivery copy of one, a zip, or an ad-hoc `assemble({edit})` render.
+ */
 export function filmOf(scan: ScannedProject, media: ProjectMedia): string | null {
   if (media.kind !== "video" || media.sidecar?.role !== "export") return null;
   const source = sourceOf(media);
   if (typeof source === "string" && scan.exports.some((other) => other.path === source)) return null;
+  const settings = media.sidecar.settings as { source?: unknown; edit?: unknown; placed?: unknown; scene_id?: unknown } | undefined;
+  if (settings?.source === "edit") return null;
+  // Older sidecars without settings.source: an ad-hoc edit render wrote settings.edit without placed or scene_id.
+  if (
+    settings?.source !== "cut" &&
+    Array.isArray(settings?.edit) &&
+    !Array.isArray(settings?.placed) &&
+    typeof settings?.scene_id !== "string"
+  )
+    return null;
   return `${typeof sceneOf(media) === "string" ? `scene:${sceneOf(media)}` : "film"}|${versionOf(media)}`;
 }
 
@@ -83,8 +131,8 @@ export async function exportCompanions(
   return [...copies, ...beside];
 }
 
-/** Renders of one film a finished export leaves in exports/: itself and the one before it, to compare or fall back on. */
-export const EXPORTS_KEPT = 2;
+/** Renders of one film a finished export leaves in exports/: itself and the two before it, to compare or fall back on. */
+export const EXPORTS_KEPT = 3;
 
 /**
  * After an export finishes: every render of the films it `made` (its files,
@@ -94,7 +142,8 @@ export const EXPORTS_KEPT = 2;
  * a file that is no render (a Tracks zip) retires nothing. A render a queued
  * or running job names (`except` aside) stays, and so does one the Trash
  * refuses (a file open in a player): both are tried again after the next
- * export of that film. Never fails the export; returns the paths moved.
+ * export of that film. Accepted notes go with the last film that showed them;
+ * the others always stay. Never fails the export; returns the paths moved.
  */
 export async function retireExports(
   root: string,
@@ -111,7 +160,9 @@ export async function retireExports(
       .filter((key): key is string => key !== null),
   );
   if (!films.size) return [];
-  const retired = supersededExports(scan, EXPORTS_KEPT, films);
+  const unaccepted = await unacceptedNoteExports(root);
+  if (unaccepted === null) return [];
+  const retired = supersededExports(scan, EXPORTS_KEPT, films, unaccepted);
   if (!retired.length) return [];
   const active = (
     db
@@ -133,5 +184,8 @@ export async function retireExports(
       logWarn("ffmpeg", "An old export stays", error instanceof Error ? error.message : String(error));
     }
   }
+  await clearNotesOf(root, projectId, moved).catch((error) =>
+    logWarn("ffmpeg", "Notes on old exports stay", error instanceof Error ? error.message : String(error)),
+  );
   return moved;
 }

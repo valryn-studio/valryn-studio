@@ -32,6 +32,7 @@ import modal
 from valryn_h3 import comfy_backend
 from valryn_h3 import durable_job
 from valryn_h3 import hf
+from valryn_h3 import node_patches
 from valryn_h3.config import (
     AUK_NODE_COMMIT,
     AUK_NODE_REPO,
@@ -50,6 +51,7 @@ from valryn_h3.config import (
     FOLEY_TIMM,
     HF_CACHE_ROOT,
     QWEN_TTS_NODE_COMMIT,
+    QWEN_TTS_NODE_ENTRY,
     QWEN_TTS_NODE_REPO,
     QWEN_TTS_PACKAGE,
     QWEN_TTS_TRANSFORMERS,
@@ -186,6 +188,12 @@ gpu_image = (
         f"python -m pip install {DRAMA3_TTS_PACKAGES}",
     )
     .pip_install("websocket-client==1.9.0")
+    # Qwen3-TTS's decoder as Local runs it; unpatched, long cloned lines click.
+    # Last, so it rebuilds nothing above. A container imports this file too, but
+    # has no manifest and builds no image.
+    .run_commands(
+        *([node_patches.patch_command(QWEN_TTS_NODE_ENTRY, QWEN_TTS_NODE_DIR)] if modal.is_local() else [])
+    )
     .env({
         "TORCHINDUCTOR_COMPILE_THREADS": "1",
         # Encoders a node fetches from Hugging Face land on the Volume, so a

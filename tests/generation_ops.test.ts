@@ -2169,7 +2169,15 @@ test("list_media unused offers each film's older exports with their delivery cop
     await writeFile(join(exports, `${name}.mp4`), name);
     await writeFile(
       join(exports, `${name}.json`),
-      JSON.stringify({ id: crypto.randomUUID(), kind: "video", role: "export", origin: "valryn", created_at: at, ...extra }),
+      JSON.stringify({
+        id: crypto.randomUUID(),
+        kind: "video",
+        role: "export",
+        origin: "valryn",
+        created_at: at,
+        resolution: "1280x720",
+        ...extra,
+      }),
     );
   };
   const srt = "1\n00:00:00,000 --> 00:00:01,000\nHi\n";

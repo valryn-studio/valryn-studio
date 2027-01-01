@@ -2,6 +2,7 @@
 
 import React, { useEffect, useRef, useState } from "react";
 import { Icon } from "../../ui/icons";
+import { Tabs } from "../../ui/Tabs";
 import { callOp } from "../../ui/ops";
 import { mediaRequestUrl } from "@/src/media/media-url";
 import {
@@ -289,14 +290,7 @@ function IsolateVoice({
   return (
     <div className="space-y-1">
       <label className="flex items-center gap-2 text-xs text-ink-dim" title={t("inspector.isolateTitle")}>
-        <input
-          type="checkbox"
-          role="switch"
-          checked={on}
-          disabled={making}
-          onChange={() => void toggle()}
-          className="accent-[var(--text)]"
-        />
+        <input type="checkbox" role="switch" checked={on} disabled={making} onChange={() => void toggle()} />
         {t("inspector.isolateVoice")}
         {making && (
           <>
@@ -716,26 +710,6 @@ function VolumeControl({ mix, runOp }: { mix: Timeline["mix"]; runOp: RunOp }) {
   );
 }
 
-function Tabs({ tabs, tab, onTab }: { tabs: InspectorTab[]; tab: InspectorTab; onTab: (tab: InspectorTab) => void }) {
-  const t = useT();
-  return (
-    <div role="tablist" className="flex rounded-full bg-surface-2 p-0.5 text-xs">
-      {tabs.map((name) => (
-        <button
-          key={name}
-          type="button"
-          role="tab"
-          aria-selected={tab === name}
-          onClick={() => onTab(name)}
-          className={`flex-1 rounded-full px-2.5 py-0.5 cursor-pointer ${tab === name ? "bg-surface-1 text-ink font-medium" : "text-ink-dim hover:text-ink"}`}
-        >
-          {t(TAB_KEYS[name])}
-        </button>
-      ))}
-    </div>
-  );
-}
-
 export function Inspector({
   projectId,
   timeline,
@@ -859,7 +833,13 @@ export function Inspector({
     return panel(
       item.label,
       <>
-        <Tabs tabs={tabs} tab={shown} onTab={onTab} />
+        <Tabs
+          fill
+          label={t("editor.inspectorDrawer")}
+          tabs={tabs.map((name) => ({ value: name, label: t(TAB_KEYS[name]) }))}
+          value={shown}
+          onChange={onTab}
+        />
         {shown === "video" && (
           <>
             {span}
@@ -951,7 +931,6 @@ export function Inspector({
                   type="checkbox"
                   checked={!!item.edit.mute}
                   onChange={(event) => void runOp("update_item", { item_id: id, mute: event.target.checked || null })}
-                  className="accent-[var(--text)]"
                 />
                 {t("inspector.mute")}
               </label>
@@ -1084,7 +1063,6 @@ export function Inspector({
             onChange={(event) =>
               update(event.target.checked ? { fade_in_s: CLIP_FADE_S, fade_out_s: CLIP_FADE_S } : { fade_in_s: null, fade_out_s: null })
             }
-            className="accent-[var(--text)]"
           />
           {t("inspector.fadeInOut")}
         </label>
@@ -1142,7 +1120,7 @@ export function Inspector({
             <select
               value={cue.language ?? ""}
               onChange={(event) => void runOp("update_cue", { cue_id: cue.id, language: event.target.value || null })}
-              className="w-full rounded-md border border-hairline bg-surface-2 px-2 py-1 text-xs text-ink"
+              className="w-full rounded-full border border-hairline bg-surface-2 px-2.5 py-1 text-xs text-ink"
             >
               <option value="">{t("inspector.everyLanguage")}</option>
               {timeline.languages.map((tag) => (
@@ -1260,7 +1238,7 @@ export function Inspector({
           )}
           {timeline.issues.map((issue, index) => (
             <p key={index}>
-              {issue.item_id || (issue.cue_id && /voice/.test(issue.message)) ? "" : t("inspector.notPlacedPrefix")}
+              {issue.item_id || issue.fix || (issue.cue_id && /voice/.test(issue.message)) ? "" : t("inspector.notPlacedPrefix")}
               {issue.message}
             </p>
           ))}
@@ -1360,7 +1338,6 @@ function SubtitleStyleControl({ timeline, runOp }: { timeline: Timeline; runOp: 
             type="checkbox"
             checked={subtitles.burn}
             onChange={(event) => void runOp("set_subtitles", { burn: event.target.checked })}
-            className="accent-[var(--text)]"
           />
           {t("inspector.burn")}
         </label>
@@ -1369,7 +1346,6 @@ function SubtitleStyleControl({ timeline, runOp }: { timeline: Timeline; runOp: 
             type="checkbox"
             checked={subtitles.soft}
             onChange={(event) => void runOp("set_subtitles", { soft: event.target.checked })}
-            className="accent-[var(--text)]"
           />
           {t("inspector.stream")}
         </label>

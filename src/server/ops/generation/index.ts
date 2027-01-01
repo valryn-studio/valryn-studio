@@ -309,7 +309,7 @@ export const generateSfxOp = defineOp({
 export const generateVideosOp = defineOp({
   name: "generate_videos",
   description:
-    "Paid. Takes into shots' takes/, rendered with shot.json conditioning and video_prompt; the current speech of the shot (favorite, else newest) guides Local/Modal renders while it matches the line, or as it is when it is an excerpt (excerpt_audio). Reports shots whose conditioning files are missing as waiting. MiniMax H3 (Local, Modal, RunningHub) renders video_quality 480p or 768p, its native canvases, or 1088p (1920×1088), and refuses 1080p: deliver H3 larger with upscale. FAL has no H3: name a workflow there. 1080p is for a workflow plugin that renders it natively (HappyWan, Kling 4.5).",
+    "Paid. Takes into shots' takes/, rendered with shot.json conditioning and video_prompt; the current speech of the shot (favorite, else newest) guides Local/Modal renders while it matches the line, or as it is when it is an excerpt (excerpt_audio). Reports shots whose conditioning files are missing as waiting. MiniMax H3 (Local, Modal, RunningHub) renders video_quality 480p or 768p, its native canvases, or 1088p (1920×1088), and refuses 1080p: deliver H3 larger with upscale. On FAL name a workflow; H3 there is minimax-h3, 480p or 768p, 5 to 15 s. 1080p is for a workflow plugin that renders it natively (HappyWan, Kling 4.5).",
   kind: "paid",
   input: {
     shots: z.array(z.string().min(1)).min(1),
@@ -334,7 +334,7 @@ export const generateVideosOp = defineOp({
       .enum(VIDEO_QUALITIES)
       .optional()
       .describe(
-        "This render only, on every provider; omitted uses quality's preset or valryn.json's. MiniMax H3 takes 480p, 768p or 1088p (1920×1088); a workflow plugin sends its own value for each and refuses the rest (HappyWan: 480p, 720p, 1080p; Kling 4.5: 480p, 1080p; Muse Video 2: 720p).",
+        "This render only, on every provider; omitted uses quality's preset or valryn.json's. MiniMax H3 takes 480p, 768p or 1088p (1920×1088); a workflow plugin sends its own value for each and refuses the rest (HappyWan: 480p, 720p, 1080p; Kling 4.5: 480p, 1080p; FAL's MiniMax H3: 480p, 768p; Muse Video 2: 720p).",
       ),
     references: z
       .array(z.string().min(1))

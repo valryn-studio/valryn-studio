@@ -34,6 +34,7 @@
 
 - `media/loudness.ts` owns every level. Each clip is measured (EBU R128) over the part that plays and brought to its bus's target within limits; `gain_db` and the bus trim apply on top. Effects are never lifted, and silence is not levelled.
 - Music ducks under speech. The mix is brought to the delivery target and limited under the true-peak ceiling.
+- A narration or dialogue cue that stops before its file does is judged by its sound (`media/voice-ending.ts`), never cleared by its fade. Level decides, because Whisper ends words up to half a second early; word times decide only for a dialogue cue whose background is as loud as the voice. The bounds were set on a real film's trims. A cut-off voice is reported with the length that ends it in a pause, never refused or changed.
 - `clean` or `effects` on an item plays that version of its sound, and is refused until `enhance_voice` has made it.
 
 ## Grade and camera finish

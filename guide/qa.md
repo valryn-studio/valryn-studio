@@ -11,14 +11,14 @@ A QA reviewer changes nothing:
 
 ## 1. Make the bundle
 
-`qa_bundle({project})` writes `.valryn/qa/<time>/` with `manifest.json` and `index.md`. Narrow with `scene` or `shots` to review scene renders (`exports/scenes/`) one at a time, then the whole film at the end. Every time is film time. Bundles are free, fast, link unchanged watch parts, and auto-prune older bundles (keeping the newest two and any from the last hour).
+`qa_bundle({project})` writes `.valryn/qa/<time>/` with `manifest.json` and `index.md`. Narrow with `scene` or `shots` to review part of the film. Every time is film time. Bundles are free, fast, link unchanged watch parts, and auto-prune older bundles (keeping the newest two and any from the last hour).
 
 Key manifest fields:
-- `export`: if `export.stale` is true (`newer_than_export` / `stale_reason`), report it first (P0, class Cut) and note the export is behind. `flags.no_export` means stop and report.
+- `export`: if `export.stale` is true (`newer_than_export`), report it first (P0, class Cut) and note the export is behind. `flags.no_export` means stop and report.
 - `watch`: reduced-size `parts` (default 240 s) to watch straight through with mixed sound; judge text, faces, and fine detail from grids and clips.
 - `items`: film order with `film_start`/`film_end`, `path`, trims, `plays_current_take` (`flags.not_current_take`), `mute`, `sound` levels, `shot` prompt/dialogue/avoid, `storyboard_paths`, `cast`, `grid_path`, `in_frame_path`, `out_frame_path`, `export_clip_path`. For items under a layer clip, judge picture from `export_grid_path` and `export_clip_path`. Report any `frame_errors` (class Cut).
 - `picture`: measured flags (`dark_items`, `repeated_media`, `similar_items`) — inspect before calling a fault.
-- `cues`: `play_s` vs `available_s` and `ends` (`own`, `faded`, or `cut` with `cut_off: true`).
+- `cues`: `play_s` vs `available_s` and `ends` (`own`, `faded`, `pause`, `unknown`, or `cut` with `cut_off: true`). A voice is judged by its sound, so a fade does not clear it; `flags.cut_off_cues` lists each with the `duration_s` that ends it in a pause (null where none is known). Listen to a voice that ends `unknown`: neither its level nor its word times could tell.
 - `sync`: `cuts` (mid-clause cuts with `fix` for `snap_cuts`), `subtitles` (`crosses_cut`, `dangling_word`, `mid_clause`), `untranscribed`.
 - `voice_overlaps`, `without_music`, `narration_without_music`, `music_reused`, `layers_over_motion`, `layer_slivers` (1–6 frame gaps or spills at layer edges; see `editing` guide, Frames), `layers`, `motion` (`stale`/`problems`), `subtitles`, `cut_issues`, `flags`, `references` (`script.md`, `look.md`, `notes/`). `missing_paths` should be empty (otherwise report as a Valryn bug).
 
@@ -42,9 +42,9 @@ Quote measured levels (`measured_lufs`, `applied_gain_db`, `short_by_db`, `mix`)
 
 **Sound:**
 - Unmuted take sound with stray speech, mumbling, score, or noise (`take_audio.heard`; listen if `null`).
-- Narration: every script word, said once, unclipped, never overlapping another voice.
+- Narration: every script word, said once, unclipped (`cut_off_cues` empty), never overlapping another voice.
 - Music: no mid-phrase cutoffs (`cut_off`), no vocals under speech, ducks cleanly.
-- Silence gaps, clicks/pops (`check_sound`), out-of-sync foley.
+- Silence gaps, clicks/pops (`check_sound`: listen to the highest `stands_out` first; any `repeated_in_files` is a fault in how those files were made), out-of-sync foley.
 
 **Cards, layers, sync & whole film:**
 - Clipped/overlapping text, `motion` `stale`/`problems`, `layers` overruns, `layer_slivers`, `narration_without_music`, `music_reused`.

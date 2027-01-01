@@ -326,8 +326,10 @@ function queueWorkflowTakes(
     ...references.filter((ref) => ref.kind === "audio").map((ref) => ref.file_path),
     ...(opts.guideAudio ? [opts.guideAudio.file_path] : []),
   ];
+  const videoRefs = references.filter((ref) => ref.kind === "video").map((ref) => ref.file_path);
+  const takesVideo = runtime.type === "fal" && sendsFalVariable(falWorkflowEndpoint(plugin, mode).input, "reference_videos");
   const takesAudio = runtime.type === "fal" && sendsFalVariable(falWorkflowEndpoint(plugin, mode).input, "reference_audio");
-  if (references.some((ref) => ref.kind === "video")) refuse(`${plugin.name} takes no video references; remove them.`);
+  if (videoRefs.length && !takesVideo) refuse(`${plugin.name} takes no video references; remove them.`);
   if (audioRefs.length && !takesAudio)
     refuse(
       `${plugin.name} takes no audio; remove the audio references and guide speech, or use a workflow that sends {{reference_audio}}.`,
@@ -359,13 +361,13 @@ function queueWorkflowTakes(
     const entry = falWorkflowEndpoint(plugin, mode);
     const sends = (name: Parameters<typeof sendsFalVariable>[1]) => sendsFalVariable(entry.input, name);
     if (mode === "Ref2VA" && imageRefs.length === 0) refuse(`${plugin.name} needs at least one image reference.`);
-    refuseTooManyReferences(plugin, imageRefs.length);
+    refuseTooManyReferences(plugin, imageRefs.length, videoRefs.length, audioRefs.length);
     if (mode !== "Ref2VA" && mode !== "T2VA") {
       if (!start) refuse(`${plugin.name} needs a Start frame for a frame shot.`);
       if (end && !sends("end_frame")) refuse(`${plugin.name} takes no End frame; remove it or use the built-in model.`);
     }
     const resolution = falWorkflowResolution(plugin, inputs.project.video_quality);
-    const cost = estimateFalWorkflowCost(runtime.pricing, resolution, duration);
+    const cost = estimateFalWorkflowCost(runtime.pricing, resolution, duration, imageRefs.length);
     return {
       snapshot,
       jobIds: queueBatch(db, opts.notify, () =>

@@ -166,6 +166,44 @@ test("HappyWan is sent the authored prompt byte-for-byte, its frames uploaded an
   );
 });
 
+test("MiniMax H3 is sent the authored prompt with FAL's rewriting off, and its clips uploaded as video references", async () => {
+  const h3 = shipped("minimax-h3");
+  transport.subscribe.mockResolvedValue({ data: { video: { url: "https://fal.media/out.mp4" } } });
+  const values = { prompt: "  exact words\n", seed: 7, duration_s: 5, resolution: "480P", aspect_ratio: "16:9" };
+  const sent = { prompt: "  exact words\n", seed: 7, duration: 5, resolution: "480P", prompt_expansion_mode: "disabled" };
+  await generateVideoWithFalWorkflow({ ...h3.text, values, falKey: "test-key" });
+  expect(transport.subscribe).toHaveBeenLastCalledWith(
+    "minimax/h3/text-to-video",
+    expect.objectContaining({ input: { ...sent, aspect_ratio: "16:9" } }),
+  );
+  const file = join(root, "clip.mp4");
+  await writeFile(file, "clip");
+  transport.storage.upload.mockResolvedValue("https://fal.media/file");
+  await generateVideoWithFalWorkflow({ ...h3.frames, values, startFramePath: file, endFramePath: file, falKey: "test-key" });
+  expect(transport.subscribe).toHaveBeenLastCalledWith(
+    "minimax/h3/image-to-video",
+    expect.objectContaining({ input: { ...sent, image_url: "https://fal.media/file", end_image_url: "https://fal.media/file" } }),
+  );
+  await generateVideoWithFalWorkflow({
+    ...h3.references,
+    values,
+    referenceImagePaths: [file],
+    referenceVideoPaths: [file],
+    falKey: "test-key",
+  });
+  expect(transport.subscribe).toHaveBeenLastCalledWith(
+    "minimax/h3/reference-to-video",
+    expect.objectContaining({
+      input: {
+        ...sent,
+        aspect_ratio: "16:9",
+        reference_image_urls: ["https://fal.media/file"],
+        reference_video_urls: ["https://fal.media/file"],
+      },
+    }),
+  );
+});
+
 test("Nano Banana 3 edits from uploaded references and returns the cost FAL reports, or none", async () => {
   const reference = join(root, "hero.png");
   await writeFile(reference, "hero");

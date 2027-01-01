@@ -188,9 +188,12 @@ export function BulkConfirmModal({
   count,
   onCancel,
   onConfirm,
+  children,
 }: {
   title: string;
   body: React.ReactNode;
+  /** A choice that goes with the action, between the words and the buttons. */
+  children?: React.ReactNode;
   confirmLabel: string;
   busyLabel: string;
   busy: boolean;
@@ -208,6 +211,7 @@ export function BulkConfirmModal({
     >
       <h3 className="text-base font-light text-fail">{title}</h3>
       <p className="text-xs text-ink font-light leading-relaxed">{body}</p>
+      {children}
       <div className="flex items-center gap-2 pt-2">
         <button
           type="button"

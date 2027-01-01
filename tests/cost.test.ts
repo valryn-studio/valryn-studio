@@ -121,7 +121,12 @@ describe("cost lines", () => {
   */
   describe("what the worker actually writes when a job ends", () => {
     // Cost assertions never start a poller that could open the user's database.
-    const costWorker = new JobQueueWorker(false) as any;
+    // A new one each test: its billing and idle state outlives a call.
+    let costWorker: any;
+    beforeEach(() => {
+      costWorker = new JobQueueWorker(false);
+    });
+    afterEach(() => clearTimeout(costWorker.idleTimer));
     const videoJob = {
       id: "job-abc",
       type: "video_generate",
@@ -146,9 +151,6 @@ describe("cost lines", () => {
       worker.billing = true;
       worker.currentJobBilled = billed;
       worker.currentJobStartedMs = Date.now() - 5_000;
-      // The idle clock is worker state that outlives one call, so it is cleared
-      // here rather than inherited from whichever test ran before this one.
-      worker.idleStartedAt = null;
       const db = new Database(":memory:");
       db.exec(
         "CREATE TABLE jobs (id TEXT PRIMARY KEY, status TEXT, progress REAL, finished_at TEXT, exec_ms INTEGER, cost_usd REAL, cost_basis TEXT, remote_id TEXT)",
@@ -265,6 +267,7 @@ describe("cost lines", () => {
       resetActivityEvents();
       worker.billing = true;
       worker.idleStartedAt = Date.now() - SCALEDOWN_WINDOW_S * 1000;
+      worker.idleAfter = { id: videoJob.id, project_id: "p1" };
       worker.endIdle();
       const written = readLog({ limit: 10 });
       expect(written).toHaveLength(1);

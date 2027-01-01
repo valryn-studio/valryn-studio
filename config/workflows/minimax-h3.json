@@ -1,0 +1,59 @@
+{
+  "id": "minimax-h3",
+  "name": "MiniMax H3",
+  "kind": "video",
+  "duration_s": [5, 15],
+  "runtime": {
+    "type": "fal",
+    "endpoints": {
+      "text": {
+        "endpoint": "minimax/h3/text-to-video",
+        "input": {
+          "prompt": "{{prompt}}",
+          "duration": "{{duration_s}}",
+          "resolution": "{{resolution}}",
+          "aspect_ratio": "{{aspect_ratio}}",
+          "seed": "{{seed}}",
+          "prompt_expansion_mode": "disabled"
+        }
+      },
+      "frames": {
+        "endpoint": "minimax/h3/image-to-video",
+        "input": {
+          "prompt": "{{prompt}}",
+          "image_url": "{{start_frame}}",
+          "end_image_url": "{{end_frame}}",
+          "duration": "{{duration_s}}",
+          "resolution": "{{resolution}}",
+          "seed": "{{seed}}",
+          "prompt_expansion_mode": "disabled"
+        }
+      },
+      "references": {
+        "endpoint": "minimax/h3/reference-to-video",
+        "input": {
+          "prompt": "{{prompt}}",
+          "reference_image_urls": "{{reference_images}}",
+          "reference_video_urls": "{{reference_videos}}",
+          "reference_audio_urls": "{{reference_audio}}",
+          "duration": "{{duration_s}}",
+          "resolution": "{{resolution}}",
+          "aspect_ratio": "{{aspect_ratio}}",
+          "seed": "{{seed}}",
+          "prompt_expansion_mode": "disabled"
+        }
+      }
+    },
+    "max_image_references": 9,
+    "max_video_references": 3,
+    "max_audio_references": 3,
+    "max_references": 12,
+    "resolutions": { "480p": "480P", "768p": "768P" },
+    "pricing": {
+      "per_second_usd": { "480P": 0.05, "768P": 0.06 },
+      "extra_images": { "included": 5, "usd": 0.08 },
+      "source": "https://fal.ai/models/minimax/h3/reference-to-video",
+      "retrieved": "2026-12-27"
+    }
+  }
+}

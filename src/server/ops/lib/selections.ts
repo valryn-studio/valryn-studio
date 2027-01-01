@@ -20,6 +20,7 @@ import { deferTrash, editProject, TrashRefusedError } from "../../project-fs/edi
 import { readCut, subtitlePaths } from "../../project-fs/cut";
 import { findTake } from "../../project-fs/assembly/plan";
 import { exportCompanions } from "../../project-fs/export-series";
+import { clearNotesOf } from "../../project-fs/review-notes";
 import { resolveProjectPath } from "../../project-fs/paths";
 import { MEDIA_EXTENSIONS } from "../../project-fs/format";
 import { readOnce } from "../../project-fs/read-once";
@@ -578,6 +579,29 @@ export async function deleteMedia(project: string, id: string, db: Database.Data
   assertNotInUse(projectId, db, owner, media.path);
   editProject(projectId, db).trashMedia([mediaId(projectId, media)]);
   return { deleted: true, media_id: mediaId(projectId, media), path: media.path, destination: "system_trash" };
+}
+
+/**
+ * After a delete: the review notes that go with the films it took (`clearNotesOf`).
+ * The films are already in the Trash, so notes that cannot be changed are said, never thrown.
+ */
+export async function clearDeletedNotes(
+  project: string,
+  results: Array<Record<string, unknown>>,
+  unfinished: boolean,
+  db: Database.Database,
+): Promise<{ notes_deleted?: number; notes_error?: string }> {
+  const films = results
+    .flatMap((result) => [result.path, ...(Array.isArray(result.with) ? result.with : [])])
+    .filter((path): path is string => typeof path === "string" && path.startsWith("exports/"));
+  if (!films.length) return {};
+  try {
+    const root = await registeredRoot(project, db);
+    const deleted = await clearNotesOf(root, (await scanProject(root)).project!.id, films, unfinished);
+    return deleted ? { notes_deleted: deleted } : {};
+  } catch (error) {
+    return { notes_error: redactProviderMessage((error as Error).message) };
+  }
 }
 
 /**

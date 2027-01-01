@@ -59,15 +59,26 @@ export async function callStudioOp<T = any>(name: string, input: Record<string, 
 /**
  * Move media the user confirmed to the OS Trash: `delete_media`, each file
  * checked and refused on its own. Answers how many went and the first reason
- * one was kept, for the view to show.
+ * one was kept, and why review notes that should have gone with a film did not,
+ * for the view to show.
  */
-export async function trashMedia(projectId: string, ids: string[]): Promise<{ deleted: number; refused: number; reason: string | null }> {
-  const result = await callOp<{ deleted: number; refused: number; results: Array<{ deleted: boolean; reason?: string }> }>(
-    projectId,
-    "delete_media",
-    { media_ids: ids },
-  );
-  return { deleted: result.deleted, refused: result.refused, reason: result.results.find((item) => !item.deleted)?.reason ?? null };
+export async function trashMedia(
+  projectId: string,
+  ids: string[],
+  options: { with_notes?: boolean } = {},
+): Promise<{ deleted: number; refused: number; reason: string | null; notesError: string | null }> {
+  const result = await callOp<{
+    deleted: number;
+    refused: number;
+    results: Array<{ deleted: boolean; reason?: string }>;
+    notes_error?: string;
+  }>(projectId, "delete_media", { media_ids: ids, ...options });
+  return {
+    deleted: result.deleted,
+    refused: result.refused,
+    reason: result.results.find((item) => !item.deleted)?.reason ?? null,
+    notesError: result.notes_error ?? null,
+  };
 }
 
 interface GenerationItem {

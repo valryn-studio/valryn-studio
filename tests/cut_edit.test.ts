@@ -399,9 +399,10 @@ test("insert and move place items in order, and the first item never keeps a dis
   let edit = (await readCut(root)).cut.edit!;
   expect(edit.map((item) => ("title" in item ? "title" : (item as { shot: string }).shot))).toEqual(["title", shots.a, shots.b]);
   await picture.updateItem(root, projectId, { item_ids: [edit[1].id!], dissolve_s: 0.5 });
-  await picture.moveItems(root, projectId, { item_ids: [edit[1].id!], to_index: 0 });
+  const [title, first, second] = edit.map((item) => item.id!);
+  await picture.moveItems(root, projectId, { item_ids: [first], to_index: 0 });
   edit = (await readCut(root)).cut.edit!;
-  expect(edit[0].id).toBe((await readCut(root)).cut.edit![0].id);
+  expect(edit.map((item) => item.id)).toEqual([first, title, second]);
   expect((edit[0] as { dissolve_s?: number }).dissolve_s).toBeUndefined();
   // Inserting at a film time splits what plays there.
   await picture.insertItems(root, projectId, { items: [{ title: "Interlude", duration_s: 1 }], at_s: 1 });

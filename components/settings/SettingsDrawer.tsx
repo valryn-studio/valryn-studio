@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect } from "react";
 import { Icon, ICON_STROKE } from "../ui/icons";
+import { Tabs } from "../ui/Tabs";
 import { useDialogFocus } from "../ui/useDialogFocus";
 import { ProjectBudget } from "./ProjectBudget";
 import { ProjectModels } from "./ProjectModels";
@@ -9,6 +10,7 @@ import { ProvidersPanel } from "./providers/ProvidersPanel";
 import type { ProviderKind } from "./providers/ProviderDetail";
 import { LanguageChoice } from "./LanguageChoice";
 import { LocalTools } from "./LocalTools";
+import { UpdateRow } from "./UpdateRow";
 import { useT, uiLocale } from "@/src/i18n";
 
 export type SettingsTab = "budget" | "providers" | "agents";
@@ -75,24 +77,18 @@ export function SettingsDrawer({ projectId, onClose, onRefresh, initialTab = "pr
           </div>
         </div>
 
-        <div className="flex rounded-block bg-surface-2 p-1 border border-hairline text-xs flex-none">
-          {[
+        <Tabs
+          fill
+          label={t("common.settings")}
+          tabs={[
             // A project's own budget, only with a project open.
-            ...(projectId ? [{ id: "budget" as const, label: t("budget.tab") }] : []),
-            { id: "providers" as const, label: t("settings.tabProviders") },
-            { id: "agents" as const, label: t("settings.tabAgents") },
-          ].map((tab) => (
-            <button
-              key={tab.id}
-              onClick={() => setActiveTab(tab.id)}
-              className={`flex-1 py-1.5 rounded-full transition-all ${
-                activeTab === tab.id ? "bg-accent text-bg font-medium shadow-sm" : "text-ink-faint hover:text-ink"
-              }`}
-            >
-              {tab.label}
-            </button>
-          ))}
-        </div>
+            ...(projectId ? [{ value: "budget" as const, label: t("budget.tab") }] : []),
+            { value: "providers" as const, label: t("settings.tabProviders") },
+            { value: "agents" as const, label: t("settings.tabAgents") },
+          ]}
+          value={activeTab}
+          onChange={setActiveTab}
+        />
 
         {settingsError && (
           <p className="text-xs text-fail bg-fail-soft p-2.5 rounded-block border border-fail/20 flex-none">{settingsError}</p>
@@ -145,6 +141,8 @@ export function SettingsDrawer({ projectId, onClose, onRefresh, initialTab = "pr
             </p>
           </div>
         )}
+
+        <UpdateRow />
       </div>
     </div>
   );

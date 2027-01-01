@@ -7,12 +7,13 @@ How jobs wait, run, recover and end, and what they cost.
 - Lanes (`queue/lanes.ts`) run beside each other, so one kind of work never waits behind another: `local`, `modal`, `fal`, `runninghub`, and this machine's own `files` (exports), `transcribe`, `motion` and `faces`. `face_fix`, clean voices and Topaz upscales use Local's GPU, so they run on `local`.
 - Slots per lane: `local` and `files` have one; the cloud lanes as many as Settings allows, which should match the RunningHub plan and Modal's `max_containers`; the rest a fixed few (`MACHINE_LANE_SLOTS`), since they share this machine's threads.
 - A slot holds its job until its tick ends, so no sibling runs, recovers or fails it.
-- Within a lane, videos go last unless they have waited `VIDEO_WAIT_MS`, and jobs on the model already loaded go first. The `dispatch_strict_order` setting runs oldest first.
+- Within a lane, long jobs (videos, upscales, face fixes, mattes) yield to short ones (stills, speech) unless the lane has not run a long job for `VIDEO_WAIT_MS` (measured from the lane's last long job in SQLite, so a backlog never starves short jobs even across a restart), and jobs on the model already loaded go first. The `dispatch_strict_order` setting runs oldest first.
 - When `local` has been idle for `LOCAL_RELEASE_GRACE_MS`, ComfyUI is asked to free its models, so a finished render does not hold RAM or VRAM. Between jobs they stay loaded.
 
 ## Dispatch, recovery and cancellation
 
 - One server owns the queue per data folder (`queue/lease.ts`). A second one on the same `data/`, such as a dev server, neither recovers nor dispatches, and `get_studio_status` names the owner.
+- The queue owner keeps the computer awake while any job is running, any queued job can run on an available lane (cloud jobs included), or a model install is active, while letting the display turn off (`queue/keep-awake.ts`). Paused jobs and jobs waiting on an offline lane do not hold it awake, and the hold releases as soon as no active work remains or when Valryn stops or crashes.
 - Remote work already recorded is recovered on its provider before anything new is dispatched. A Modal job with no recorded call is looked up there before it is failed.
 - A job of this machine's own tools that was running when Valryn stopped starts again, since it is free, but only once: one running at two stops fails, as it may be the cause.
 - A local ComfyUI that refuses connections for `LOCAL_COMFY_LOST_MS` mid-prompt fails the job as lost. One that only stops answering is busy and still rendering, so it is waited for, up to the execution limit.

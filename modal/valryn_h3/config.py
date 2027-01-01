@@ -55,6 +55,9 @@ HF_CACHE_ROOT = "/models/.valryn/hf"
 # package. Each model is a whole folder under the node's models/qwen-tts/.
 QWEN_TTS_NODE_REPO = "https://github.com/flybirdxx/ComfyUI-Qwen-TTS"
 QWEN_TTS_NODE_COMMIT = "a1328c8a731eff82cf4c205b31bdfb7f29d817f4"
+# The manifest entry whose `patches` the image applies to the node, as the
+# bundled Local install does: its decoder clicks at chunk seams as shipped.
+QWEN_TTS_NODE_ENTRY = "comfyui-node-qwen-tts-win32-x64"
 QWEN_TTS_PACKAGE = "qwen-tts==0.1.1"
 # qwen-tts is written for this transformers; ComfyUI's floor is 4.50.3.
 QWEN_TTS_TRANSFORMERS = "transformers==4.57.3"

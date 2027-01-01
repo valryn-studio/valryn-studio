@@ -5,9 +5,20 @@ import { SELECTION_OPS } from "./selections";
 import { INSPECT_OPS } from "./inspect";
 import { MODEL_OPS } from "./models";
 import { COMFYUI_OPS } from "./comfyui";
+import { UPDATE_OPS } from "./update";
 import { JOB_OPS } from "./jobs";
 import { GENERATION_OPS } from "./generation";
-import { continueShotOp, enhanceVoice, excerptAudio, removeBackground, transcribe, upscale, upscaleFilm, useCutout } from "./media";
+import {
+  continueShotOp,
+  enhanceVoice,
+  excerptAudio,
+  removeBackground,
+  repairClickOp,
+  transcribe,
+  upscale,
+  upscaleFilm,
+  useCutout,
+} from "./media";
 import { ARCHIVE_OPS } from "./archive";
 import { FACE_OPS } from "./faces";
 import { DRAFT_OPS } from "./drafts";
@@ -73,6 +84,7 @@ export const OPS: readonly Op[] = [
   ...INSPECT_OPS,
   ...MODEL_OPS,
   ...COMFYUI_OPS,
+  ...UPDATE_OPS,
   getCut,
   ...BEAT_OPS,
   split,
@@ -113,6 +125,7 @@ export const OPS: readonly Op[] = [
   ...DRAFT_OPS,
   enhanceVoice,
   excerptAudio,
+  repairClickOp,
   transcribe,
   removeBackground,
   useCutout,

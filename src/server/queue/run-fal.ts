@@ -316,9 +316,10 @@ export async function runFalJob(worker: WorkerContext, job: QueueJob, db: Databa
         return resolved;
       };
       const anchors = snapshot.media.frame_anchors;
-      const references = snapshot.media.references.filter(
-        (ref) => ref.kind === "image" && ref.role !== "frame_start" && ref.role !== "frame_end",
-      );
+      const queuedReferences = (kind: "image" | "video") =>
+        snapshot.media.references
+          .filter((ref) => ref.kind === kind && ref.role !== "frame_start" && ref.role !== "frame_end")
+          .map((ref) => queuedFile(ref.file_path, ref.fingerprint)!);
       const videoUrl = await generateVideoWithFalWorkflow({
         endpoint: workflow.endpoint,
         body: workflow.input,
@@ -332,7 +333,8 @@ export async function runFalJob(worker: WorkerContext, job: QueueJob, db: Databa
         },
         startFramePath: queuedFile(anchors?.start, anchors?.start_fingerprint),
         endFramePath: queuedFile(anchors?.end, anchors?.end_fingerprint),
-        referenceImagePaths: references.map((ref) => queuedFile(ref.file_path, ref.fingerprint)!),
+        referenceImagePaths: queuedReferences("image"),
+        referenceVideoPaths: queuedReferences("video"),
         referenceAudioPaths: ((params.reference_audio_paths ?? []) as string[]).map((file) => queuedFile(file)!),
         falKey,
         beforeSubmit: () => worker.assertLive(db, job),

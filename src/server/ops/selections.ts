@@ -3,6 +3,7 @@ import { defineOp, opError } from "./define";
 import { conditioningSchema } from "../project-fs/format";
 import {
   assignCutAudioFiles,
+  clearDeletedNotes,
   deleteAssetFolder,
   deleteMedia,
   deleteMediaBatch,
@@ -132,7 +133,7 @@ export const renameMediaOp = defineOp({
 export const deleteMediaOp = defineOp({
   name: "delete_media",
   description:
-    "Only when the user asks: move media files (a take, storyboard, still, video, speech, music, SFX, voice or export) and their sidecars to OS Trash. Name one with media_id, or the files the user confirmed with media_ids (up to 100); each is refused on its own while it is a pinned take, while the cut plays it (409 with blocked_by cut.json), while the conditioning of a shot names it, while its shot, scene or asset has queued or running jobs or such a job uses the file, while any file made from it remains (409 with blocked_by naming them; delete those first, or name them in the same call, which orders itself), or for a voice a character or narrator speaks in, and the result lists each. dry_run: true runs the same checks and moves nothing, answering what a real call would delete and refuse. Folders have delete_shot, delete_scene and delete_asset.",
+    "Only when the user asks: move media files (a take, storyboard, still, video, speech, music, SFX, voice or export) and their sidecars to OS Trash. Name one with media_id, or the files the user confirmed with media_ids (up to 100); each is refused on its own while it is a pinned take, while the cut plays it (409 with blocked_by cut.json), while the conditioning of a shot names it, while its shot, scene or asset has queued or running jobs or such a job uses the file, while any file made from it remains (409 with blocked_by naming them; delete those first, or name them in the same call, which orders itself), or for a voice a character or narrator speaks in, and the result lists each. dry_run: true runs the same checks and moves nothing, answering what a real call would delete and refuse. Accepted review notes go with the last film that showed them (notes_deleted); the others stay unless with_notes. Folders have delete_shot, delete_scene and delete_asset.",
   kind: "write",
   input: {
     media_id: z.string().optional().describe("Media id from list_media, or its project-relative path."),
@@ -141,11 +142,22 @@ export const deleteMediaOp = defineOp({
       .boolean()
       .optional()
       .describe("true: check each file as a delete would and report would_delete or the refusal per file; nothing moves."),
+    with_notes: z
+      .boolean()
+      .default(false)
+      .describe(
+        "true: also delete, for good, the review notes written on these exports that are not accepted yet. Only when the user asks.",
+      ),
   },
-  run: async ({ media_id, media_ids, dry_run }, { project, db }) => {
+  run: async ({ media_id, media_ids, dry_run, with_notes }, { project, db }) => {
     if (!media_id === !media_ids) throw opError(400, "Name media_id or media_ids, not both.");
     if (dry_run) return deleteMediaBatch(project.root, media_id ? [media_id] : media_ids!, db, { dryRun: true });
-    return media_id ? deleteMedia(project.root, media_id, db) : deleteMediaBatch(project.root, media_ids!, db);
+    if (media_id) {
+      const result = await deleteMedia(project.root, media_id, db);
+      return { ...result, ...(await clearDeletedNotes(project.root, [result], with_notes, db)) };
+    }
+    const batch = await deleteMediaBatch(project.root, media_ids!, db);
+    return { ...batch, ...(await clearDeletedNotes(project.root, batch.results, with_notes, db)) };
   },
 });
 

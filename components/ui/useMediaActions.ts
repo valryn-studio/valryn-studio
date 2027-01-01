@@ -47,10 +47,10 @@ export function useMediaActions({
 
   return {
     /** Move files to the OS Trash. One refused file shows its reason; several show how many stayed. */
-    trash: (ids: string[], failed: string) =>
+    trash: (ids: string[], failed: string, options?: { with_notes?: boolean }) =>
       takeAway(ids, failed, async () => {
-        const { deleted, refused, reason } = await trashMedia(projectId, ids);
-        if (!refused) return null;
+        const { deleted, refused, reason, notesError } = await trashMedia(projectId, ids, options);
+        if (!refused) return notesError && t("drafts.notesNotDeleted", { reason: notesError });
         return ids.length === 1 && reason ? reason : t("library.partialTrash", { deleted, refused, reason: reason ?? "" });
       }),
 

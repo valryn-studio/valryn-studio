@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import Database from "better-sqlite3";
-import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { copyFile, mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { tmpdir } from "node:os";
@@ -14,6 +14,15 @@ import { getSchemaSql } from "../src/server/db/migrate";
 */
 let db: Database.Database;
 vi.mock("../src/server/db/connection", () => ({ getDb: () => db }));
+vi.mock("../src/server/media/system-trash", async () => {
+  const fs = await import("node:fs");
+  return {
+    moveManyToSystemTrash: vi.fn((paths: string[]) => {
+      for (const file of paths) if (fs.existsSync(file)) fs.unlinkSync(file);
+      return [];
+    }),
+  };
+});
 /** Every read of the whole folder. */
 const scans = vi.fn();
 vi.mock("../src/server/project-fs/scan", async (original) => {
@@ -28,6 +37,7 @@ vi.mock("../src/server/project-fs/scan", async (original) => {
 });
 const { registerProjectRoot } = await import("../src/server/project-fs/registry");
 const { assembleCut, resolveCut } = await import("../src/server/project-fs/cut");
+const { assembleEdit } = await import("../src/server/project-fs/edit-assembly");
 const { validateProject } = await import("../src/server/project-fs/validate");
 const { projectOp } = await import("./helpers/api");
 
@@ -167,20 +177,21 @@ test("a note stays on its shot when the cut is reordered, trimmed and retaken", 
   expect(await now()).toBeNull();
 }, 60_000);
 
-test("a scene render is listed by its scene and takes notes that find the cut", async () => {
+test("a render of one scene is listed by its scene and takes notes; a leftover part in exports/scenes is no film", async () => {
   const film = await exported();
   const scene = JSON.parse(await readFile(join(root, "scenes", "01-intro", "scene.json"), "utf8"));
-  const made = await assembleCut(root, undefined, {}, [scene.id]);
-  const path = `exports/scenes/${made.path.replace(/\\/g, "/").split("/").pop()}`;
+  const made = await assembleEdit(root, { scene_id: scene.id });
+  const path = made.path!;
+  // A leftover from when a film was joined from scene renders is no export.
+  await mkdir(join(root, "exports", "scenes"), { recursive: true });
+  await copyFile(join(root, film), join(root, "exports", "scenes", "old.mp4"));
   const drafts = (await op("list_exports")).exports;
+  expect(drafts.map((draft: { path: string }) => draft.path).sort()).toEqual([film, path].sort());
   expect(drafts.find((draft: { path: string }) => draft.path === path).scenes).toEqual([{ id: scene.id, number: 1, name: "Intro" }]);
   expect(drafts.find((draft: { path: string }) => draft.path === film).scenes).toBeNull();
-  const items = (await resolveCut(root)).items;
-  expect(await op("add_review_note", { export: path, at_s: 4, text: "Too green" })).toMatchObject({
-    export: path,
-    item: { item_id: items[1].item_id, source_s: 1 },
-    cut: { item_id: items[1].item_id, at_s: 4 },
-  });
+  // It has no place on the cut's clock, so a note on it keeps to the film's own time.
+  expect(await op("add_review_note", { export: path, at_s: 4, text: "Too green" })).toMatchObject({ export: path, at_s: 4, cut: null });
+  expect(await refused("add_review_note", { export: "exports/scenes/old.mp4", at_s: 0, text: "x" })).toBe(400);
   expect(await refused("add_review_note", { export: "exports/other/film.mp4", at_s: 0, text: "x" })).toBe(400);
 }, 60_000);
 
@@ -220,9 +231,44 @@ test("a note not yet accepted is carried onto the newest render, where its shot 
     before: { path: "scenes/01-intro/shots/02-b/takes/take-01.mp4", at_s: 1 },
   });
 
-  // Accepted, it is finished with and no longer follows the film.
+  // Accepted, it stays on the film it was accepted on, and the next one starts without it.
   await op("update_review_note", { note_id: note.id, accepted: true });
-  expect((await on(second)).map((entry: { id: string }) => entry.id)).toEqual([late.id, lost.id]);
+  expect((await on(second))[0]).toMatchObject({ id: note.id, state: "accepted", carried: true, at: { at_s: 1 } });
+  const third = `exports/${(await assembleCut(root)).path.replace(/\\/g, "/").split("/").pop()}`;
+  expect(third).not.toBe(second);
+  const ids = async (film: string) => (await on(film)).map((entry: { id: string }) => entry.id);
+  expect(await ids(third)).toEqual([late.id, lost.id]);
+  expect(await ids(second)).toContain(note.id);
+  // Taken back, it follows the film again.
+  await op("update_review_note", { note_id: note.id, accepted: false });
+  expect(await ids(second)).not.toContain(note.id);
+  expect(await ids(third)).toContain(note.id);
+}, 60_000);
+
+test("deleting a film takes its accepted notes, and the unfinished ones only when asked", async () => {
+  const first = await exported();
+  const add = async (film: string, text: string) => (await op("add_review_note", { export: film, at_s: 1, text })).id;
+  const own = await add(first, "Accepted on the first film");
+  await op("update_review_note", { note_id: own, accepted: true });
+  const carried = await add(first, "Accepted on the second film");
+  const open = await add(first, "Still open");
+  const second = `exports/${(await assembleCut(root)).path.replace(/\\/g, "/").split("/").pop()}`;
+  await op("update_review_note", { note_id: carried, accepted: true });
+  const left = async () => (await op("list_review_notes")).notes.map((note: { id: string }) => note.id).sort();
+  const film = (await op("list_exports")).exports.find((entry: { path: string }) => entry.path === first);
+  expect(film.unfinished_notes).toBe(1);
+
+  // A dry run changes nothing; then the note the second film shows stays, and so does the open one.
+  await op("delete_media", { media_ids: [first], dry_run: true, with_notes: true });
+  expect(await left()).toEqual([own, carried, open].sort());
+  expect(await op("delete_media", { media_ids: [first] })).toMatchObject({ deleted: 1, notes_deleted: 1 });
+  expect(await left()).toEqual([carried, open].sort());
+
+  const late = await add(second, "Open on the second film");
+  expect(await op("delete_media", { media_id: second, with_notes: true })).toMatchObject({ deleted: true, notes_deleted: 2 });
+  // Only those written on the deleted film go.
+  expect(await left()).toEqual([open]);
+  expect(await left()).not.toContain(late);
 }, 60_000);
 
 test("a fix goes open, fixed, accepted, and a follow-up keeps what was said", async () => {
@@ -236,6 +282,13 @@ test("a fix goes open, fixed, accepted, and a follow-up keeps what was said", as
   expect(back).toMatchObject({ state: "open", text: "Too dark", follow_ups: [{ text: "Still too dark", reply: "Brighter." }] });
   expect(back.reply).toBeUndefined();
   expect((await op("list_review_notes", { open: true })).notes).toHaveLength(1);
+
+  // Words already sent can be corrected, and nothing else about the note moves.
+  const { at } = back.follow_ups[0];
+  await op("update_review_note", { note_id: id, follow_ups: [{ at, text: "A little darker" }] });
+  expect(await now()).toEqual({ ...back, follow_ups: [{ ...back.follow_ups[0], text: "A little darker" }] });
+  expect(await refused("update_review_note", { note_id: id, text: "Lost", follow_ups: [{ at: "never", text: "x" }] })).toBe(404);
+  expect((await now()).text).toBe("Too dark");
 
   // Fixed in a cut saved after this film: the film does not show it yet.
   await new Promise((resolve) => setTimeout(resolve, 1100));
@@ -277,7 +330,8 @@ test("several fixes are accepted in one call, and taken back, all or none", asyn
 test("a note is changed while the notes are being read", async () => {
   const film = await exported();
   const { id } = await op("add_review_note", { export: film, at_s: 1, text: "Too dark" });
-  const { readNotes, updateReviewNote } = await import("../src/server/project-fs/drafts");
+  const { updateReviewNote } = await import("../src/server/project-fs/drafts");
+  const { readNotes } = await import("../src/server/project-fs/review-notes");
   for (let turn = 0; turn < 12; turn++) {
     const reads = Array.from({ length: 6 }, async (_, late) => {
       for (let wait = 0; wait < late; wait++) await new Promise((resolve) => setImmediate(resolve));

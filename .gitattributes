@@ -1,2 +1,4 @@
 *.patch text eol=lf
 *.abc text eol=lf
+# cmd finds goto labels by byte offset, which goes wrong with bare LF.
+*.bat text eol=crlf

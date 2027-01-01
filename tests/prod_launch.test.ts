@@ -115,7 +115,7 @@ describe("the launchers", () => {
   it("hold the window open once the server stops, so its last lines can be read", () => {
     // Source assertion: a console window cannot be observed from a test.
     for (const file of ["start.bat", "scripts/release/start.bat"])
-      expect(readFileSync(path.join(ROOT, file), "utf8").trimEnd()).toMatch(/\r?\npause$/);
+      expect(readFileSync(path.join(ROOT, file), "utf8").trimEnd()).toMatch(/\r?\npause( & exit \/b)?$/);
   });
 
   /*

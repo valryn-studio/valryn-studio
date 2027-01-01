@@ -5,10 +5,12 @@ import { defineOp } from "./define";
 import { scanProject } from "../project-fs/scan";
 
 /*
-  The film agent's reports to the people who build Valryn: what failed, what
-  it needed and Valryn does not offer, where the guide was wrong, and ideas.
-  Appended as Markdown to data/feedback/feedback.md in the install (outside
-  any project), which the developers read; the agent never reads it back.
+  Local feedback log: appends the film agent's notes (what failed, what it
+  needed, where the guide was wrong, and ideas) as Markdown to
+  data/feedback/feedback.md on this computer only (outside any project).
+  Nothing is sent over the network; for a fault worth reporting to the Valryn
+  team, the user can click "Report a problem" in Settings or on a failed job
+  in Jobs to open a pre-filled GitHub issue form.
 */
 
 /** The feedback folder: data/feedback/, or VALRYN_FEEDBACK_DIR (tests). */
@@ -21,7 +23,7 @@ export const FEEDBACK_KINDS = ["bug", "missing", "guide", "friction", "idea"] as
 export const sendFeedback = defineOp({
   name: "send_feedback",
   description:
-    "Tell the people who build Valryn what to fix or add. kind: bug (an op failed or did the wrong thing), missing (you needed something Valryn does not offer, and what you would have done instead), guide (the guide was wrong, unclear or missing something), friction (it worked but took too many steps or retries), idea. Name the ops involved in `ops`. Plain text, specific: what you did, what happened, what you expected. Recorded in the install, outside this project. Free.",
+    "Append a local note to data/feedback/feedback.md on this computer (never sent over the network). kind: bug (an op failed or did the wrong thing), missing (you needed something Valryn does not offer, and what you would have done instead), guide (the guide was wrong, unclear or missing something), friction (it worked but took too many steps or retries), idea. Name the ops involved in `ops`. For a fault worth reporting to the Valryn team, tell the user about the Report a problem button in Settings (or on the failed job in Jobs), which opens a pre-filled GitHub issue form. Free.",
   kind: "write",
   input: {
     kind: z.enum(FEEDBACK_KINDS),

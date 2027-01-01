@@ -13,15 +13,18 @@
  *   - Secret redaction in `/api/settings`
  *   - Local ComfyUI connection test + `list_model_packs`
  *   - Creating and validating a real project folder outside the install
+ * Then updates that install twice through its own `start.bat`: to a good
+ * release, and to one that cannot start, which must be put back.
  */
 import { execFileSync, spawn } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { BUNDLED_DIR, bundledToolPath } from "../src/server/install-layout.mjs";
+import { PROTECTED, stage, UPDATE_DIR } from "./apply-update.mjs";
 import { forbiddenFiles, listFiles } from "./release.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -48,6 +51,7 @@ const REQUIRED_FILES = [
   "scripts/motion-lint.mjs",
   "scripts/motion-render.mjs",
   "scripts/motion-fence.mjs",
+  "scripts/apply-update.mjs",
 ];
 
 const log = (msg) => console.log(`[release-smoke] ${msg}`);
@@ -335,6 +339,92 @@ async function runApiSmoke(origin, projectsParent) {
   log("Project creation & validation OK.");
 }
 
+/** `start.bat` on the test's own port: 3000 may be the user's running app. */
+function usePort(file, port) {
+  writeFileSync(file, readFileSync(file, "utf8").replaceAll("3000", String(port)));
+}
+
+/** A second release, unpacked where the server would have put it and staged as the server does. */
+function stageRelease(appDir, unpackInto, port, version, breakServer = false) {
+  const next = path.join(appDir, UPDATE_DIR, "new");
+  mkdirSync(next, { recursive: true });
+  unpackInto(next);
+  const record = path.join(next, "VERSION.json");
+  writeFileSync(record, JSON.stringify({ ...JSON.parse(readFileSync(record, "utf8")), version }));
+  usePort(path.join(next, "start.bat"), port);
+  if (breakServer) writeFileSync(path.join(next, "server.js"), "process.exit(3);\n");
+  stage(appDir);
+}
+
+/** Two updates through the real launcher, swap script and server exit. */
+async function runUpdateSmoke(appDir, unpackInto) {
+  const port = await findFreePort();
+  const origin = `http://127.0.0.1:${port}`;
+  const op = async (name) => {
+    const res = await fetch(`${origin}/api/ops/${name}`, {
+      method: "POST",
+      // A new connection each time: a kept one belongs to a server that has since been replaced.
+      headers: { "Content-Type": "application/json", Connection: "close" },
+      body: "{}",
+    });
+    const body = await res.json();
+    assert(body.ok, `${name} failed: ${JSON.stringify(body)}`);
+    return body.result;
+  };
+  usePort(path.join(appDir, "start.bat"), port);
+  // What Modal's setup leaves inside a shipped folder.
+  const environment = path.join(appDir, "modal", ".venv", "keep.txt");
+  mkdirSync(path.dirname(environment), { recursive: true });
+  writeFileSync(environment, "keep");
+
+  stageRelease(appDir, unpackInto, port, "99.0.0");
+  log("Updating through start.bat ...");
+  let output = "";
+  const launcher = spawn("cmd.exe", ["/d", "/c", ".\\start.bat"], {
+    cwd: appDir,
+    // VALRYN_RESTARTED keeps the launcher from opening a browser.
+    env: { ...process.env, VALRYN_RESTARTED: "1" },
+    stdio: ["pipe", "pipe", "pipe"],
+  });
+  for (const stream of [launcher.stdout, launcher.stderr]) stream.on("data", (chunk) => (output += chunk));
+  const until = async (what, check) => {
+    const deadline = Date.now() + 60_000;
+    while (Date.now() < deadline) {
+      if (await Promise.resolve(check()).catch(() => false)) return;
+      assert(launcher.exitCode === null, `start.bat ended before ${what}.\n${output}`);
+      await new Promise((r) => setTimeout(r, 300));
+    }
+    throw new Error(`Timed out waiting for ${what}.\n${output}`);
+  };
+  try {
+    await until("the new version", async () => (await op("get_update_status")).version === "99.0.0");
+    assert(!existsSync(path.join(appDir, UPDATE_DIR)), "The replaced version was not cleared after the new one started");
+    assert(existsSync(environment), "modal/.venv did not survive the update");
+    assert((await op("list_projects")).projects.length === 1, "The project list did not survive the update");
+    log("Updated: new version running, old one cleared, projects and Modal environment kept.");
+
+    stageRelease(appDir, unpackInto, port, "99.0.1", true);
+    const { server_pid: before } = await op("get_update_status");
+    await op("install_update");
+    await until("the offer to go back", () => output.includes("Go back to the previous version"));
+    launcher.stdin.write("Y\r\n");
+    await until("the previous version", async () => (await op("get_update_status")).server_pid !== before);
+    const status = await op("get_update_status");
+    assert(status.version === "99.0.0", `Expected 99.0.0 back, found ${status.version}`);
+    assert(/99\.0\.1 did not start/.test(status.error ?? ""), `The failed update is not reported: ${status.error}`);
+    assert((await op("list_projects")).projects.length === 1, "The project list did not survive going back");
+    assert(existsSync(environment), "modal/.venv did not survive going back");
+    log("A release that cannot start was put back, and Settings says so.");
+  } finally {
+    // The launcher this test started, with the server under it.
+    if (launcher.exitCode === null) {
+      const gone = new Promise((r) => launcher.once("exit", r));
+      execFileSync("taskkill", ["/PID", String(launcher.pid), "/T", "/F"], { stdio: "ignore" });
+      await gone;
+    }
+  }
+}
+
 async function main() {
   if (process.platform !== "win32") throw new Error("The portable release smoke test runs on Windows.");
   const explicitDir = arg("dir");
@@ -343,12 +433,19 @@ async function main() {
   mkdirSync(projectsParent, { recursive: true });
 
   let appDir;
+  let unpackInto;
   let cleanupAppData = false;
   try {
     if (explicitDir) {
       appDir = path.resolve(explicitDir);
       assert(existsSync(path.join(appDir, "server.js")), `${appDir} has no server.js`);
       assert(!existsSync(path.join(appDir, "data")), `${appDir} already has a data/ folder; smoke test requires a clean release folder.`);
+      // Updated on a copy: the assembled folder stays as it was built.
+      const source = appDir;
+      unpackInto = (dir) => {
+        for (const name of readdirSync(source))
+          if (!PROTECTED.includes(name)) cpSync(path.join(source, name), path.join(dir, name), { recursive: true });
+      };
       cleanupAppData = true;
     } else {
       const zip = arg("zip") ? path.resolve(arg("zip")) : newestZip();
@@ -358,6 +455,7 @@ async function main() {
       log(`Extracting ${path.basename(zip)} ...`);
       const bsdtar = path.join(process.env.SystemRoot ?? "C:\\Windows", "System32", "tar.exe");
       execFileSync(bsdtar, ["-x", "-f", zip, "-C", extractDir], { stdio: "pipe" });
+      unpackInto = (dir) => execFileSync(bsdtar, ["-x", "-f", zip, "-C", dir, "--strip-components", "1"], { stdio: "pipe" });
       appDir = path.join(extractDir, "Valryn_Studio");
       assert(existsSync(path.join(appDir, "server.js")), `Extracted zip did not contain Valryn_Studio/server.js`);
     }
@@ -387,13 +485,22 @@ async function main() {
       await waitForServer(origin, serverProc, logs);
       log("Packaged server is up.");
       await runApiSmoke(origin, projectsParent);
-      log("ALL RELEASE SMOKE CHECKS PASSED.");
     } finally {
       if (serverProc.exitCode === null) {
         serverProc.kill();
         await new Promise((r) => serverProc.once("exit", r));
       }
     }
+
+    let updateDir = appDir;
+    if (explicitDir) {
+      updateDir = path.join(scratch, "update");
+      mkdirSync(updateDir);
+      unpackInto(updateDir);
+      cpSync(path.join(appDir, "data"), path.join(updateDir, "data"), { recursive: true });
+    }
+    await runUpdateSmoke(updateDir, unpackInto);
+    log("ALL RELEASE SMOKE CHECKS PASSED.");
   } finally {
     if (cleanupAppData && appDir) rmSync(path.join(appDir, "data"), { recursive: true, force: true });
     rmSync(scratch, { recursive: true, force: true });

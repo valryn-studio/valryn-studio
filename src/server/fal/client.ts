@@ -377,6 +377,7 @@ export async function generateVideoWithFalWorkflow(options: {
   startFramePath?: string;
   endFramePath?: string;
   referenceImagePaths?: string[];
+  referenceVideoPaths?: string[];
   referenceAudioPaths?: string[];
   falKey: string;
   beforeSubmit?: () => void;
@@ -390,6 +391,7 @@ export async function generateVideoWithFalWorkflow(options: {
     start_frame: options.startFramePath ? await uploadToFal(options.startFramePath, "start_frame") : undefined,
     end_frame: options.endFramePath ? await uploadToFal(options.endFramePath, "end_frame") : undefined,
     reference_images: options.referenceImagePaths?.length ? await uploadAll(options.referenceImagePaths, "reference") : undefined,
+    reference_videos: options.referenceVideoPaths?.length ? await uploadAll(options.referenceVideoPaths, "reference_video") : undefined,
     reference_audio: options.referenceAudioPaths?.length ? await uploadAll(options.referenceAudioPaths, "reference_audio") : undefined,
   });
   options.onProgress?.("Starting generation on FAL.ai...", 0.25);

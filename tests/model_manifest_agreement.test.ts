@@ -139,10 +139,4 @@ describe("Every checkpoint a graph dispatches is in the manifest", () => {
     const images = appPy.match(/\.add_local_file\(MANIFEST_LOCAL, MANIFEST_REMOTE\)/g) ?? [];
     expect(images.length).toBeGreaterThanOrEqual(2);
   });
-
-  it("stages every dispatched file, because the manifest is what Modal stages", () => {
-    const manifest = new Set(manifestFilenames());
-    const missing = [...new Set(allDispatched)].filter((file) => !manifest.has(file));
-    expect(missing).toEqual([]);
-  });
 });

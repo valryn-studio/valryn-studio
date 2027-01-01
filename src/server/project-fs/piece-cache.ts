@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { copyFile, mkdir, readdir, readFile, rename, stat, unlink } from "node:fs/promises";
+import { mkdir, readdir, readFile, rename, stat, unlink } from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
 import { pruneCacheDir, touchCacheEntry } from "../media/cache-prune";
@@ -124,38 +124,6 @@ async function makePiece(
     };
   }
   return { video, audio, reused: false };
-}
-
-/**
- * Where a scene render's take sound is kept, by its picture key: beside the
- * pieces and pruned with them, so a film joining the render reads it rather
- * than encoding the scene again. A pruned one makes the scene render again.
- */
-export function keptSoundPath(pictureKey: string): string {
-  return path.join(cacheRoot, `${createHash("sha256").update(`scene-sound:${pictureKey}`).digest("hex")}.wav`);
-}
-
-/** Keep a scene render's take sound under its picture key. */
-export async function keepSound(file: string, pictureKey: string): Promise<void> {
-  await mkdir(cacheRoot, { recursive: true });
-  const target = keptSoundPath(pictureKey);
-  const temporary = `${target.slice(0, -4)}.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2, 8)}.tmp.wav`;
-  await copyFile(file, temporary);
-  await rename(temporary, target).catch(() => unlink(temporary).catch(() => {}));
-}
-
-/** A kept take sound, marked used, or null when it is gone. */
-export async function keptSound(pictureKey: string): Promise<string | null> {
-  const file = keptSoundPath(pictureKey);
-  if (
-    !(await stat(file).then(
-      (info) => info.isFile() && info.size > 0,
-      () => false,
-    ))
-  )
-    return null;
-  await touchCacheEntry(file);
-  return file;
 }
 
 /** Remove pieces unused for 30 days, past 4 GB the least recently used, and interrupted encodes. */

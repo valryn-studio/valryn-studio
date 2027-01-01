@@ -9,7 +9,7 @@ import { mediaGrid } from "../ui/frame";
 import { MediaPager, useLibraryPage, useStepBackFromEmptyPage } from "../ui/MediaPager";
 import { ActionError } from "../ui/ActionError";
 import { FileDropOverlay } from "../ui/FileDrop";
-import { FilterTabs } from "../ui/FilterTabs";
+import { Tabs } from "../ui/Tabs";
 import { mediaMenu } from "../ui/media-menu";
 import { useMediaActions } from "../ui/useMediaActions";
 import { useMediaUpload } from "../ui/useMediaUpload";
@@ -164,7 +164,7 @@ export function AudioView({ projectId, heading, onRefresh, refreshTrigger, onReu
           {heading}
 
           {/* Filter tabs */}
-          <FilterTabs
+          <Tabs
             label={t("audioView.filter")}
             tabs={[
               ...AUDIO_KIND_TABS.map((option) => ({ ...option, label: t(option.label) })),

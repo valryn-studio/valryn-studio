@@ -69,7 +69,7 @@ export async function processAssembleJob(worker: WorkerContext, job: QueueJob, d
             const probe = await probeVideoAsync(source);
             if (probe.width && probe.height && !needsUpscale({ width: probe.width, height: probe.height }, frame!)) return null;
             const sourceHash = await hashFileAsync(source);
-            const child = findReusableUpscale(scan, takePath, target as UpscaleTarget, { sourceHash, fit });
+            const child = findReusableUpscale(scan, takePath, target as UpscaleTarget, { sourceHash, fit, frame });
             if (!child) return null;
             const childAbs = await resolveProjectPath(root, child.path).catch(() => null);
             if (!childAbs || !(await fs.promises.stat(childAbs).catch(() => null))?.size) return null;
@@ -80,7 +80,7 @@ export async function processAssembleJob(worker: WorkerContext, job: QueueJob, d
       }
       const rendered = request.zip
         ? await exportCutStems(root, reuseUpscale, which, frame)
-        : await assembleCut(root, reuseUpscale, which, request.scenes, frame);
+        : await assembleCut(root, reuseUpscale, which, frame);
       output = rendered.path;
       result = {
         missing_shots: rendered.missing_shots,
@@ -93,9 +93,6 @@ export async function processAssembleJob(worker: WorkerContext, job: QueueJob, d
           : {}),
         ...(reusedUpscales.length ? { reused_upscales: reusedUpscales } : {}),
       };
-      // The scene renders the film was joined from (or the one a scene render made), each marked reused or made now.
-      if ("scene_renders" in rendered && Array.isArray(rendered.scene_renders) && rendered.scene_renders.length)
-        result.scene_renders = rendered.scene_renders;
       // A file per language: every one is named, and the first stays the job's output.
       const files = "exports" in rendered ? rendered.exports : undefined;
       if (files) result.exports = files;
@@ -123,15 +120,9 @@ export async function processAssembleJob(worker: WorkerContext, job: QueueJob, d
       result = rest;
     }
     worker.assertLive(db, job);
-    // Older renders of the films this job made go to the Trash: the newest two of each stay (export-series.ts).
+    // Older renders of the films this job made go to the Trash: the newest EXPORTS_KEPT of each stay (export-series.ts).
     if (output) {
-      const made = [
-        output,
-        ...((result.exports as Array<{ path: string }> | undefined) ?? []).map((file) => file.path),
-        ...((result.scene_renders as Array<{ path: string; reused: boolean }> | undefined) ?? [])
-          .filter((render) => !render.reused)
-          .map((render) => render.path),
-      ];
+      const made = [output, ...((result.exports as Array<{ path: string }> | undefined) ?? []).map((file) => file.path)];
       const retired = await retireExports(root, job.project_id, db, made, job.id).catch((error) => {
         logWarn("ffmpeg", "Old exports were not retired", error?.message ?? String(error));
         return [];

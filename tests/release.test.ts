@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "fs";
 import os from "os";
 import path from "path";
+import { ASK_ROLLBACK, RELAUNCH } from "../scripts/apply-update.mjs";
 import { forbiddenFiles, packageClosure, RUNTIME_PATHS, ytDlpFolder } from "../scripts/release.mjs";
 
 const ROOT = process.cwd();
@@ -138,5 +139,18 @@ describe("the portable release", () => {
     const text = bytes.toString("utf8");
     expect(text).toContain('"bundled\\node\\node.exe" server.js');
     expect(text).toContain('set "HOSTNAME=127.0.0.1"');
+  });
+
+  it("swaps an update in from one block, since the swap replaces the launcher cmd is reading", () => {
+    const text = readFileSync(path.join(ROOT, "scripts", "release", "start.bat"), "utf8").replaceAll("\r\n", "\n");
+    for (const relaunch of text.matchAll(/call "\.\\start\.bat"\n(.*)\n/g)) expect(relaunch[1].trim()).toBe("exit /b");
+    // The exit codes are the swap script's own.
+    expect(text).toContain(`if errorlevel ${RELAUNCH} (\n        call ".\\start.bat"`);
+    expect(text).toContain(`if errorlevel ${ASK_ROLLBACK} goto askback`);
+    expect(text).toContain('set "VALRYN_LAUNCHER=1"');
+    // A killed swap exits negative, which `if errorlevel 1` does not catch.
+    expect(text).toContain("if not errorlevel 0 goto updatefailed");
+    // Nothing is read from the file after the last wait, when another window may have replaced it.
+    expect(text.trimEnd().split("\n").at(-1)).toBe("pause & exit /b");
   });
 });

@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, type RefObject } from "react";
+import { fromOpenList } from "./fromOpenList";
 
 /** Closes an open menu on a press outside `ref` (and outside `also`, for a menu drawn elsewhere than its button), and on Escape when asked. */
 export function useDismiss(
@@ -16,7 +17,7 @@ export function useDismiss(
       if (ref.current && !ref.current.contains(event.target as Node)) close();
     };
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") close();
+      if (event.key === "Escape" && !fromOpenList(event)) close();
     };
     document.addEventListener("mousedown", onPress);
     if (escape) document.addEventListener("keydown", onKey);

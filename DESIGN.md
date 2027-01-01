@@ -23,7 +23,7 @@ How the interface should look and behave, and why. The code shows what each scre
 
 ## Editing
 
-- There is no Save button on details (`useAutosaveForm`): a field saves when it is left. Only changed fields are sent, what the agent writes shows in untouched ones, and a refusal keeps the draft with its reason.
+- There is no Save button on the script, the look or details (`useAutosaveForm`): a field saves when it is left. Only changed fields are sent, what the agent writes shows in untouched ones, and a refusal keeps the draft with its reason.
 - Activity phrases say what a call does, never past tense, since a call may be refused or only queued.
 - Bulk mode only adds checkboxes. A tick takes the whole stack, and the confirmation counts the files.
 - Storyboards come from generation, so a shot's Storyboard tab has no Upload or Add.
@@ -33,7 +33,7 @@ How the interface should look and behave, and why. The code shows what each scre
 ## Assembly
 
 - The person and the film agent change the same `cut.json` through the same ops.
-- It opens on Review when there is a whole film, else on the cut. Review lists whole films only, newest first; scene renders are parts of an export and are left out.
+- It opens on Review when there is a whole film, else on the cut. Review lists whole films only, newest first; a render of one scene is left out.
 - Notes stay in Review: a note's time, arrow and pin move the film, and only Edit cut leads to the editor. The person's words are plain text; the agent's replies are a darker box headed Agent.
 - An unaccepted note carries to the newest film. Accepting is the person's decision, and Check fixes shows the old and new moments side by side. Accept all, for after a watch, takes every fix the film shows, leaves those made after it, and offers Undo in place of a confirmation.
 - Adding, removing and accepting a note show at once, and are put back with the reason if refused.
@@ -65,6 +65,10 @@ How the interface should look and behave, and why. The code shows what each scre
 ### Surfaces and motion
 
 - Borderless cards, hairline dense rows, tabular numerals, 16–20px media radii, pill controls.
+- `Tabs` switches views of one thing (Read / Edit, Review / Edit cut), filters a library and picks one of a few settings, so the current choice always shows. A button does something, and never flips its label to say which view is open.
+- White fill is for the main action alone. A chosen tab, chip or setting is a lift in grey.
+- Dropdowns and checkboxes are plain `<select>` and `<input type="checkbox">`, drawn once in `app/globals.css`. A tooltip is a plain `title`, drawn by `Tooltips`.
+- A film plays in `FilmPlayer`, with its controls under the picture.
 - Only progress, loading and state changes animate.
 
 ## Interface words

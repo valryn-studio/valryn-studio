@@ -129,10 +129,11 @@ test("a render is one job: a repeated request returns it, and the worker lands t
     await settle(id);
 }, 60_000);
 
-test("a finished export retires renders of the same film older than the one before it", async () => {
+test("a finished export retires renders of the same film past the newest three", async () => {
   for (const [name, day] of [
     ["Job-Film-20261201-000000", 1],
     ["Job-Film-20261202-000000", 2],
+    ["Job-Film-20261203-000000", 3],
   ] as const) {
     await writeFile(join(root, "exports", `${name}.mp4`), "mp4");
     await writeFile(
@@ -143,6 +144,7 @@ test("a finished export retires renders of the same film older than the one befo
         role: "export",
         origin: "valryn",
         created_at: `2026-12-0${day}T00:00:00.000Z`,
+        resolution: "1280x720",
         settings: {},
       }),
     );
@@ -152,7 +154,7 @@ test("a finished export retires renders of the same film older than the one befo
   const done = job(jobId);
   expect(JSON.parse(done.result_json!).retired_exports).toEqual(["exports/Job-Film-20261201-000000.mp4"]);
   expect((await readdir(join(root, "exports"))).filter((name) => name.endsWith(".mp4")).sort()).toEqual(
-    ["Job-Film-20261202-000000.mp4", done.output_path!.slice("exports/".length)].sort(),
+    ["Job-Film-20261202-000000.mp4", "Job-Film-20261203-000000.mp4", done.output_path!.slice("exports/".length)].sort(),
   );
 }, 60_000);
 

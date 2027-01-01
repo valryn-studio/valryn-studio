@@ -21,7 +21,7 @@ export interface CompareTake {
 
 /** The most takes shown at once: four still read at a laptop's width. */
 export const COMPARE_MAX = 4;
-const FRAME = 1 / 24;
+export const FRAME = 1 / 24;
 
 /** Which takes open first: the ones asked for, else the current take and the newest others. */
 export function initialCompareIds(takes: CompareTake[], wanted: string[] = []): string[] {

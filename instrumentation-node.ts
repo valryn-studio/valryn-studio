@@ -1,5 +1,7 @@
 import { getDb } from "./src/server/db/connection";
 import { migrate } from "./src/server/db/migrate";
+import { confirmStart } from "./scripts/apply-update.mjs";
+import { installRoot } from "./src/server/install-root";
 import { migrateInstallFolders, reconcileComfyuiBackendPath } from "./src/server/media/install-paths";
 import { startInstaller } from "./src/server/models/installer";
 
@@ -31,6 +33,19 @@ for (const failure of migration.failed) {
 const updatedBackends = reconcileComfyuiBackendPath(db);
 if (updatedBackends) {
   console.log(`Install layout: updated ${updatedBackends} Local ComfyUI connection${updatedBackends === 1 ? "" : "s"} to packs/comfyui/.`);
+}
+
+/*
+  The database is migrated and the folders are in place, so a version just
+  installed by the updater is kept: from here `start.bat` no longer offers the
+  previous one, and its files are removed. Before the worker or the installer
+  can start, so going back never loses work.
+*/
+try {
+  const updated = confirmStart(installRoot());
+  if (updated) console.log(`Valryn Studio was updated to ${updated}.`);
+} catch (error) {
+  console.warn(`Could not clear .update: ${(error as Error).message}. It is tried again at the next start.`);
 }
 
 /*

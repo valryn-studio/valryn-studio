@@ -7,7 +7,7 @@ import { ActionError } from "../ui/ActionError";
 import { mediaGrid } from "../ui/frame";
 import { MediaPager, useLibraryPage, useStepBackFromEmptyPage } from "../ui/MediaPager";
 import { FileDropOverlay } from "../ui/FileDrop";
-import { FilterTabs } from "../ui/FilterTabs";
+import { Tabs } from "../ui/Tabs";
 import { HeaderAction } from "../ui/HeaderAction";
 import { SearchField, matchesQuery } from "../ui/SearchField";
 import { MediaCard } from "../ui/MediaCard";
@@ -398,7 +398,7 @@ export function VideosView({
           {/* Filter tabs */}
           {focusShotId ? (
             // A shot folder shows one kind of its media at a time, in making order.
-            <FilterTabs<VideosFilter>
+            <Tabs<VideosFilter>
               tabs={[
                 { value: "storyboards", label: t("videos.tab.storyboard") },
                 { value: "audio", label: t("videos.tab.audio") },
@@ -408,7 +408,7 @@ export function VideosView({
               onChange={handleTabChange}
             />
           ) : (
-            <FilterTabs<VideosFilter>
+            <Tabs<VideosFilter>
               tabs={[
                 { value: "all", label: t("videos.tab.all") },
                 { value: "shots", label: t("videos.tab.shots") },

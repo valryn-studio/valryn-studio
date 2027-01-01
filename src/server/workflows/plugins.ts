@@ -42,6 +42,7 @@ export const FAL_VARIABLES = [
   "start_frame",
   "end_frame",
   "reference_images",
+  "reference_videos",
   "reference_audio",
 ] as const;
 type FalVariable = (typeof FAL_VARIABLES)[number];
@@ -96,8 +97,11 @@ const falRuntime = z
       })
       .strict()
       .refine((e) => e.text || e.frames || e.references, "Name at least one endpoint."),
-    /** The most image references the endpoint takes; more are refused, never trimmed. */
+    /** The most references the endpoint takes, of each kind and in all; more are refused, never trimmed. */
     max_image_references: z.number().int().positive().optional(),
+    max_video_references: z.number().int().positive().optional(),
+    max_audio_references: z.number().int().positive().optional(),
+    max_references: z.number().int().positive().optional(),
     /** Project video or image quality -> the value sent as `{{resolution}}`. A quality left out cannot render. */
     resolutions: z.partialRecord(z.enum([...VIDEO_QUALITIES, "2K"]), z.string().min(1)),
     /**
@@ -109,6 +113,8 @@ const falRuntime = z
       .object({
         per_second_usd: z.record(z.string(), z.number().nonnegative()).optional(),
         per_image_usd: z.record(z.string(), z.number().nonnegative()).optional(),
+        /** Video: image references past `included` cost `usd` each. */
+        extra_images: z.object({ included: z.number().int().nonnegative(), usd: z.number().nonnegative() }).strict().optional(),
         source: z.string().url(),
         retrieved: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
       })
@@ -159,6 +165,8 @@ export const workflowPluginSchema = z
         plugin.kind === "video" ? (["per_second_usd", "per_image_usd"] as const) : (["per_image_usd", "per_second_usd"] as const);
       if (runtime.pricing && (!runtime.pricing[rate] || runtime.pricing[other]))
         ctx.addIssue({ code: "custom", path: ["runtime", "pricing"], message: `A ${plugin.kind} plugin is priced by ${rate}.` });
+      if (plugin.kind === "image" && runtime.pricing?.extra_images)
+        ctx.addIssue({ code: "custom", path: ["runtime", "pricing", "extra_images"], message: "Only a video plugin prices extra images." });
       for (const kind of ["text", "frames", "references"] as const) {
         const entry = runtime.endpoints[kind];
         if (!entry) continue;
@@ -330,7 +338,7 @@ export function refuseFalVideoWithoutWorkflow(): never {
     .map((plugin) => `${plugin.name} (${plugin.id})`);
   throw Object.assign(
     new Error(
-      `FAL.AI renders video only with a workflow. ${names.length ? `Name one: ${names.join(", ")}` : "None is installed"}; or render MiniMax H3 on Local, Modal or RunningHub.`,
+      `FAL.AI renders video only with a workflow. ${names.length ? `Name one: ${names.join(", ")}` : "None is installed"}; or use Local, Modal or RunningHub, whose built-in model is MiniMax H3.`,
     ),
     { status: 409, statusCode: 409 },
   );
@@ -350,7 +358,7 @@ export function workflowSummary(plugin: WorkflowPlugin) {
           conditioning: (["text", "frames", "references"] as const).filter((kind) => runtime.endpoints[kind]),
           resolutions: runtime.resolutions,
           ...(plugin.kind === "video"
-            ? { per_second_usd: runtime.pricing?.per_second_usd ?? null }
+            ? { per_second_usd: runtime.pricing?.per_second_usd ?? null, extra_images: runtime.pricing?.extra_images ?? null }
             : { per_image_usd: runtime.pricing?.per_image_usd ?? null }),
           ...(runtime.max_image_references ? { max_image_references: runtime.max_image_references } : {}),
         }
@@ -395,13 +403,21 @@ export function buildFalWorkflowInput(
   return input;
 }
 
-/** Refuse more image references than a FAL plugin takes. */
-export function refuseTooManyReferences(plugin: WorkflowPlugin, count: number): void {
-  const max = plugin.runtime.type === "fal" ? plugin.runtime.max_image_references : undefined;
-  if (max !== undefined && count > max)
-    throw Object.assign(new Error(`${plugin.name} takes up to ${max} image references; this has ${count}. Nothing was queued.`), {
-      status: 400,
-    });
+/** Refuse more references than a FAL plugin takes, of each kind and in all. */
+export function refuseTooManyReferences(plugin: WorkflowPlugin, images: number, videos = 0, audio = 0): void {
+  if (plugin.runtime.type !== "fal") return;
+  const { max_image_references, max_video_references, max_audio_references, max_references } = plugin.runtime;
+  for (const [what, count, max] of [
+    ["image references", images, max_image_references],
+    ["video references", videos, max_video_references],
+    ["audio references", audio, max_audio_references],
+    ["references in all", images + videos + audio, max_references],
+  ] as const) {
+    if (max !== undefined && count > max)
+      throw Object.assign(new Error(`${plugin.name} takes up to ${max} ${what}; this has ${count}. Nothing was queued.`), {
+        status: 400,
+      });
+  }
 }
 
 /** The FAL resolution a project's video or image quality sends, or why it cannot. */
@@ -420,14 +436,17 @@ export function estimateFalWorkflowCost(
   pricing: FalWorkflowRuntime["pricing"],
   resolution: string,
   durationS: number,
+  imageReferences = 0,
 ): { totalUsd: number | null; breakdown: string } {
   const rate = pricing?.per_second_usd?.[resolution];
   if (rate === undefined || !Number.isFinite(durationS)) {
     return { totalUsd: null, breakdown: `Cost unknown: this workflow publishes no price at ${resolution}` };
   }
+  const extra = pricing!.extra_images;
+  const billed = extra ? Math.max(0, imageReferences - extra.included) : 0;
   return {
-    totalUsd: Number((rate * durationS).toFixed(4)),
-    breakdown: `${durationS}s x $${rate}/s @ ${resolution} (rates as of ${pricing!.retrieved})`,
+    totalUsd: Number((rate * durationS + billed * (extra?.usd ?? 0)).toFixed(4)),
+    breakdown: `${durationS}s x $${rate}/s @ ${resolution}${billed ? ` + ${billed} extra image${billed === 1 ? "" : "s"} x $${extra!.usd}` : ""} (rates as of ${pricing!.retrieved})`,
   };
 }
 

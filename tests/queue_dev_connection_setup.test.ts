@@ -28,6 +28,9 @@ describe("unconfigured development compute pauses instead of falling back", () =
       "INSERT INTO project_roots (project_id, absolute_path, name, last_opened_at) VALUES ('p1', 'registration-only-p1', 'P1', 'now')",
     ).run();
 
+    // An active Modal connection the job never named: the tempting fallback.
+    db.prepare("INSERT INTO backends (id, name, kind, url, is_active) VALUES ('modal-1', 'Modal', 'modal', 'https://modal.run', 1)").run();
+
     const jobId = "job-unconfigured-1";
     db.prepare(
       `INSERT INTO jobs (id, project_id, type, status, params_json, progress, created_at)
@@ -47,12 +50,13 @@ describe("unconfigured development compute pauses instead of falling back", () =
     // The worker never dispatches this job, and never falls back to an
     // active backend on its own initiative.
     const worker = new JobQueueWorker(false);
-    const processFalJobSpy = vi.spyOn(worker as any, "processFalJob").mockResolvedValue(undefined);
+    const dispatch = vi.spyOn(worker as any, "processJob").mockResolvedValue(undefined);
     await worker.tick();
-    expect(processFalJobSpy).not.toHaveBeenCalled();
+    expect(dispatch).not.toHaveBeenCalled();
+    expect(db.prepare("SELECT status FROM jobs WHERE id = ?").get(jobId)).toEqual({ status: "queued" });
   });
 
-  it("still dispatches when a development connection is actually configured", () => {
+  it("still dispatches when a development connection is actually configured", async () => {
     db.prepare(
       "INSERT INTO project_roots (project_id, absolute_path, name, last_opened_at) VALUES ('p1', 'registration-only-p1', 'P1', 'now')",
     ).run();
@@ -72,5 +76,11 @@ describe("unconfigured development compute pauses instead of falling back", () =
     const opState = deriveJobOperationalState(job, db);
     expect(opState.paused).toBe(false);
     expect(opState.ready).toBe(true);
+
+    const worker = new JobQueueWorker(false);
+    const dispatch = vi.spyOn(worker as any, "processJob").mockResolvedValue(undefined);
+    await worker.tick();
+    expect(dispatch).toHaveBeenCalledOnce();
+    expect(dispatch.mock.calls[0]).toMatchObject([{ id: jobId }, expect.anything(), expect.anything(), "modal-1", "modal"]);
   });
 });

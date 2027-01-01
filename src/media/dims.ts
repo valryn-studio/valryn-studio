@@ -51,7 +51,8 @@ export type VideoQuality = (typeof VIDEO_QUALITIES)[number];
 /**
  * MiniMax H3's tiers on its required 32-grid: its native 480p and 768p
  * canvases, and 1088p (1920×1088, about 2 MP), which our own ComfyUI renders
- * (Local, Modal, RunningHub) and which held detail and identity in testing. Larger delivery is an upscale of the
+ * (Local, Modal, RunningHub) and which held detail and identity in testing; FAL's
+ * H3 is a workflow plugin with its own tiers. Larger delivery is an upscale of the
  * kept take (`UPSCALE_TARGETS`).
  */
 export const H3_VIDEO_QUALITIES = ["480p", "768p", "1088p"] as const satisfies readonly VideoQuality[];
@@ -110,6 +111,31 @@ export const EXPORT_FRAMES = {
 /** An upscale target's delivered frame for a project's aspect. */
 export function resolveUpscaleDimensions(aspect: string, target: UpscaleTarget): Dimensions {
   return orient([UPSCALE_TARGETS[target][0], UPSCALE_TARGETS[target][1]], coerceAspectRatio(aspect));
+}
+
+/**
+ * An upscale target's delivered frame for one clip, preserving the source's
+ * aspect ratio with even dimensions (short side at the target's short side:
+ * 1080, 1440 or 2160).
+ */
+export function resolveClipUpscaleDimensions(source: { width: number; height: number }, target: UpscaleTarget): Dimensions {
+  const short = UPSCALE_TARGETS[target][1];
+  const even = (value: number) => Math.max(2, Math.round(value / 2) * 2);
+  const [width, height] =
+    source.width >= source.height
+      ? [even((source.width / source.height) * short), short]
+      : [short, even((source.height / source.width) * short)];
+  return {
+    width,
+    height,
+    megapixels: (width * height) / 1e6,
+    label: `${width}×${height}`,
+  };
+}
+
+/** Whether a single clip is smaller than an upscale target's short side (so there is something to upscale). */
+export function clipNeedsUpscale(source: { width: number; height: number }, target: UpscaleTarget): boolean {
+  return Math.min(source.width, source.height) < UPSCALE_TARGETS[target][1];
 }
 
 /** An export target's delivered frame for a project's aspect. */

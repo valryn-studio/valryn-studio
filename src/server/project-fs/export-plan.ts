@@ -53,7 +53,8 @@ export function findReusableUpscale(
     explicitUpscaler?: boolean;
     explicitDetail?: boolean;
     sourceHash?: string | null;
-    fit?: ItemFit;
+    fit?: ItemFit | "source";
+    frame?: { width: number; height: number };
   } = {},
 ): ProjectMedia | null {
   const wantLetterbox = opts.fit === "letterbox";
@@ -69,7 +70,9 @@ export function findReusableUpscale(
         source_sha256?: string;
         sharpen?: boolean;
         grain?: boolean;
-        fit?: ItemFit;
+        fit?: ItemFit | "source";
+        width?: number;
+        height?: number;
       };
     } | null;
     if (sc?.prompt_mode !== "upscale" || sc.parent !== takePath) return false;
@@ -77,8 +80,23 @@ export function findReusableUpscale(
     // Legacy upscales made with baked-in sharpen/grain are not reused.
     if (sc.settings?.sharpen || sc.settings?.grain) return false;
     if (opts.sourceHash && sc.settings?.source_sha256 && sc.settings.source_sha256 !== opts.sourceHash) return false;
-    const isLetterbox = sc.settings?.fit === "letterbox";
-    if (wantLetterbox !== isLetterbox) return false;
+    const savedFit = sc.settings?.fit;
+    if (opts.fit === "source") {
+      // Single-clip upscale: never reuse a letterboxed or cropped film-fitted upscale.
+      if (savedFit === "letterbox") return false;
+      if (opts.frame) {
+        if (sc.settings?.width !== opts.frame.width || sc.settings?.height !== opts.frame.height) return false;
+      } else if (savedFit !== "source") {
+        return false;
+      }
+    } else if (savedFit !== "source") {
+      // Whole-film export: accept source-shape upscales (encodeTake fits them) or matching film-fitted upscales.
+      const isLetterbox = savedFit === "letterbox";
+      if (wantLetterbox !== isLetterbox) return false;
+      if (opts.frame && sc.settings?.width && sc.settings?.height) {
+        if (sc.settings.width !== opts.frame.width || sc.settings.height !== opts.frame.height) return false;
+      }
+    }
     if (opts.explicitUpscaler && opts.upscaler && sc.settings?.upscaler !== opts.upscaler) return false;
     if (opts.explicitDetail && resolveDetail(sc.settings?.detail) !== (opts.detail ?? false)) return false;
     return true;
@@ -372,12 +390,14 @@ export async function planExport(
           explicitUpscaler,
           explicitDetail,
           fit: itemFit,
+          frame,
         });
         if (reusable) {
           action = "reuse_upscale";
           reusedUpscale = reusable.path;
-          effectiveW = frame.width;
-          effectiveH = frame.height;
+          const rs = reusable.sidecar?.settings as { width?: number; height?: number } | undefined;
+          effectiveW = typeof rs?.width === "number" && rs.width > 0 ? rs.width : frame.width;
+          effectiveH = typeof rs?.height === "number" && rs.height > 0 ? rs.height : frame.height;
         } else {
           action = "upscale";
           const wholeDuration = item.source_s ?? probe?.duration_s ?? item.duration_s;

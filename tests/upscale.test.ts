@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import Database from "better-sqlite3";
-import { mkdtemp, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { createWriteStream, readFileSync, statSync } from "node:fs";
 import yauzl from "yauzl";
 import { execFile } from "node:child_process";
@@ -79,7 +79,7 @@ vi.mock("../src/server/media/topaz", async (actual) => ({
   },
 }));
 const { registerProjectRoot } = await import("../src/server/project-fs/registry");
-const { LEAD_IN_FRAMES, leadInFrames, needsUpscale, planSegments, SEGMENT_MAX_BYTES, segmentMaxFrames, videoUpscale } =
+const { addSourceSound, LEAD_IN_FRAMES, leadInFrames, needsUpscale, planSegments, SEGMENT_MAX_BYTES, segmentMaxFrames, videoUpscale } =
   await import("../src/server/queue/media/upscale");
 const { buildRtxVsrGraph, rtxVsrSize } = await import("../src/server/comfy/graphs/rtx_vsr");
 const { buildSeedVR2Graph, detailPadding } = await import("../src/server/comfy/graphs/seedvr2");
@@ -394,9 +394,9 @@ test("a take is upscaled through Proteus in segments to the exact frame, resumes
   const done = await videoUpscale.run(hooks({ mode: "media", source: TAKE, target: "1080p" }) as never);
   // 288 frames at 1080x1920 are three segments of 96, each asked for the delivered frame.
   expect(sentSegments()).toEqual(["0-96", "96-192", "96-192", "192-288"]);
-  for (const args of topaz.calls) expect(args).toContain("scale=1080:1920:flags=lanczos");
+  for (const args of topaz.calls) expect(args).toContain("scale=1080:1890:flags=lanczos");
   expect(done.output_path).toBe("scenes/01-intro/shots/01-a/takes/take-02.mp4");
-  expect(await frameCount(join(root, done.output_path))).toBe("1080,1920,288");
+  expect(await frameCount(join(root, done.output_path))).toBe("1080,1890,288");
   expect(await audioHash(join(root, done.output_path))).toBe(await audioHash(join(root, TAKE)));
   const sidecar = JSON.parse(await readFile(join(root, "scenes/01-intro/shots/01-a/takes/take-02.json"), "utf8"));
   expect(sidecar).toMatchObject({
@@ -404,7 +404,7 @@ test("a take is upscaled through Proteus in segments to the exact frame, resumes
     parent: TAKE,
     model: "topaz-proteus",
     prompt: expect.stringMatching(/with Topaz Proteus$/),
-    settings: { target: "1080p", upscaler: "topaz-proteus", detail: false, width: 1080, height: 1920 },
+    settings: { target: "1080p", upscaler: "topaz-proteus", detail: false, width: 1080, height: 1890, fit: "source" },
   });
   // Never the current take by itself.
   expect(currentTake((await scanProject(root)).scenes[0].shots[0])?.path).toBe(TAKE);
@@ -412,12 +412,44 @@ test("a take is upscaled through Proteus in segments to the exact frame, resumes
   expect(await readdir(join(root, ".valryn", "upscale"))).toEqual([]);
 }, 180_000);
 
+test("a take whose sound ends before its picture keeps every frame, alone and in a film", async () => {
+  const take = join(root, TAKE);
+  await run("ffmpeg", ["-v", "error", "-i", take, "-map", "0", "-c:v", "copy", "-af", "atrim=end=10", `${take}.mp4`]);
+  await rename(`${take}.mp4`, take);
+  const alone = await videoUpscale.run(hooks({ mode: "media", source: TAKE, target: "1080p" }) as never);
+  expect(await frameCount(join(root, alone.output_path))).toBe("1080,1890,288");
+  await rm(join(root, alone.output_path));
+  await rm(join(root, alone.output_path.replace(/\.mp4$/, ".json")));
+  const film = await videoUpscale.run(hooks({ mode: "film", target: "1080p" }) as never);
+  const [upscaled] = (film.result as { upscaled_takes: string[] }).upscaled_takes;
+  expect(await frameCount(join(root, upscaled))).toBe("1080,1920,288");
+}, 180_000);
+
+test("a take whose sound runs past its picture is upscaled at the picture's length", async () => {
+  const take = join(root, TAKE);
+  await run("ffmpeg", ["-v", "error", "-i", take, "-map", "0", "-c:v", "copy", "-af", "apad=whole_dur=13", `${take}.mp4`]);
+  await rename(`${take}.mp4`, take);
+  const done = await videoUpscale.run(hooks({ mode: "media", source: TAKE, target: "1080p" }) as never);
+  expect(await frameCount(join(root, done.output_path))).toBe("1080,1890,288");
+}, 180_000);
+
+test("an upscale missing a frame is refused, never landed", async () => {
+  const take = join(root, TAKE);
+  const refused = addSourceSound(
+    hooks({ mode: "media", source: TAKE }) as never,
+    { file: take, frames: 289, fps: 24 },
+    take,
+    join(root, "out.mp4"),
+  );
+  await expect(refused).rejects.toThrow("The upscale of take-01.mp4 came out 288 frames long, not the planned 289.");
+}, 60_000);
+
 test("RTX VSR upscales each segment in ComfyUI, never Topaz, to the exact frame, and the sidecar says so", async () => {
   const graphs: string[][] = [];
   const done = await videoUpscale.run(hooks({ mode: "media", source: TAKE, target: "1080p", upscaler: "rtx-vsr" }, graphs) as never);
   expect(topaz.calls).toEqual([]);
   expect(kinds(graphs)).toEqual(["rtx", "rtx", "rtx"]);
-  expect(await frameCount(join(root, done.output_path))).toBe("1080,1920,288");
+  expect(await frameCount(join(root, done.output_path))).toBe("1080,1890,288");
   expect(await audioHash(join(root, done.output_path))).toBe(await audioHash(join(root, TAKE)));
   const sidecar = JSON.parse(await readFile(join(root, done.output_path.replace(/\.mp4$/, ".json")), "utf8"));
   expect(sidecar).toMatchObject({
@@ -435,13 +467,13 @@ test("with detail, each segment goes through SeedVR2 7B at its own size, then th
   for (const args of topaz.calls) expect(args[args.indexOf("-i") + 1]).toMatch(/-detail\.mp4$/);
   // The resume folder is keyed with detail: true, as before Starlight, so a SeedVR2 upscale canceled then resumes.
   const stat = statSync(join(root, TAKE));
-  const settings = { target: "1080p", upscaler: "topaz-proteus", detail: true, provider: "local", width: 1080, height: 1920 };
+  const settings = { target: "1080p", upscaler: "topaz-proteus", detail: true, provider: "local", width: 1080, height: 1890 };
   const key = createHash("sha256")
     .update(JSON.stringify([TAKE, stat.size, stat.mtimeMs, settings]))
     .digest("hex")
     .slice(0, 24);
   for (const args of topaz.calls) expect(args[args.indexOf("-i") + 1].replaceAll("\\", "/")).toContain(`.valryn/upscale/${key}-`);
-  expect(await frameCount(join(root, done.output_path))).toBe("1080,1920,288");
+  expect(await frameCount(join(root, done.output_path))).toBe("1080,1890,288");
   const sidecar = JSON.parse(await readFile(join(root, done.output_path.replace(/\.mp4$/, ".json")), "utf8"));
   expect(sidecar).toMatchObject({
     prompt: expect.stringMatching(/with Topaz Proteus after SeedVR2 7B detail$/),
@@ -719,7 +751,7 @@ test("upscaling a clip with mid-stream colour-tag changes keeps every segment on
   await writeFile(list, `file '${untagged.replace(/\\/g, "/")}'\nfile '${tagged.replace(/\\/g, "/")}'\n`);
   await run("ffmpeg", ["-v", "error", "-y", "-f", "concat", "-safe", "0", "-i", list, "-c", "copy", mixed]);
   const done = await videoUpscale.run(hooks({ mode: "media", source: "unassigned/videos/mixed.mp4", target: "1080p" }) as never);
-  expect(await frameCount(join(root, done.output_path))).toBe("1080,1920,144");
+  expect(await frameCount(join(root, done.output_path))).toBe("1080,1890,144");
 }, 180_000);
 
 test("changing the grade or camera finish never re-triggers the upscaler, and still applies the new grade", async () => {

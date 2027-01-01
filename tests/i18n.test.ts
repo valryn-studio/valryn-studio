@@ -67,6 +67,7 @@ describe("the Chinese dictionary", () => {
       "pack.aceMusic",
       "createBar.breezeModel",
       "upscale.proteus",
+      "report.discord",
     ]);
     const untranslated = Object.entries(en)
       .filter(([key, english]) => !sharedOnPurpose.has(key) && zh[key] === english)

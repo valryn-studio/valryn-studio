@@ -9,6 +9,7 @@ import {
   findFolderAsset,
   findFolderShot,
   folderCastStills,
+  folderConditioning,
   folderProjectRecord,
   type FolderShot,
 } from "../../project-fs/folder-inputs";
@@ -103,12 +104,30 @@ export function stillEstimate(
 }
 
 /** A workflow plugin's price for one shot: its own FAL rate, $0 on Local, measured history on Modal or RunningHub. */
+/**
+ * The image references a References shot sends with the ones its call adds, a
+ * file named by both once. A shot still waiting for its files is counted as it will be.
+ */
+function sentImageReferences(ctx: FolderContext, found: FolderShot, added: string[]): number {
+  const conditioning = folderConditioning(ctx.scan, found);
+  if (conditioning.mode !== "Ref2VA") return 0;
+  if (conditioning.waiting)
+    return (
+      conditioning.assets.filter(({ entity }) => !(entity.data as CharacterFile).is_voice_only).length +
+      conditioning.files.filter((file) => file.kind === "image").length
+    );
+  const { inputs } = buildFolderShotInputs(ctx.scan, found, {}, ctx.db);
+  return new Set([...inputs.references.filter((ref) => ref.kind === "image").map((ref) => ref.file_path), ...added]).size;
+}
+
 export function workflowEstimate(
   plugin: WorkflowPlugin,
   provider: string,
   ctx: FolderContext,
   found: FolderShot,
   count: number,
+  /** Image references the call adds to the shot's own, as stored paths. */
+  addedImages: string[] = [],
 ): number | null {
   if (plugin.runtime.type === "comfyui") {
     if (provider === "local") return 0;
@@ -127,7 +146,8 @@ export function workflowEstimate(
   const quality = folderProjectRecord(ctx.scan).video_quality;
   const resolution = plugin.runtime.resolutions[quality as keyof typeof plugin.runtime.resolutions];
   if (!resolution) return null;
-  const one = estimateFalWorkflowCost(plugin.runtime.pricing, resolution, Math.round(found.shot.data.duration_s)).totalUsd;
+  const images = plugin.runtime.pricing?.extra_images ? sentImageReferences(ctx, found, addedImages) : 0;
+  const one = estimateFalWorkflowCost(plugin.runtime.pricing, resolution, Math.round(found.shot.data.duration_s), images).totalUsd;
   return one === null ? null : round(one * count);
 }
 

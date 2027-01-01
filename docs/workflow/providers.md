@@ -7,7 +7,7 @@ Which model renders what, where, and how its weights arrive.
 | Process | Local | Modal | RunningHub | FAL.AI |
 |---|---|---|---|---|
 | Stills | Qwen Image 2.1 (ComfyUI) | same | same | GPT Image 2.6 |
-| Video | MiniMax H3 (ComfyUI): text, image, reference; 480p, 768p or 1088p | same | same | none: a workflow plugin |
+| Video | MiniMax H3 (ComfyUI): text, image, reference; 480p, 768p or 1088p | same | same | none built in: a workflow plugin, MiniMax H3 (480p, 768p) among them |
 | Speech | Qwen3-TTS 1.7B (ComfyUI); `engine: "breeze"` Breeze TTS 2; `engine: "drama"` Fish Audio Drama 3 | same | same | Qwen3-TTS 1.7B, no Breeze or Drama 3 |
 | Music | ACE Music v1 Flash (ComfyUI); `engine: "yue2"` YuE2 3B | ACE Music v1 Flash; `engine: "yue2"` YuE2 3B with lyrics, its instrumental refused | refused | Lyria 3.5, no engine |
 | SFX: text / for a take | Hunyuan Video Foley (ComfyUI) | same | refused | MMAudio V2 / Hunyuan Video Foley |
@@ -34,7 +34,8 @@ Which model renders what, where, and how its weights arrive.
 
 ## FAL.AI
 
-- MiniMax H3 is not offered: hosted, it is outclassed by the models beside it, and only makes sense self-hosted. A video call there names a workflow plugin or is refused.
+- A video call names a workflow plugin or is refused.
+- MiniMax H3 stays there as the `minimax-h3` plugin, for published work; Local, Modal and RunningHub render it for development. Its 2K and 4K are upscales of a 768p render, so they are left out.
 - Seedance is not offered: 2.6 and Flash both refused a realistic start frame as possibly showing real people (2026-12-24).
 - Unsupported conditioning, or a reference missing at upload, is refused before submission.
 - An endpoint that rewrites prompts has that turned off in its plugin. Any expanded prompt FAL returns is kept in the sidecar.
@@ -90,5 +91,5 @@ Which model renders what, where, and how its weights arrive.
 
 - A plugin is one JSON file that renders takes or stills with another model: in `config/workflows/`, shipped with the install, or `data/workflows/`, personal and ignored by git. How to write one: [PLUGINS.md](../PLUGINS.md).
 - An invalid or duplicate file is listed with its reason and never used.
-- What a plugin cannot take is refused: every plugin refuses video references, and one that does not send `reference_audio` refuses audio references and guide speech. A FAL plugin names the most images it takes.
+- What a plugin cannot take is refused: one that does not send `reference_videos` refuses video references, and one that does not send `reference_audio` refuses audio references and guide speech. A FAL plugin names the most references it takes.
 - A job keeps its own copy of the body or graph it was queued with.

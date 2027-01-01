@@ -8,7 +8,7 @@ import { mediaGrid } from "../ui/frame";
 import { MediaPager, useLibraryPage, useStepBackFromEmptyPage } from "../ui/MediaPager";
 import { ActionError } from "../ui/ActionError";
 import { FileDropOverlay } from "../ui/FileDrop";
-import { FilterTabs } from "../ui/FilterTabs";
+import { Tabs } from "../ui/Tabs";
 import { mediaMenu } from "../ui/media-menu";
 import { stackAround, stackBadge, StackFrame, stackHistory } from "../ui/MediaStack";
 import { useMediaActions } from "../ui/useMediaActions";
@@ -413,7 +413,7 @@ export function ImagesView({
 
           {/* Filter tabs */}
           {!focusAssetId && (
-            <FilterTabs tabs={FILTERS.map((option) => ({ ...option, label: t(option.label) }))} value={filter} onChange={handleTabChange} />
+            <Tabs tabs={FILTERS.map((option) => ({ ...option, label: t(option.label) }))} value={filter} onChange={handleTabChange} />
           )}
         </div>
 

@@ -130,7 +130,7 @@ it("images keep a plain model label with no plugin menu", async () => {
   const urls: string[] = [];
   renderBar("images", urls);
   expect(await screen.findByText("GPT Image 2.6")).toBeTruthy();
-  expect(screen.queryByRole("button", { name: /^Video workflow/ })).toBeNull();
+  expect(screen.queryByRole("button", { name: /^(Image model|Video workflow):/ })).toBeNull();
 });
 
 it("a chosen plugin is sent with the shot, and the built-in model sends none", async () => {

@@ -112,6 +112,16 @@ describe("the weight installer", () => {
     expect(readLease(db, INSTALLER_LEASE_KEY)).toBeNull();
   });
 
+  it("still installs what is queued after a start that found nothing to do", async () => {
+    await setModelsFolder.run({ path: dir }, ctx());
+    await startInstaller(db);
+
+    const [first] = modelsForPacks([]);
+    const row = queueDownload({ model_id: first.id, backend_id: localBackend(), pack: first.pack, bytes_total: first.size_bytes }, db);
+    await startInstaller(db, { download: async () => ({ skipped: false }) });
+    expect(status(row.id)).toBe("done");
+  });
+
   it("never resets a Modal row, which Modal stages and nothing here runs", async () => {
     db.prepare("INSERT INTO backends (id, name, kind, url, is_active) VALUES ('m', 'Modal', 'modal', 'https://x--y.modal.run', 0)").run();
     const row = queueDownload({ model_id: "h3-ref2va", backend_id: "m", pack: "video", bytes_total: 1 }, db);

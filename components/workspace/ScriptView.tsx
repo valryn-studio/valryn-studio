@@ -3,6 +3,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Icon, ICON_STROKE } from "../ui/icons";
 import { Inline, Markdown, parseMarkdown, plainText, type Block } from "../ui/Markdown";
+import { Tabs } from "../ui/Tabs";
 import { mediaRequestUrl, stillPreviewUrl } from "@/src/media/media-url";
 import type { WorkspaceProject } from "./useWorkspaceData";
 import { useT } from "@/src/i18n";
@@ -29,9 +30,14 @@ export function shotsByNumber<T extends { folder?: string }>(shots: T[]): Map<st
   return new Map([...found].filter((entry): entry is [string, T] => entry[1] !== null));
 }
 
-/** The shot number a line of the script opens with. */
-export const shotNumberOf = (line: string) =>
-  /^(\d+[a-z]?\.\d+[a-z]?)(?![\d.]*\w)(?!\s*s\b)/i.exec(plainText(line))?.[1].toLowerCase() ?? null;
+/** The shot number a line of the script opens with: `6.3`, or `06-03` as the folders write it (two digits each, so `3-5 people` and dates are not shots). */
+export const shotNumberOf = (line: string) => {
+  const text = plainText(line);
+  const dotted = /^(\d+[a-z]?\.\d+[a-z]?)(?![\d.]*\w)(?!\s*s\b)/i.exec(text);
+  if (dotted) return dotted[1].toLowerCase();
+  const dashed = /^(\d{2}[a-z]?)-(\d{2}[a-z]?)(?![\d.]*\w)(?!-)(?!\s*s\b)/i.exec(text);
+  return dashed ? `${dashed[1].replace(/^0/, "")}.${dashed[2].replace(/^0/, "")}`.toLowerCase() : null;
+};
 
 /** The first line of the script that names each shot: its row. Later mentions (its narration, a note) stay lines. */
 export function shotLines<T extends { id: string }>(script: string, numbered: Map<string, T>): Map<string, T> {
@@ -138,48 +144,68 @@ export function ScriptView({
   const lookDirty = look !== null && look !== savedLook;
   useUnsavedGuard(scriptDirty || lookDirty);
 
-  async function save() {
-    const submitted = text;
-    const submittedLook = look;
-    setSaving(true);
-    setError("");
-    setMessage("");
-    try {
-      if (scriptDirty) {
-        const response = await fetch(`/api/projects/${project.id}`, {
-          method: "PATCH",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ script_text: submitted, expected_script: saved }),
-        });
-        const data = await response.json();
-        if (!response.ok) throw new Error(data.error || t("script.saveScriptFailed"));
-        baseline.current = submitted;
-        setSaved(submitted);
+  /** One write at a time; what was typed meanwhile goes after it. */
+  const running = useRef<Promise<void> | null>(null);
+  /** Saves what differs from the text last read, against that text, so an edit by the agent is refused and never overwritten. */
+  const commit = async (): Promise<void> => {
+    while (running.current) await running.current;
+    const script = draft.current !== baseline.current;
+    const lookChanged = lookDraft.current !== null && lookDraft.current !== lookBaseline.current;
+    if (!script && !lookChanged) return;
+    const put = async (url: string, method: string, body: object, failed: string) => {
+      const response = await fetch(url, { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || failed);
+    };
+    const write = async () => {
+      setSaving(true);
+      setError("");
+      setMessage("");
+      const errors: string[] = [];
+      if (script) {
+        const submitted = draft.current;
+        try {
+          await put(
+            `/api/projects/${project.id}`,
+            "PATCH",
+            { script_text: submitted, expected_script: baseline.current },
+            t("script.saveScriptFailed"),
+          );
+          baseline.current = submitted;
+          setSaved(submitted);
+        } catch (err) {
+          errors.push((err as Error).message);
+        }
       }
-      if (lookDirty && submittedLook !== null) {
-        const response = await fetch(`/api/projects/${project.id}/look`, {
-          method: "PUT",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ look: submittedLook, expected: savedLook ?? "" }),
-        });
-        const data = await response.json();
-        if (!response.ok) throw new Error(data.error || t("script.saveLookFailed"));
-        lookBaseline.current = submittedLook;
-        setSavedLook(submittedLook);
+      if (lookChanged) {
+        const submitted = lookDraft.current;
+        try {
+          await put(
+            `/api/projects/${project.id}/look`,
+            "PUT",
+            { look: submitted, expected: lookBaseline.current ?? "" },
+            t("script.saveLookFailed"),
+          );
+          lookBaseline.current = submitted;
+          setSavedLook(submitted);
+        } catch (err) {
+          errors.push((err as Error).message);
+        }
       }
-      setMessage(t("common.saved"));
-      // Back to reading, unless more was typed while it saved.
-      setEditing((open) => ({
-        script: open.script && draft.current !== submitted,
-        look: open.look && lookDraft.current !== submittedLook,
-      }));
-      onSaved();
-    } catch (err) {
-      setError((err as Error).message);
-    } finally {
       setSaving(false);
-    }
-  }
+      if (errors.length) setError(errors.join(" "));
+      else setMessage(t("common.saved"));
+      if (errors.length < Number(script) + Number(lookChanged)) onSaved();
+    };
+    running.current = write().finally(() => {
+      running.current = null;
+    });
+    await running.current;
+  };
+  // Leaving the page with the editor still focused saves too.
+  const flush = useRef(commit);
+  flush.current = commit;
+  useEffect(() => () => void flush.current(), []);
 
   const numbered = useMemo(() => shotsByNumber(shots), [shots]);
   const rows = useMemo(() => shotLines(text, numbered), [text, numbered]);
@@ -198,18 +224,18 @@ export function ScriptView({
     const open = (next: boolean) => setEditing((current) => ({ ...current, [which]: next }));
     return (
       <>
-        <div className="flex min-h-6 flex-none items-center justify-between gap-2">
+        <div className="flex min-h-8 flex-none items-center justify-between gap-2">
           <h3 className={label}>{name}</h3>
           {value.trim() && (
-            <button
-              type="button"
-              onClick={() => open(!writing)}
-              aria-label={t(writing ? "script.readAria" : "script.editAria", { name })}
-              className="inline-flex items-center gap-1.5 rounded-full border border-hairline px-3 py-1 text-xs text-ink hover:bg-surface-2 cursor-pointer"
-            >
-              {!writing && <Icon.edit size={12} strokeWidth={ICON_STROKE} />}
-              {t(writing ? "script.read" : "script.edit")}
-            </button>
+            <Tabs
+              label={name}
+              tabs={[
+                { value: "read", label: t("script.read") },
+                { value: "edit", label: t("script.edit") },
+              ]}
+              value={writing ? "edit" : "read"}
+              onChange={(next) => open(next === "edit")}
+            />
           )}
         </div>
         {writing ? (
@@ -224,6 +250,7 @@ export function ScriptView({
               change(event.target.value);
               setMessage("");
             }}
+            onBlur={() => void commit()}
             placeholder={t(which === "script" ? "script.placeholder" : "script.lookPlaceholder")}
             className={editor}
           />
@@ -251,18 +278,9 @@ export function ScriptView({
     <section className="flex flex-1 flex-col min-h-0 p-6 gap-4 select-text">
       <div className="flex items-center justify-between gap-4">
         <h2 className="text-lg font-light text-ink">{t("script.title")}</h2>
-        <div className="flex items-center gap-3">
-          <span role="status" className="text-xs text-ink-dim">
-            {scriptDirty || lookDirty ? t("common.unsavedChanges") : message}
-          </span>
-          <button
-            onClick={save}
-            disabled={saving || (!scriptDirty && !lookDirty)}
-            className="px-4 py-2 rounded-full bg-accent text-bg text-xs font-medium disabled:opacity-40"
-          >
-            {saving ? t("common.saving") : t("common.save")}
-          </button>
-        </div>
+        <span role="status" className="text-xs text-ink-dim">
+          {saving ? t("common.saving") : scriptDirty || lookDirty ? t("common.unsavedChanges") : message}
+        </span>
       </div>
       {error && (
         <p role="alert" className="text-xs text-fail">

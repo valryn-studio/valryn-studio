@@ -15,7 +15,6 @@ import { heldSound, MIX_RATE, run } from "./ffmpeg";
 import type { Segment } from "./items";
 import type { VersionMix } from "./mix";
 import { checkLength, type Render } from "./render";
-import type { windowKeys } from "./scene-window";
 import { languageName, mp4Language, subtitleStyle } from "./subtitles";
 import type { FilmVersion, OverlayClip } from "./types";
 
@@ -30,12 +29,12 @@ export interface FinishedPicture {
   subtitlesBurned: boolean;
 }
 
-/** A version's subtitles on the render's own clock: its own file's, or the shots' dialogue. */
-export function linesOf({ total, offset, plan: { starts } }: Render, segments: Segment[], version: FilmVersion): Cue[] {
+/** A version's subtitles on the film's clock: its own file's, or the shots' dialogue. */
+export function linesOf({ total, plan: { starts } }: Render, segments: Segment[], version: FilmVersion): Cue[] {
   return version.subtitle_file
     ? version.subtitle_file.cues.filter((cue) => cue.start < total).map((cue) => ({ ...cue, end: Math.min(cue.end, total) }))
     : segments.flatMap((segment, index) =>
-        segment.cues.map((cue) => ({ ...cue, start: cue.start + starts[index] - offset, end: cue.end + starts[index] - offset })),
+        segment.cues.map((cue) => ({ ...cue, start: cue.start + starts[index], end: cue.end + starts[index] })),
       );
 }
 
@@ -123,7 +122,6 @@ async function muxFile(
       "error",
       "-y",
       ...film,
-      // Encoded as every piece and the layer pass are, so scene renders join into one film without encoding again.
       ...(burn.length
         ? [
             "-filter_complex",
@@ -185,18 +183,14 @@ export async function deliver(
   number: number,
   segments: Segment[],
   mixes: VersionMix[],
-  keys: Awaited<ReturnType<typeof windowKeys>> | null,
 ) {
   const {
     root,
     options,
     encoder,
     total,
-    firstItem,
-    lastItem,
     plan: { projectName, scene, frame, missingShots, items },
   } = render;
-  const window = options.window;
   const tracks = group.length > 1;
   const [first] = group;
   const lines = group.map((version) => linesOf(render, segments, version));
@@ -214,9 +208,7 @@ export async function deliver(
   const exportsDir = await resolveNewProjectPath(root, "exports");
   await mkdir(exportsDir, { recursive: true });
   const filmName = [projectName, ...(tracks ? group.map((version) => version.language) : [first.language])].filter(Boolean).join("-");
-  const outRel = window
-    ? await nextExportPath(root, filmName, "mp4", window.name, undefined, "exports/scenes")
-    : await nextExportPath(root, filmName, "mp4", scene?.path);
+  const outRel = await nextExportPath(root, filmName, "mp4", scene?.path);
   const sidecarRel = outRel.replace(/\.mp4$/i, ".json");
   await copyFile(finished, await resolveNewProjectPath(root, outRel), constants.COPYFILE_EXCL);
   const probe = await probeVideoAsync(await resolveNewProjectPath(root, outRel));
@@ -226,26 +218,12 @@ export async function deliver(
     role: "export",
     origin: "valryn",
     created_at: new Date().toISOString(),
-    prompt: `Assembled ${window ? `scene render ${window.key}` : scene ? `scene "${scene.data.name}"` : "film"} from ${firstItem === 0 && lastItem === items.length - 1 ? items.length : lastItem - firstItem + 1} edit item${items.length === 1 ? "" : "s"}`,
+    prompt: `Assembled ${scene ? `scene "${scene.data.name}"` : "film"} from ${items.length} edit item${items.length === 1 ? "" : "s"}`,
     settings: {
+      ...(options.from_cut ? { source: "cut" } : options.edit?.length ? { source: "edit" } : {}),
       ...(scene ? { scene_id: scene.data.id } : {}),
-      edit: window ? items.slice(firstItem, lastItem + 1) : items,
+      edit: items,
       speech: !!options.speech,
-      ...(window && keys
-        ? {
-            scene_render: {
-              key: window.key,
-              scenes: window.scenes,
-              first_item_id: options.placed?.[0]?.item_id ?? null,
-              last_item_id: options.placed?.[options.placed.length - 1]?.item_id ?? null,
-              film_from_s: Math.round(keys.from_s * 1e4) / 1e4,
-              film_to_s: Math.round(keys.to_s * 1e4) / 1e4,
-              picture_key: keys.picture,
-              whole_key: keys.whole,
-            },
-          }
-        : {}),
-      ...(options.scene_parts ? { joined_scene_renders: options.scene_parts.length } : {}),
       music: options.music ?? null,
       subtitles: first.subtitle_file?.path ?? !!options.subtitles,
       ...(first.subtitle_file ? { subtitles_burned: cues.length > 0, subtitles_soft: soft.length > 0 } : {}),

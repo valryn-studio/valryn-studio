@@ -10,7 +10,7 @@ valryn.json                       format 1, id, name, aspect_ratio (16:9 | 9:16)
                                   speech_engine (qwen | breeze | drama), music_engine (ace | yue2),
                                   image_engine (qwen | qwen-turbo), video_engine (h3 | h3-turbo),
                                   cuts_at (pause | punctuation)
-script.md
+script.md                         see script.md below
 look.md                           look bible; shown on Script page, never added to a prompt
 cut.json                          edit: list of take ({shot?, take?, in_s?, out_s?, gain_db?, mute?, voice?,
                                     speed?, freeze_s?, dissolve_s?, backdrop?, grade?, camera?,
@@ -46,11 +46,15 @@ scenes/NN-<name>/shots/NN-<name>/storyboards/     opening-NN.png, closing-NN.png
 scenes/NN-<name>/shots/NN-<name>/audio/           speech-NN.*, music-NN.*, sfx-NN.*, clean-NN.wav, effects-NN.wav
 scenes/NN-<name>/shots/NN-<name>/takes/           take-NN.mp4 / .webm
 unassigned/images|videos|audio/   unowned media (subfolders allowed)
-exports/                          assemblies (exports/scenes/ for scene renders)
+exports/                          assemblies
 review-notes.json                 pinned export notes (managed by review note ops; never hand-edit)
 subtitles/                        .srt files uploaded in Assembly
 notes/                            session diary, one file per date
 ```
+
+## script.md
+
+Write one list item (or heading) per shot, opening with its folder numbers: `- **6.3 Regent Street.** Olfa sings ...` is `scenes/06-<name>/shots/03-<name>`; `06-03` and suffixes (`6.3b`) work too. The Script page shows the first line that names a shot with its picture, length and takes; a line whose number matches no shot stays plain text. When shots are added, renumbered or replaced, update `script.md` to match.
 
 ## shot.json
 

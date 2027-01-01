@@ -4,8 +4,8 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { Icon, ICON_STROKE } from "../../ui/icons";
 import { mediaRequestUrl } from "@/src/media/media-url";
 import { callOp, waitForJob } from "../../ui/ops";
-import { FilterTabs } from "../../ui/FilterTabs";
-import { FilmVideo } from "../../ui/FilmVideo";
+import { Tabs } from "../../ui/Tabs";
+import { FilmPlayer } from "../../ui/FilmPlayer";
 import { dropDrawings, holdDrawings } from "../../ui/peaks";
 import { PlayClock } from "./clock";
 import { Player } from "./Player";
@@ -547,7 +547,7 @@ export function EditorView({
           </span>
         )}
         <div className="flex-1" />
-        <FilterTabs
+        <Tabs
           label={t("editor.view")}
           tabs={[
             { value: "review", label: t("drafts.button") },
@@ -648,22 +648,17 @@ export function EditorView({
                 >
                   {t("editor.binDrawer")}
                 </button>
-                <div className="flex flex-none rounded-full bg-surface-1 p-0.5 text-xs">
-                  {(["edit", "render"] as const).map((name) => (
-                    <button
-                      key={name}
-                      type="button"
-                      aria-pressed={view === name}
-                      onClick={() => {
-                        clock.pause();
-                        setView(name);
-                      }}
-                      className={`whitespace-nowrap rounded-full px-2.5 py-0.5 cursor-pointer ${view === name ? "bg-surface-2 text-ink font-medium" : "text-ink-dim hover:text-ink"}`}
-                    >
-                      {name === "edit" ? t("editor.preview") : t("editor.lastRender")}
-                    </button>
-                  ))}
-                </div>
+                <Tabs
+                  tabs={[
+                    { value: "edit", label: t("editor.preview") },
+                    { value: "render", label: t("editor.lastRender") },
+                  ]}
+                  value={view}
+                  onChange={(next) => {
+                    clock.pause();
+                    setView(next);
+                  }}
+                />
                 {view === "edit" && hasVersions(timeline) && (
                   <select
                     aria-label={t("editor.version")}
@@ -673,7 +668,7 @@ export function EditorView({
                       setLanguage(event.target.value === timeline.languages[0] ? null : event.target.value);
                       setSelection((current) => (current?.kind === "subtitle" ? null : current));
                     }}
-                    className="rounded-md border border-hairline bg-surface-2 px-2 py-0.5 text-xs text-ink"
+                    className="rounded-full border border-hairline bg-surface-2 px-2.5 py-1 text-xs text-ink"
                   >
                     {timeline.languages.map((tag) => (
                       <option key={tag} value={tag}>
@@ -719,12 +714,7 @@ export function EditorView({
                     <div className="flex min-h-0 flex-1 items-center justify-center overflow-hidden rounded-block bg-black">
                       {/* Not under the drafts, where the film may be deleted: the Trash refuses a file still being read. */}
                       {data.render && !drafts ? (
-                        <FilmVideo
-                          src={mediaRequestUrl(`/project-media/${projectId}/${data.render.path}`)}
-                          controls
-                          preload="metadata"
-                          className="h-full w-full object-contain"
-                        />
+                        <FilmPlayer src={mediaRequestUrl(`/project-media/${projectId}/${data.render.path}`)} preload="metadata" />
                       ) : (
                         <p className="p-4 text-xs text-ink-faint">{t("editor.notRendered")}</p>
                       )}

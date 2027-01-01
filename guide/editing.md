@@ -23,6 +23,8 @@ Every clip is measured (EBU R128) and levelled to its bus ({{BUS_TARGETS}}), and
 
 - Do not chase levels with `gain_db` — use it only for artistic intent, or to make up `sound.short_by_db` when a clip hits the {{SPEECH_MAX_BOOST_DB}} dB speech lift ceiling. Silent/non-dialogue takes stay on the effects bus.
 - For a noisy line, run `enhance_voice`, `transcribe` the clean file to verify the words survived, then set `voice: "clean"` (`update_item` / `update_cue`). Do not clean everything by default.
+- **When a line does not fit, never trim the voice.** Move the next cue, lengthen the picture (`trim`, `freeze_s`), or have the line rewritten and spoken again. Shorten a voice cue only to end it in a pause, for example to use a line's first sentence. A fade does not hide a cut-off word, and `transcribe` can end a word up to half a second early, so judge a trim by the sound, not by word times. `update_cue` and `add_cue` return `warnings` and `get_cut` lists `issues` for a voice cut off: apply the `fix` (`cue_id`, `duration_s`), then make room for it. Where the speaker runs straight on, `fix` may take in more words: listen, or end in an earlier pause.
+- **Clicks and pops**: run `check_sound({path})` on every new narration file before placing it, and `check_sound` again on the export (it also checks each voice's own file, where music cannot hide a break). Listen from the highest `stands_out` down: a voice's own pulses mostly read 1 to 3. A speech job's `speech_joins` with `broken: true`, or a position in `repeated_in_files`, is a decoder fault: generate the line again, or keep the reading with `repair_click({source, at_s})`, which writes a repaired copy beside it, then listen and swap the cue to the copy.
 - For J/L cuts or split stems, use `separate_audio` (with `stems: true` after `enhance_voice` to separate dialogue and effects) and move/trim the resulting cue.
 - Music sits {{MUSIC_UNDER_VOICE_LU}} LU under voice and ducks ~{{DUCK_DB}} dB ({{DUCK_TIMES}}). For narration-heavy films, lower the bed with `set_mix({buses: {music: -6}})` and check `loudness.buses` (`voice_to_music_lu`, `music_in_gaps_lufs`, `duck_db`) on the export.
 
@@ -34,7 +36,7 @@ Balance and match first, look last, so no cut jumps:
 2. Fix uniform model drift once in the film grade (`set_grade` without `item_ids`).
 3. Group shots by lighting setup (location + time of day across scenes), pick the cleanest reference shot, and apply small hand grades per group with `set_grade` + `item_ids` (tenths of a stop/unit; `match_clips` works only when a scene is one setup).
 4. Re-check `measure_cut`, then apply the film's `look` / `.cube` `lut` from `look.md` gently (`preview_looks`, then `contact_sheet` on a render).
-5. Apply a camera finish (`set_camera`) after the grade — one preset for the film (lower `strength` around 0.6 if grain gets busy on flat walls), per-item only for medium shifts (e.g. 16mm flashback). Inspect via `preview_cameras` or a scene render (the live player does not draw camera finishes).
+5. Apply a camera finish (`set_camera`) after the grade — one preset for the film (lower `strength` around 0.6 if grain gets busy on flat walls), per-item only for medium shifts (e.g. 16mm flashback). Inspect via `preview_cameras` or an export (the live player does not draw camera finishes).
 
 When a retake becomes current, check `get_cut` for stale matched grades and unreviewed muted takes.
 
@@ -58,7 +60,7 @@ Use `set_languages` (main language first), then per language generate narration,
 
 ## Review and finish
 
-1. **Scene-by-scene assembly**: render one scene at a time with `assemble({cut: true, scenes: [scene_id]})` into `exports/scenes/` and review with `qa_bundle({scene})`. When every scene passes, `assemble({cut: true})` reuses current scene renders (`scene_renders`), mixes the whole film, and exports. `transcribe` the export and run `qa_bundle` + `check_sound`.
+1. **Assembly**: `assemble({cut: true})` renders the whole film, reading unchanged shots from a cache. `transcribe` the export and run `qa_bundle` + `check_sound`; `qa_bundle({scene})` reviews one scene of it.
 2. **User notes**: `list_review_notes({open: true})`. Read `follow_ups` too: the last one is what the user still wants. Make every free cut edit in one pass, list any retakes with their estimated cost for one yes, then mark each note `update_review_note({note_id, done: true, reply})` saying what changed, and export once after that. The user checks each fix beside the old film in Review and accepts it or sends it back; `accepted` and `follow_up` are their answer, so never send them unless the user tells you to.
 3. **Shot-level vs. final-pass finishing**:
    - Do V2V repairs (`<Video 1>`), `enhance_voice`, `remove_background`, and `set_grade`/`set_camera` as needed while refining the cut.

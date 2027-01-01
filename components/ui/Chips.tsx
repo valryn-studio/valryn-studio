@@ -3,7 +3,7 @@
 import React from "react";
 
 /**
- * A labelled row of pill toggles; the chosen one is filled. `value` may be
+ * A labelled row of pill toggles; the chosen one is raised, never the white of a main action. `value` may be
  * null when nothing is chosen, and the caller decides what a click on the
  * chosen pill means (keep it, or clear it).
  */
@@ -26,7 +26,7 @@ export function Chips<T extends string>({
           type="button"
           aria-pressed={value === option.value}
           onClick={() => onChange(option.value)}
-          className={`px-2.5 py-1 rounded-full border ${value === option.value ? "bg-accent text-bg border-accent font-medium" : "bg-surface-2 text-ink-dim border-hairline hover:text-ink"}`}
+          className={`px-2.5 py-1 rounded-full border ${value === option.value ? "bg-surface-2 text-ink border-ink-faint font-medium" : "text-ink-dim border-hairline hover:text-ink"}`}
         >
           {option.label}
         </button>

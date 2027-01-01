@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import Database from "better-sqlite3";
-import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
+import { copyFile, mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { tmpdir } from "node:os";
@@ -15,7 +15,8 @@ import { getSchemaSql } from "../src/server/db/migrate";
 let db: Database.Database;
 vi.mock("../src/server/db/connection", () => ({ getDb: () => db }));
 const { registerProjectRoot } = await import("../src/server/project-fs/registry");
-const { ClickFinder, findClicks } = await import("../src/server/media/clicks");
+const { ClickFinder, findClicks, repeatedClicks } = await import("../src/server/media/clicks");
+const { checkSpeechJoins, joinsInLine } = await import("../src/server/media/speech-joins");
 const { projectOp } = await import("./helpers/api");
 const run = promisify(execFile);
 const RATE = 48_000;
@@ -51,6 +52,43 @@ test("loud sound is not a click: tones, hard-edged noise bursts and decaying hit
   expect(clicksIn(sound(2, (time) => (time > 0.5 && time < 0.9 ? 0.6 * noise() : 0)))).toEqual([]);
   expect(clicksIn(sound(2, (time) => (time > 0.5 ? 0.8 * noise() * Math.exp(-(time - 0.5) * 25) : 0)))).toEqual([]);
 }, 60_000);
+
+test("a place many files click at is told from clicks that fall anywhere", () => {
+  seed = 11;
+  const at = (at_s: number, stands_out = 3) => ({ at_s, jump: 0.05, stands_out });
+  // Forty voices of 10 s with a click a second each, anywhere.
+  const voices = Array.from({ length: 40 }, (_, index) => ({
+    path: `vo-${index}.flac`,
+    duration_s: 10,
+    clicks: Array.from({ length: 10 }, () => at(((noise() + 1) / 2) * 10)),
+  }));
+  expect(repeatedClicks(voices)).toEqual([]);
+  // Eight of them also joined badly within 6 ms of 4.65 s, one so faintly it stands out no more than a voice does.
+  const joined = voices.map((file, index) =>
+    index < 8 ? { ...file, clicks: [...file.clicks, at(4.648 + index * 0.0008, index === 7 ? 1.2 : 3)] } : file,
+  );
+  const [place, ...others] = repeatedClicks(joined);
+  expect(others).toEqual([]);
+  expect(place.at_in_file_s).toBeCloseTo(4.65, 2);
+  expect(place.files.map((file) => file.path)).toEqual(expect.arrayContaining(Array.from({ length: 8 }, (_, index) => `vo-${index}.flac`)));
+  expect(place.expected_files).toBeLessThan(1);
+});
+
+test("a finished line is tested where its decoder joined chunks, found from the voice sample's length", () => {
+  // 300 codes of 80 ms less the sample's own, rounded up: the sample is decoded before the line.
+  expect(joinsInLine(19.36 * 24_000, 10 * 24_000).joins).toEqual([4.64]);
+  expect(joinsInLine(19.3 * 24_000, 10 * 24_000).joins).toEqual([4.64]);
+  expect(joinsInLine(19.36 * 24_000, 30 * 24_000).joins).toEqual([4.64, 28.64]);
+  expect(joinsInLine(19.36 * 24_000, 4.6 * 24_000).joins).toEqual([]);
+  expect(joinsInLine(28.6 * 24_000, 20 * 24_000).joins).toEqual([19.36]);
+  expect(joinsInLine(0, 19 * 24_000).joins).toEqual([]);
+  // A line of 360 codes with the sample, one of them read as padding: 225931 samples, its join 54 ms on.
+  expect(joinsInLine(19.36 * 24_000, 225_931).joins[0]).toBeCloseTo(4.694, 3);
+  // As RunningHub's unpatched node leaves a line: 555 samples lost in each of two chunks, the sample cut off at its own length.
+  expect(joinsInLine(19.36 * 24_000, 227_370).joins[0]).toBeCloseTo(4.617, 3);
+  // And as Local's did, cutting in proportion: a real line's own length.
+  expect(joinsInLine(19.36 * 24_000, 176_335).joins[0]).toBeCloseTo(4.65, 3);
+});
 
 let root: string;
 let projectId: string;
@@ -175,4 +213,93 @@ test("check_sound names the cue a click in an export falls on, unmuted sound und
   expect(click).toMatchObject({ items: [{ item_id: item }], cues: [{ kind: "narration", path: "cut/audio/vo.wav" }] });
   expect(click.cues[0].at_in_file_s).toBeCloseTo(1, 1);
   expect(click.cues[0].edge).toBeUndefined();
+}, 60_000);
+
+test("check_sound finds what music hides in a voice's own file, pages through every click and checks one file alone", async () => {
+  const audio = join(root, "cut", "audio");
+  // A quiet join at 1 s in each voice, mono as speech is made, and nothing in the film's own mix.
+  const cues = [];
+  for (let index = 0; index < 4; index++) {
+    const stereo = join(audio, `stereo-${index}.wav`);
+    await wav(
+      stereo,
+      sound(1.5 + index / 10, (time) => 0.12 * Math.sin(2 * Math.PI * (200 + index * 7) * time) + (time >= 1 ? 0.026 : 0)),
+    );
+    await run("ffmpeg", ["-v", "error", "-i", stereo, "-af", "pan=mono|c0=c0", join(audio, `vo-${index}.wav`)]);
+    cues.push({ id: crypto.randomUUID(), kind: "narration", path: `cut/audio/vo-${index}.wav`, start_s: index * 0.5 });
+  }
+  await writeFile(join(root, "cut.json"), JSON.stringify({ cues }));
+  await run("ffmpeg", [
+    "-v",
+    "error",
+    "-i",
+    join(root, "scenes", "01-intro", "shots", "01-a", "takes", "take-01.mp4"),
+    "-c",
+    "copy",
+    join(root, "exports", "film.mp4"),
+  ]);
+  const { result } = await projectOp(projectId, "check_sound", {});
+  const joins = result.clicks.filter((click: { cues: Array<{ at_in_file_s: number }> }) =>
+    click.cues.some((cue) => Math.abs(cue.at_in_file_s - 1) < 0.002),
+  );
+  expect(joins.map((click: { at_s: number }) => click.at_s).sort()).toEqual([1, 1.5, 2, 2.5]);
+  expect(joins.every((click: { in_mix: boolean }) => click.in_mix === false)).toBe(true);
+  expect(result.repeated_in_files).toMatchObject([{ at_in_file_s: 1, files_that_long: 4 }]);
+  expect(result.repeated_in_files[0].files).toHaveLength(4);
+  expect(result.unread_files).toEqual([]);
+
+  // Page by page is the whole list, once each and in the same order.
+  const paged = [];
+  for (let offset: number | null = 0; offset !== null;) {
+    const page: { clicks: unknown[]; next_offset: number | null } = (await projectOp(projectId, "check_sound", { offset, limit: 3 }))
+      .result;
+    paged.push(...page.clicks);
+    offset = page.next_offset;
+  }
+  expect(paged).toEqual(result.clicks);
+  expect(paged).toHaveLength(result.clicks_found);
+  expect((await projectOp(projectId, "check_sound", { min_jump: 0.5 })).result).toMatchObject({
+    clicks_found: 0,
+    clicks: [],
+    next_offset: null,
+  });
+
+  const alone = (await projectOp(projectId, "check_sound", { path: "cut/audio/vo-0.wav" })).result;
+  expect(alone.clicks[0].at_s).toBe(1);
+  expect(alone.clicks[0].jump).toBeGreaterThan(0.02);
+  expect((await projectOp(projectId, "check_sound", { path: "cut/audio/none.wav" })).status).toBe(404);
+  expect((await projectOp(projectId, "check_sound", { path: "cut/audio/vo-0.wav", export: "exports/film.mp4" })).status).toBe(400);
+}, 60_000);
+
+test("check_sound checks the cleaned file a cue plays, not the one it leaves unused", async () => {
+  const audio = join(root, "cut", "audio");
+  const tone = (time: number) => 0.12 * Math.sin(2 * Math.PI * 200 * time);
+  await wav(
+    join(audio, "vo-1.wav"),
+    sound(2, (time) => tone(time) + (time >= 0.5 ? 0.1 : 0)),
+  );
+  await wav(
+    join(audio, "clean-01.wav"),
+    sound(2, (time) => tone(time) + (time >= 1 ? 0.1 : 0)),
+  );
+  const about = { id: crypto.randomUUID(), kind: "audio", role: "clean", created_at: "2026-10-24T05:57:52.997Z", origin: "valryn" };
+  await writeFile(join(audio, "clean-01.json"), JSON.stringify({ ...about, parent: "cut/audio/vo-1.wav" }));
+  const cue = { id: crypto.randomUUID(), kind: "narration", path: "cut/audio/vo-1.wav", start_s: 0, voice: "clean" };
+  await writeFile(join(root, "cut.json"), JSON.stringify({ cues: [cue] }));
+  const film = join(root, "scenes", "01-intro", "shots", "01-a", "takes", "take-01.mp4");
+  await copyFile(film, join(root, "exports", "film.mp4"));
+  const { clicks } = (await projectOp(projectId, "check_sound", {})).result;
+  const voice = clicks.filter((click: { in_mix: boolean }) => !click.in_mix);
+  expect(voice.map((click: { at_s: number }) => click.at_s)).toEqual([1]);
+  expect(voice[0].cues).toMatchObject([{ path: "cut/audio/vo-1.wav", plays: "cut/audio/clean-01.wav" }]);
+}, 60_000);
+
+test("a join's break is found beside a voice pulse that stands out more", async () => {
+  // No voice sample, so the first join is at 24 s; a sharper jump follows 30 ms later.
+  const file = join(root, "line.wav");
+  await wav(
+    file,
+    sound(25, (time) => 0.1 * Math.sin(2 * Math.PI * 200 * time) + (time >= 24 ? 0.05 : 0) + (time >= 24.03 ? 0.2 : 0)),
+  );
+  expect(await checkSpeechJoins(file, null)).toMatchObject([{ at_s: 24, broken: true }]);
 }, 60_000);

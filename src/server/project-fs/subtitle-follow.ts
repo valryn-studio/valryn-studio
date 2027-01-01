@@ -342,8 +342,22 @@ export function whenSaid(lines: Cue[], speech: SpokenUnit[]): SaidLine[] | null 
     else found.set(line, [said[b]]);
   }
   return written.flatMap((line, index) => {
-    const heard = found.get(index);
-    if (!heard || heard.length < line.length / 2) return [];
+    const raw = found.get(index);
+    if (!raw || raw.length < line.length / 2) return [];
+    // Keep words from the dominant voice file when a stray word matched in an earlier/later cue.
+    const counts = new Map<string, number>();
+    for (const unit of raw) counts.set(unit.source, (counts.get(unit.source) ?? 0) + 1);
+    let heard = raw;
+    if (counts.size > 1) {
+      const [dominant, dominantCount] = [...counts.entries()].sort((a, b) => b[1] - a[1])[0];
+      if (dominantCount >= line.length / 2) {
+        heard = raw.filter((unit) => unit.source === dominant);
+      } else {
+        const span = Math.max(...raw.map((unit) => unit.to)) - raw[0].from;
+        const originalSpan = Math.max(1, lines[index].end - lines[index].start);
+        if (span > Math.max(10, originalSpan * 3)) return [];
+      }
+    }
     return [
       {
         index,

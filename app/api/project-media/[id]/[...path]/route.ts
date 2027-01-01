@@ -1,6 +1,6 @@
 import { createReadStream, type Stats } from "node:fs";
 import { stat } from "node:fs/promises";
-import { extname } from "node:path";
+import { basename, extname } from "node:path";
 import { Readable } from "node:stream";
 import { getProjectRoot } from "@/src/server/project-fs/registry";
 import { resolveProjectPath } from "@/src/server/project-fs/paths";
@@ -27,6 +27,8 @@ const mime: Record<string, string> = {
   ".flac": "audio/flac",
   // The Assembly's zip export (picture, stems, subtitles), downloaded from exports/.
   ".zip": "application/zip",
+  // Subtitle files beside exported films, downloadable from Review.
+  ".srt": "application/x-subrip; charset=utf-8",
 };
 
 /** Below this a still is served as its own preview: shrinking it would save little and cost an ffmpeg run. */
@@ -152,6 +154,11 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
     "Accept-Ranges": "bytes",
     ...tags,
   });
+  if (query.get("download") === "1") {
+    const filename = basename(file);
+    const ascii = filename.replace(/[^\x20-\x7e]/g, "_").replace(/["\\]/g, "_");
+    headers.set("Content-Disposition", `attachment; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(filename)}`);
+  }
   if (range) {
     const match = /^bytes=(\d*)-(\d*)$/.exec(range);
     if (!match || (!match[1] && !match[2])) return new Response(null, { status: 416, headers: { "Content-Range": `bytes */${size}` } });

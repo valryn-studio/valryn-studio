@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef } from "react";
+import { fromOpenList } from "./fromOpenList";
 
 const FOCUSABLE = [
   "a[href]",
@@ -43,7 +44,7 @@ export function useDialogFocus<T extends HTMLElement>(onClose: () => void, activ
     const token = {};
     openDialogs.push(token);
     const onKeyDown = (event: KeyboardEvent) => {
-      if (openDialogs[openDialogs.length - 1] !== token) return;
+      if (openDialogs[openDialogs.length - 1] !== token || fromOpenList(event)) return;
       if (event.key === "Escape") {
         event.preventDefault();
         closeRef.current();

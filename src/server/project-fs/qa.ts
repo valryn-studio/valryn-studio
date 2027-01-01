@@ -9,7 +9,7 @@ import { heardSegments } from "../media/transcript";
 import { ffmpegPath } from "../media/ffmpeg";
 import { compositionFolders, compositionRenders, renderIsStale, scanComposition } from "../motion/composition";
 import { refused } from "../errors";
-import { CUT_FILE, pictureCuts, resolveCut, sceneRenders, type Timeline, type TimelineItem } from "./cut";
+import { CUT_FILE, pictureCuts, resolveCut, WHOLE_FILE_S, type Timeline, type TimelineItem } from "./cut";
 import { filmFrame } from "./assembly/clock";
 import { FILM_FPS } from "./film-fps";
 import { syncReport } from "./sync";
@@ -124,26 +124,12 @@ async function newestExport(root: string): Promise<string | null> {
 }
 
 /**
- * An export beside the cut: `named`, else for a scope of some items the newest
- * scene render holding them all (current ones first), else the newest film in
- * exports/. For a film, what of the cut changed after it was made and whether
- * their lengths differ; for a scene render, whether its keys still match the
- * cut (`sceneRenders`), where it starts on the film (`offset_s`: film time is
- * export time plus it) and the film stretch it covers. Null when there is none.
+ * An export beside the cut: `named`, else the newest film in exports/, with
+ * what of the cut changed after it was made and whether their lengths differ.
+ * Null when there is none.
  */
-export async function exportBesideCut(root: string, timeline: Timeline, named?: string, scoped?: TimelineItem[]) {
-  const renders =
-    named?.startsWith("exports/scenes/") || (!named && scoped && scoped.length < timeline.items.length)
-      ? await sceneRenders(root, timeline)
-      : [];
-  let render = named ? renders.find((entry) => entry.path === named) : undefined;
-  if (!named && scoped?.length) {
-    const [low, high] = [Math.min(...scoped.map((item) => item.index)), Math.max(...scoped.map((item) => item.index))];
-    render = renders
-      .filter((entry) => entry.window && entry.window.first <= low && entry.window.last >= high)
-      .sort((a, b) => Number(b.current) - Number(a.current) || b.modifiedMs - a.modifiedMs)[0];
-  }
-  const relative = render?.path ?? named ?? (await newestExport(root));
+export async function exportBesideCut(root: string, timeline: Timeline, named?: string) {
+  const relative = named ?? (await newestExport(root));
   if (!relative) return null;
   const file = await resolveProjectPath(root, relative).catch(() => {
     throw refused(`${relative} is not a file in this project.`);
@@ -151,28 +137,6 @@ export async function exportBesideCut(root: string, timeline: Timeline, named?: 
   const info = await stat(file).catch(() => null);
   if (!info?.isFile()) throw refused(`${relative} is not a file in this project.`);
   const probe = await probeOf(file);
-  if (render) {
-    // A scene render whose first or last item left the cut cannot be placed on the film.
-    if (!render.window)
-      throw refused(
-        `${relative} is a scene render of items no longer in the cut. Render the scene again with assemble({cut: true, scenes}).`,
-      );
-    const window = render.window;
-    if (scoped?.some((item) => item.index < window.first || item.index > window.last))
-      throw refused(`${relative} covers the film from ${filmTime(window.from_s)} to ${filmTime(window.to_s)}; the scope runs outside it.`);
-    const lengthOff = probe.duration_s !== null && Math.abs(probe.duration_s - (window.to_s - window.from_s)) > 0.1;
-    return {
-      path: relative,
-      file,
-      info,
-      probe,
-      newer: [] as string[],
-      lengthOff,
-      stale: !render.current || lengthOff,
-      offset_s: window.from_s,
-      scene_render: { scenes: render.scenes, film_from_s: round(window.from_s), film_to_s: round(window.to_s), current: render.current },
-    };
-  }
   const inputs = [
     CUT_FILE,
     ...timeline.items.map((item) => item.path),
@@ -183,7 +147,7 @@ export async function exportBesideCut(root: string, timeline: Timeline, named?: 
   const newer: string[] = [];
   for (const input of [...new Set(inputs)]) if (((await mtime(root, input)) ?? 0) > info.mtimeMs) newer.push(input);
   const lengthOff = probe.duration_s !== null && Math.abs(probe.duration_s - timeline.total_s) > 0.1;
-  return { path: relative, file, info, probe, newer, lengthOff, stale: newer.length > 0 || lengthOff, offset_s: 0, scene_render: null };
+  return { path: relative, file, info, probe, newer, lengthOff, stale: newer.length > 0 || lengthOff };
 }
 
 /** A video's probe, once per file version: a bundle reads each take, and the export for every title and still, many times. */
@@ -306,7 +270,7 @@ export function sourceTime(item: Pick<TimelineItem, "duration_s" | "source_s" | 
   return round(Math.min(time, Math.max(0, (item.source_s ?? time) - 1 / 24)));
 }
 
-/** How a cue stops: its file runs out, it fades early, or it is cut off. */
+/** How a cue stops: its file runs out, it fades early, it stops in a pause, or it is cut off. A voice is judged by its sound (TimelineCue.ending). */
 export function cueEnding(cue: Timeline["cues"][number], filmEnd: number) {
   const available = cue.file_duration_s === null ? null : cue.file_duration_s - (cue.in_s ?? 0);
   const end = cue.start_s + cue.play_s;
@@ -318,13 +282,21 @@ export function cueEnding(cue: Timeline["cues"][number], filmEnd: number) {
         : cue.kind === "music"
           ? "next_music"
           : null;
-  const ends = available === null ? "unknown" : cue.play_s >= available - SAME_S ? "own" : cue.mix.fade_out_s > 0 ? "faded" : "cut";
+  const faded = cue.mix.fade_out_s > 0;
+  let ends: "unknown" | "own" | "faded" | "pause" | "cut";
+  if (available === null) ends = "unknown";
+  else if (cue.play_s >= available - WHOLE_FILE_S) ends = "own";
+  else if (cue.ending) ends = cue.ending.cut_off ? "cut" : faded ? "faded" : "pause";
+  // A fade alone never clears a voice nothing could judge.
+  else if (cue.ending === null && faded) ends = "unknown";
+  else ends = faded ? "faded" : "cut";
   return {
     end_s: round(end),
     available_s: available === null ? null : round(available),
     ends,
     stopped_by: ends === "own" ? null : stopped_by,
     cut_off: ends === "cut",
+    suggested_duration_s: cue.ending?.duration_s ?? null,
   };
 }
 
@@ -495,7 +467,6 @@ async function writeWatch(
   to: number,
   part_s: number,
   out: { relative: string; dir: string },
-  offset = 0,
 ) {
   const dir = path.join(out.dir, "watch");
   await mkdir(dir, { recursive: true });
@@ -513,7 +484,7 @@ async function writeWatch(
           "error",
           "-y",
           "-ss",
-          String(round(start - offset)),
+          String(round(start)),
           "-t",
           String(round(end - start)),
           "-i",
@@ -571,10 +542,8 @@ async function qaManifest(root: string, options: QaOptions) {
   const mediaAt = (relative: string) => allMedia.find((media) => media.path === relative);
 
   // The export, and what changed after it was made.
-  const found = await exportBesideCut(root, timeline, options.export, options.scene || options.shots?.length ? items : undefined);
+  const found = await exportBesideCut(root, timeline, options.export);
   const exportPath = found?.path ?? null;
-  // Film time less this is the export's own time: a scene render starts where its stretch starts.
-  const exportStart = found?.offset_s ?? 0;
   let exported: null | Record<string, unknown> = null;
   let exportFile: string | null = null;
   let exportMs = 0;
@@ -592,16 +561,9 @@ async function qaManifest(root: string, options: QaOptions) {
       modified_at: new Date(exportMs).toISOString(),
       stale: found.stale,
       newer_than_export: newer,
-      ...(found.scene_render ? { scene_render: found.scene_render } : {}),
-      ...(found.scene_render && !found.scene_render.current
-        ? {
-            stale_reason:
-              "The cut changed inside this scene render's stretch after it was made: render it again with assemble({cut: true, scenes}).",
-          }
-        : {}),
       ...(lengthOff
         ? {
-            length_differs: `The export runs ${probe.duration_s} s; the ${found.scene_render ? "stretch" : "cut"} runs ${found.scene_render ? round(found.scene_render.film_to_s - found.scene_render.film_from_s) : timeline.total_s} s.`,
+            length_differs: `The export runs ${probe.duration_s} s; the cut runs ${timeline.total_s} s.`,
           }
         : {}),
       heard: heard(mediaAt(found.path)),
@@ -616,12 +578,8 @@ async function qaManifest(root: string, options: QaOptions) {
   if (found && options.watch !== false && items.length) {
     const partS = options.watch_part_s ?? QA_DEFAULT_WATCH_PART_S;
     const start = Math.min(...items.map((item) => item.start_s));
-    const end = Math.min(
-      exportStart + (found.probe.duration_s ?? timeline.total_s),
-      Math.max(...items.map((item) => item.start_s + item.duration_s)),
-    );
-    if (end > start)
-      watch = { part_s: partS, parts: await writeWatch(root, earlier, found.file, found.probe, start, end, partS, out, exportStart) };
+    const end = Math.min(found.probe.duration_s ?? timeline.total_s, Math.max(...items.map((item) => item.start_s + item.duration_s)));
+    if (end > start) watch = { part_s: partS, parts: await writeWatch(root, earlier, found.file, found.probe, start, end, partS, out) };
   }
 
   const shotsById = new Map(scan.scenes.flatMap((scene) => scene.shots.map((shot) => [shot.data.id, shot] as const)));
@@ -759,7 +717,7 @@ async function qaManifest(root: string, options: QaOptions) {
         const offsets = gridOffsets(item.duration_s, fpsGrid);
         const probe = await probeOf(exportFile!);
         const aspect = probe.width && probe.height ? probe.width / probe.height : 16 / 9;
-        const frames = await Promise.all(offsets.map((offset) => frameAt(exportFile!, item.start_s - exportStart + offset, exportPath!)));
+        const frames = await Promise.all(offsets.map((offset) => frameAt(exportFile!, item.start_s + offset, exportPath!)));
         await writeFile(
           path.join(itemsDir, `${name}-grid.jpg`),
           await gridSheet(
@@ -789,7 +747,7 @@ async function qaManifest(root: string, options: QaOptions) {
         const offsets = gridOffsets(item.duration_s, fpsGrid);
         const probe = await probeOf(exportFile!);
         const aspect = probe.width && probe.height ? probe.width / probe.height : 16 / 9;
-        const frames = await Promise.all(offsets.map((offset) => frameAt(exportFile!, item.start_s - exportStart + offset, exportPath!)));
+        const frames = await Promise.all(offsets.map((offset) => frameAt(exportFile!, item.start_s + offset, exportPath!)));
         await writeFile(
           path.join(itemsDir, `${name}-export-grid.jpg`),
           await gridSheet(
@@ -811,7 +769,7 @@ async function qaManifest(root: string, options: QaOptions) {
               "error",
               "-y",
               "-ss",
-              String(round(item.start_s - exportStart)),
+              String(round(item.start_s)),
               "-t",
               String(item.duration_s),
               "-i",
@@ -947,10 +905,25 @@ async function qaManifest(root: string, options: QaOptions) {
   ]);
   const motion = await Promise.all(
     (await compositionFolders(root)).map(async (folder) => {
-      const composition = await scanComposition(root, folder);
+      const made = renders.filter((render) => render.composition === folder).sort((a, b) => b.modifiedMs - a.modifiedMs);
+      const inCut = made.some((render) => used.has(render.path));
+      let composition: Awaited<ReturnType<typeof scanComposition>>;
+      try {
+        composition = await scanComposition(root, folder);
+      } catch (error) {
+        return {
+          composition_path: folder,
+          canvas: null,
+          source_modified_at: null,
+          render_paths: made.map((render) => render.path),
+          newest_render_path: made[0]?.path ?? null,
+          in_cut: inCut,
+          stale: false,
+          problems: [{ severity: "warning" as const, message: error instanceof Error ? error.message : String(error) }],
+        };
+      }
       const sourceTimes = await Promise.all([...composition.files, ...composition.external].map((file) => mtime(root, file.path)));
       const sourceMs = Math.max(0, ...sourceTimes.map((time) => time ?? 0));
-      const made = renders.filter((render) => render.composition === folder).sort((a, b) => b.modifiedMs - a.modifiedMs);
       const html = await readFile(await resolveProjectPath(root, `${folder}/index.html`), "utf8").catch(() => "");
       const width = /data-width="(\d+)"/.exec(html)?.[1];
       const height = /data-height="(\d+)"/.exec(html)?.[1];
@@ -960,7 +933,7 @@ async function qaManifest(root: string, options: QaOptions) {
         source_modified_at: sourceMs ? new Date(sourceMs).toISOString() : null,
         render_paths: made.map((render) => render.path),
         newest_render_path: made[0]?.path ?? null,
-        in_cut: made.some((render) => used.has(render.path)),
+        in_cut: inCut,
         // By content: a render records the hash of every file it read. Save times only for an older render that recorded none, since saving an unchanged file is no edit.
         stale: !made[0] || (renderIsStale(made[0], composition) ?? sourceMs > made[0].modifiedMs),
         problems: composition.problems,
@@ -1032,7 +1005,7 @@ async function qaManifest(root: string, options: QaOptions) {
           label: entry.label,
           errors: entry.frame_errors as Array<{ path: string; message: string }>,
         })),
-      cut_off_cues: cues.filter((cue) => cue.cut_off).map((cue) => cue.cue_id),
+      cut_off_cues: cues.filter((cue) => cue.cut_off).map((cue) => ({ cue_id: cue.cue_id, duration_s: cue.suggested_duration_s })),
       layer_overruns: layers.filter((clip) => clip.past_film_end || clip.longer_than_file).map((clip) => clip.clip_id),
       layers_over_motion: [...new Set(layersOverMotion.map((entry) => entry.clip_id))],
       layer_slivers: [...new Set(slivers.map((entry) => entry.clip_id))],
@@ -1239,7 +1212,7 @@ function indexMarkdown(manifest: Manifest): string {
   lines.push("## Sound", "");
   for (const cue of manifest.cues)
     lines.push(
-      `- ${cue.kind} [${cue.path}](${fromBundle(cue.path)}) ${cue.start}, plays ${cue.play_s} s of ${cue.available_s ?? "?"} s: ends ${cue.ends}${cue.stopped_by ? ` (${cue.stopped_by})` : ""}; ${cue.measured_lufs ?? "unmeasured"} LUFS, ${cue.applied_gain_db} dB applied`,
+      `- ${cue.kind} [${cue.path}](${fromBundle(cue.path)}) ${cue.start}, plays ${cue.play_s} s of ${cue.available_s ?? "?"} s: ends ${cue.ends}${cue.stopped_by ? ` (${cue.stopped_by})` : ""}${cue.suggested_duration_s ? `, duration_s ${cue.suggested_duration_s} ends it in a pause` : ""}; ${cue.measured_lufs ?? "unmeasured"} LUFS, ${cue.applied_gain_db} dB applied`,
     );
   if (manifest.layers.length) {
     lines.push("", "## Layers", "");

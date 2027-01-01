@@ -6,7 +6,8 @@ import { scanProject, type ProjectIssue, type ScannedProject } from "./scan";
 import { resolveNewProjectPath, resolveProjectPath } from "./paths";
 import { parseProjectJson } from "./json";
 import { CUT_FILE, cutLanguages, readCut, resolveCut } from "./cut";
-import { listReviewNotes, REVIEW_NOTES_FILE } from "./drafts";
+import { listReviewNotes } from "./drafts";
+import { REVIEW_NOTES_FILE } from "./review-notes";
 import { layerTracks, type CutFile } from "./format";
 
 async function childFolders(root: string, relative: string): Promise<string[]> {

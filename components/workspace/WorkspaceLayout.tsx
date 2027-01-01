@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState, useEffect, useCallback, useMemo } from "react";
+import { fromOpenList } from "../ui/fromOpenList";
 import { Icon, ICON_STROKE } from "../ui/icons";
 import type { AssociatedTarget } from "../sequence/take-chains";
 import { draftStoryboardPrompt } from "@/src/prompt/storyboard-draft";
@@ -110,7 +111,7 @@ export function WorkspaceLayout({ projectId }: { projectId: string }) {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (!e.key) return;
+      if (!e.key || fromOpenList(e)) return;
       const el = document.activeElement;
       const typing = el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement || (el as HTMLElement)?.isContentEditable;
 

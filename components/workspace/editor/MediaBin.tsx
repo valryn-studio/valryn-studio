@@ -2,6 +2,7 @@
 
 import React, { useEffect, useState } from "react";
 import { Icon, ICON_STROKE } from "../../ui/icons";
+import { Tabs } from "../../ui/Tabs";
 import { SearchField } from "../../ui/SearchField";
 import { useDebounced } from "../../ui/useDebounced";
 import { MediaPager, useScopedPage } from "../../ui/MediaPager";
@@ -138,18 +139,14 @@ export function MediaBin({
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <div className="flex flex-none items-center gap-0.5 border-b border-hairline px-1.5 py-1.5">
-        {(["takes", "stills", "audio", "motion", "captions"] as const).map((name) => (
-          <button
-            key={name}
-            type="button"
-            onClick={() => setTab(name)}
-            aria-pressed={tab === name}
-            className={`flex-1 rounded-full px-1 py-0.5 text-xs cursor-pointer ${tab === name ? "bg-surface-2 text-ink font-medium" : "text-ink-dim hover:text-ink"}`}
-          >
-            {t(TAB_KEYS[name])}
-          </button>
-        ))}
+      <div className="flex-none border-b border-hairline p-1.5">
+        <Tabs
+          fill
+          label={t("editor.binDrawer")}
+          tabs={(["takes", "stills", "audio", "motion", "captions"] as const).map((name) => ({ value: name, label: t(TAB_KEYS[name]) }))}
+          value={tab}
+          onChange={setTab}
+        />
       </div>
       {tab === "motion" ? (
         <div className="min-h-0 flex-1">

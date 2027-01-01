@@ -5,7 +5,7 @@ import type { VoiceOption, VoiceRef } from "../../ui/VoicePicker";
 import { VOICE_AGE_OPTIONS, VOICE_SEX_OPTIONS, type VoiceAge, type VoiceSex } from "@/src/prompt/voice-traits";
 import { useT } from "@/src/i18n";
 import type { SourceTake, VoiceLanguage } from "./audio";
-import { Segmented } from "./Segmented";
+import { Tabs } from "../../ui/Tabs";
 import { SpeakerPicker, type SpeakerCharacter } from "./SpeakerPicker";
 
 /** Speech: who speaks the line, a character in their own voice or the project's narrator. */
@@ -80,8 +80,9 @@ export function VoiceDesignControls({
           className="flex-1 min-w-[200px] max-w-xs bg-surface-2 border border-hairline rounded-lg px-2.5 py-1 text-xs text-ink placeholder:text-ink-faint focus:outline-none focus:border-accent"
         />
         <div className="w-36 flex-none">
-          <Segmented
-            options={[
+          <Tabs
+            fill
+            tabs={[
               { value: "Chinese", label: t("voice.chinese") },
               { value: "English", label: t("voice.english") },
             ]}

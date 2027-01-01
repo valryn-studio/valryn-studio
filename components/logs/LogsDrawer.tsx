@@ -4,6 +4,9 @@ import React, { useState, useEffect, useMemo, useCallback, useRef } from "react"
 import { Icon, ICON_STROKE } from "../ui/icons";
 import { PlaceThumb } from "../ui/PlaceThumb";
 import { useDialogFocus } from "../ui/useDialogFocus";
+import { useNotifyPreference } from "../ui/queue-notifications";
+import { BLANK_BUG_REPORT_URL, DISCORD_INVITE_URL } from "@/src/media/bug-report";
+import { callStudioOp } from "../ui/ops";
 import { Dialog } from "../ui/Dialog";
 import type { CostEvent } from "@/src/server/logs";
 import { callOp } from "../ui/ops";
@@ -288,9 +291,32 @@ function CopyId({ label, value }: { label: string; value?: string }) {
   );
 }
 
+/** The issue form for a failed job, blank until the server has filled it in. */
+function ReportLink({ jobId }: { jobId: string }) {
+  const t = useT();
+  const [url, setUrl] = useState(BLANK_BUG_REPORT_URL);
+  useEffect(() => {
+    let live = true;
+    void callStudioOp<{ url: string }>("get_problem_report", { job_id: jobId })
+      .then((report) => {
+        if (live) setUrl(report.url);
+      })
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [jobId]);
+  return (
+    <a href={url} target="_blank" rel="noreferrer" className="hover:text-ink underline underline-offset-2 whitespace-nowrap">
+      {t("report.problem")}
+    </a>
+  );
+}
+
 export function LogsDrawer({ projectId, projectNames, onClose, placeName, placeThumb, projectThumb, onOpenPlace }: LogsDrawerProps) {
   const t = useT();
   const dialogRef = useDialogFocus<HTMLDivElement>(onClose);
+  const notify = useNotifyPreference();
   const [entries, setEntries] = useState<LogEntry[]>([]);
   const [jobs, setJobs] = useState<JobEntry[]>([]);
   const [system, setSystem] = useState<"all" | CostEvent["system"]>("all");
@@ -523,7 +549,7 @@ export function LogsDrawer({ projectId, projectNames, onClose, placeName, placeT
                 }}
                 aria-pressed={system === value}
                 title={t("jobs.todaysCost")}
-                className={`px-2 py-1 rounded-full ${system === value ? "bg-accent text-bg" : "hover:text-ink"}`}
+                className={`px-2 py-1 rounded-full ${system === value ? "bg-surface-2 text-ink" : "hover:text-ink"}`}
               >
                 {value === "all" ? t("jobs.all") : SYSTEM_LABEL[value]} ·{" "}
                 {value === "all" ? formatTotal(total) : formatTotal(totalsBySystem[value], value)}
@@ -532,6 +558,23 @@ export function LogsDrawer({ projectId, projectNames, onClose, placeName, placeT
           </div>
 
           <div className="ml-auto flex items-center gap-2">
+            {notify.supported && (
+              <button
+                type="button"
+                onClick={() => void notify.toggle()}
+                disabled={notify.permission === "denied"}
+                aria-pressed={notify.active}
+                title={
+                  notify.permission === "denied" ? t("notify.blocked") : notify.active ? t("notify.enabledTitle") : t("notify.enableTitle")
+                }
+                aria-label={t("notify.buttonAria")}
+                className={`p-1.5 rounded-full border border-hairline transition-colors disabled:opacity-40 cursor-pointer ${
+                  notify.active ? "bg-surface-2 text-ink" : "text-ink-dim hover:text-ink hover:bg-surface-2"
+                }`}
+              >
+                {notify.active ? <Icon.bell size={13} strokeWidth={ICON_STROKE} /> : <Icon.bellOff size={13} strokeWidth={ICON_STROKE} />}
+              </button>
+            )}
             {activeCount > 0 && (
               <button
                 onClick={() => setConfirmCancelAll(true)}
@@ -748,7 +791,22 @@ export function LogsDrawer({ projectId, projectNames, onClose, placeName, placeT
                     </div>
                     {open && (
                       <div className="space-y-2 pb-3 pl-[84px] pr-2">
-                        {job?.error && <p className="whitespace-pre-wrap break-words text-fail">{job.error}</p>}
+                        {job?.error && (
+                          <div className="space-y-1.5">
+                            <p className="whitespace-pre-wrap break-words text-fail">{job.error}</p>
+                            <div className="flex items-center gap-3 text-2xs text-ink-dim">
+                              <ReportLink jobId={job.id} />
+                              <a
+                                href={DISCORD_INVITE_URL}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="hover:text-ink underline underline-offset-2 whitespace-nowrap"
+                              >
+                                {t("report.discord")}
+                              </a>
+                            </div>
+                          </div>
+                        )}
                         <dl className="grid grid-cols-3 gap-x-4 gap-y-2">
                           {facts.map(([label, value]) => (
                             <div key={label}>

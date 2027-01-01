@@ -204,7 +204,7 @@ test("a cue that runs out ends on its own, one stopped by the film fades, and on
   await writeFile(join(root, "cut.json"), JSON.stringify(cut));
   const abrupt = await buildQaBundle(root, { clips: false });
   expect(abrupt.cues[0]).toMatchObject({ ends: "cut", cut_off: true });
-  expect(abrupt.flags.cut_off_cues).toEqual([ids.music]);
+  expect(abrupt.flags.cut_off_cues).toEqual([{ cue_id: ids.music, duration_s: null }]);
 }, 30_000);
 
 test("nearly black items, the same file twice and two files that look the same are listed, measured and not judged", async () => {

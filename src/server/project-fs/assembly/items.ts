@@ -224,11 +224,10 @@ async function encodeTake(render: Render, index: number, dir: string, taken: Pla
 }
 
 /** Upscale each ungraded take item, one at a time, before encoding and grading, so GPU work never overlaps and grade changes hit the upscale cache. */
-async function upscaleTakes({ work, options, plan, indices }: Render): Promise<Map<number, UpscaledTake>> {
+async function upscaleTakes({ work, options, plan }: Render): Promise<Map<number, UpscaledTake>> {
   const upscaledItems = new Map<number, UpscaledTake>();
   if (!options.upscale) return upscaledItems;
-  for (const index of indices) {
-    const entry = plan.planned[index];
+  for (const [index, entry] of plan.planned.entries()) {
     const backdrop = (entry.item as { backdrop?: unknown }).backdrop;
     if (!entry.take || backdrop) continue;
     const itemFit = (entry.item as { fit?: ItemFit }).fit ?? "cover";
@@ -247,21 +246,20 @@ async function upscaleTakes({ work, options, plan, indices }: Render): Promise<M
 }
 
 /**
- * Every item of the render as its own short encode, by its index in the edit;
- * a scene render fills only its own. Each is staged in its own folder, so items
+ * Every item of the render as its own short encode, by its index in the edit.
+ * Each is staged in its own folder, so items
  * are encoded several at a time: one short x264 run leaves most of the
  * processor idle while it starts and ends, and a long cut has hundreds of
  * them. An item encoded the same way before is read from the piece cache, so
  * an export after a small change encodes only what changed.
  */
 export async function encodeItems(render: Render): Promise<Segment[]> {
-  const { work, plan, indices, encodes } = render;
+  const { work, plan, encodes } = render;
   const upscaled = await upscaleTakes(render);
   const segments: Segment[] = [];
-  await inParallel(indices, encodes, async (index) => {
+  await inParallel([...plan.planned.entries()], encodes, async ([index, { take }]) => {
     const dir = path.join(work, `item-${index}`);
     await mkdir(dir);
-    const { take } = plan.planned[index];
     segments[index] = take ? await encodeTake(render, index, dir, take, upscaled.get(index) ?? null) : await encodeCard(render, index, dir);
   });
   return segments;

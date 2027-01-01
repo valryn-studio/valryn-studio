@@ -7,7 +7,7 @@ import { STOCK_VOICES, stockVoiceFile, voicePassage } from "../voices/stock";
 import { projectVoices, voiceName } from "../voices/project";
 import { ASPECT_RATIOS, IMAGE_QUALITIES, VIDEO_QUALITIES } from "../../media/dims";
 import { readCostEvents } from "../logs";
-import { getQueueWorker, queueWorkerCreatedAt } from "../queue/worker";
+import { getQueueWorker, queueWorkerCreatedAt, runningQueueWorker } from "../queue/worker";
 import { workerFreshness } from "../queue/worker-freshness";
 import { queueOwner } from "../queue/lease";
 import { JOB_PROVIDER_SQL, laneOf, QUEUE_LANES } from "../queue/lanes";
@@ -238,17 +238,42 @@ export const getStudioStatus = defineStudioOp({
   input: {},
   run: async (_input, { db }) => {
     const selected = getRememberedProvider(db);
-    const providers = listProviders(db).map((provider) => ({
-      provider: provider.provider,
-      name: provider.name,
-      status: provider.status,
-      reason: providerReason(provider.status),
-    }));
+    const liveWorker = runningQueueWorker();
     const queued = (db.prepare(`SELECT COUNT(*) AS count FROM jobs WHERE status IN ('queued', 'running')`).get() as { count: number })
       .count;
     const lanes = db
       .prepare(`SELECT type, status, ${JOB_PROVIDER_SQL} AS provider FROM jobs WHERE status IN ('queued', 'running')`)
       .all() as Array<{ type: string; status: string; provider: string | null }>;
+    // Lanes run beside each other; FAL and Modal run queue_concurrency jobs at once, the others one (queue/lanes.ts).
+    const queueLanes = Object.fromEntries(
+      QUEUE_LANES.map((lane) => [
+        lane,
+        lanes
+          .filter((row) => laneOf(row.type, row.provider) === lane)
+          .reduce((count, row) => ({ ...count, [row.status]: count[row.status as "queued" | "running"] + 1 }), { queued: 0, running: 0 }),
+      ]),
+    ) as Record<(typeof QUEUE_LANES)[number], { queued: number; running: number }>;
+    const providers = listProviders(db).map((provider) => {
+      const isQueueLane =
+        provider.provider === "local" || provider.provider === "modal" || provider.provider === "fal" || provider.provider === "runninghub";
+      const laneCounts = isQueueLane ? queueLanes[provider.provider] : null;
+      const hasActiveWork = Boolean(laneCounts && laneCounts.queued + laneCounts.running > 0);
+      const laneState = isQueueLane && hasActiveWork ? liveWorker?.getLaneBackendState(provider.provider) : null;
+      if (laneState && !laneState.available && laneState.reason && provider.status === "available") {
+        return {
+          provider: provider.provider,
+          name: provider.name,
+          status: "unavailable" as const,
+          reason: laneState.reason,
+        };
+      }
+      return {
+        provider: provider.provider,
+        name: provider.name,
+        status: provider.status,
+        reason: providerReason(provider.status),
+      };
+    });
     const migrationWarnings = installMigrationFailures();
     return {
       selected_provider: selected.provider,
@@ -256,15 +281,7 @@ export const getStudioStatus = defineStudioOp({
       workflows: providerWorkflows(selected.provider),
       providers,
       queue_depth: queued,
-      // Lanes run beside each other; FAL and Modal run queue_concurrency jobs at once, the others one (queue/lanes.ts).
-      queue_lanes: Object.fromEntries(
-        QUEUE_LANES.map((lane) => [
-          lane,
-          lanes
-            .filter((row) => laneOf(row.type, row.provider) === lane)
-            .reduce((count, row) => ({ ...count, [row.status]: count[row.status as "queued" | "running"] + 1 }), { queued: 0, running: 0 }),
-        ]),
-      ),
+      queue_lanes: queueLanes,
       queue_concurrency: getConcurrency(db),
       motion_workers: getMotionWorkers(db),
       worker: { ...workerFreshness(queueWorkerCreatedAt()), queue_owner: queueOwner(db) },

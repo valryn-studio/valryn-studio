@@ -26,16 +26,13 @@ export async function finishCamera(render: Render, film: string): Promise<string
   const {
     work,
     options,
-    indices,
-    offsetFrame,
-    totalFrames,
     delivered,
     codec,
-    plan: { bounds },
+    plan: { bounds, totalFrames },
   } = render;
-  const finishes = indices.map((index, at) => ({
-    from: bounds[index].first - offsetFrame,
-    to: (at + 1 < indices.length ? bounds[indices[at + 1]].first : bounds[index].last) - offsetFrame,
+  const finishes = bounds.map(({ first, last }, index) => ({
+    from: first,
+    to: index + 1 < bounds.length ? bounds[index + 1].first : last,
     finish: options.item_cameras?.[index] ?? null,
   }));
   if (!finishes.some((span) => span.finish)) return null;
@@ -68,7 +65,7 @@ export async function finishCamera(render: Render, film: string): Promise<string
   return finished;
 }
 
-/** The layer clips that show on this render's own clock. */
+/** The layer clips that show on the film. */
 export function layersShown({ options, total }: Render): OverlayClip[] {
   return (options.layers ?? []).filter(
     (clip) => clip.start_s < total && showsAFrame({ start_s: clip.start_s, play_s: Math.min(clip.play_s, total - clip.start_s) }),

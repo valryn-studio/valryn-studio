@@ -38,6 +38,7 @@ User instructions come first, then this file. Docs hold what the code cannot sho
 
 ### Structure
 
+- An update never touches `data/`, `packs/` or a project, apart from the database a rollback restores and the user's own plugins it moves to `data/workflows/`.
 - App state lives under `data/`, and SQLite holds only app state. A project's content and media live in its own folder, read and written directly, never copied into the app. Resolve paths through `src/server/media/paths.ts` and `src/server/project-fs/paths.ts`.
 - An action is defined once, as an op in `src/server/ops/`, and served by the one API to the app and the film agent alike. Never add a route that repeats an op. Valryn serves no MCP. The film agent calls only ops and `/api/guide`.
 - Enqueue only through `src/server/queue/intake.ts`; never import the files in `intake/` from elsewhere.

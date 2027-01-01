@@ -62,6 +62,7 @@ export const RUNTIME_PATHS = [
   "scripts/faces.py",
   "scripts/choose-folder.ps1",
   "scripts/open-when-ready.bat",
+  "scripts/apply-update.mjs",
   "modal",
   "README.md",
   "README.zh-CN.md",
@@ -376,6 +377,9 @@ async function main() {
     chrome: chrome.build,
     yt_dlp: ytDlp.version,
     ffmpeg: execFileSync(path.join(ffmpeg, "ffmpeg.exe"), ["-hide_banner", "-version"], { encoding: "utf8" }).split("\n")[0].trim(),
+    // For the updater (apply-update.mjs): what this release put in the folder, so the next one can take it away.
+    entries: [...readdirSync(OUT), "VERSION.json"].sort(),
+    workflows: readdirSync(path.join(OUT, "config", "workflows")).sort(),
   };
   writeFileSync(path.join(OUT, "VERSION.json"), `${JSON.stringify(version, null, 2)}\n`);
 

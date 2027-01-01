@@ -143,7 +143,9 @@ export const videoMatte: MediaJobHandler = {
         "libopus",
         "-b:a",
         "160k",
-        "-shortest",
+        // The picture sets the length: the take's sound may end before it or run past it.
+        "-t",
+        String(frames.length / fps),
         output,
       ]);
       return landCutout(hooks, output, "local", null);

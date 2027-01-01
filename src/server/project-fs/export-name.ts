@@ -54,12 +54,10 @@ export async function nextExportPath(
   ext: "mp4" | "zip",
   sceneFolder?: string,
   at = new Date(),
-  folder: "exports" | "exports/scenes" = "exports",
 ): Promise<string> {
   const base = [fileSafe(projectName), ...(sceneFolder ? [fileSafe(path.basename(sceneFolder))] : []), stamp(at)].join("-");
-  if (folder !== "exports") await mkdir(await resolveNewProjectPath(root, folder), { recursive: true });
   for (let index = 1; ; index++) {
-    const relative = numbered(folder, base, ext, index);
+    const relative = numbered("exports", base, ext, index);
     if (
       !(await stat(await resolveNewProjectPath(root, relative)).then(
         () => true,

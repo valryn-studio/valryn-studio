@@ -50,6 +50,8 @@ export interface DownloadHooks {
   onProgress?: (bytesDone: number, bytesTotal: number) => void;
   /** Give up when no byte arrives for this long; DOWNLOAD_STALL_MS unless a test shortens it. */
   stallMs?: number;
+  /** What a failure calls the file; "weight" unless it is something else. */
+  what?: string;
   /** Runs a program to completion; the real one spawns it. Tests pass their own for pip. */
   run?: RunProgram;
   /** The Python a pip entry installs with; the real one finds the face tools' Python. Tests pass their own. */
@@ -100,7 +102,7 @@ export function entryKeyName(entry: ModelEntry): string {
   return entry.kind === "file" ? entry.filename : entry.key_file;
 }
 
-async function sha256Of(file: string): Promise<string> {
+export async function sha256Of(file: string): Promise<string> {
   const hash = createHash("sha256");
   await pipeline(createReadStream(file), hash);
   return hash.digest("hex");
@@ -128,7 +130,7 @@ async function sizeOf(file: string): Promise<number> {
  * `expectedBytes` is the whole file's size, not the remainder: it is what the
  * Range offset is measured against and what the stream is bounded by.
  */
-async function fetchInto(
+export async function fetchInto(
   url: string,
   destination: string,
   expectedBytes: number,
@@ -141,6 +143,7 @@ async function fetchInto(
    */
   mode: "exact" | "cap" = "exact",
 ): Promise<void> {
+  const what = hooks.what ?? "weight";
   const part = `${destination}.part`;
   await fsp.mkdir(path.dirname(destination), { recursive: true });
 
@@ -163,7 +166,7 @@ async function fetchInto(
   const watch = () => {
     clearTimeout(stall);
     stall = setTimeout(
-      () => controller.abort(new Error(`The weight download sent nothing for ${Math.round(stallMs / 1000)} s; ask again to resume.`)),
+      () => controller.abort(new Error(`The ${what} download sent nothing for ${Math.round(stallMs / 1000)} s; ask again to resume.`)),
       stallMs,
     );
     stall.unref?.();
@@ -175,7 +178,7 @@ async function fetchInto(
   try {
     for (let redirects = 0; ; redirects++) {
       if (target.username || target.password || target.protocol !== "https:") {
-        throw new Error("A weight download requires an https URL with no credentials in it.");
+        throw new Error(`A ${what} download requires an https URL with no credentials in it.`);
       }
       response = await fetch(target, {
         // Range is the resume. A server that ignores it answers 200 with the
@@ -187,9 +190,9 @@ async function fetchInto(
       if ([301, 302, 303, 307, 308].includes(response.status)) {
         await response.body?.cancel();
         const location = response.headers.get("location");
-        if (redirects >= 4 || !location) throw new Error("Too many or invalid redirects fetching a weight.");
+        if (redirects >= 4 || !location) throw new Error(`Too many or invalid redirects fetching the ${what}.`);
         const next = new URL(location, target);
-        if (next.protocol !== "https:") throw new Error("A weight redirect cannot downgrade from HTTPS.");
+        if (next.protocol !== "https:") throw new Error(`A ${what} redirect cannot downgrade from HTTPS.`);
         /*
           Hugging Face redirects public weights to its CDN, so the origin does
           change and that has to be allowed. What makes it safe is that this
@@ -209,10 +212,10 @@ async function fetchInto(
       await fsp.rm(part, { force: true });
       from = 0;
     } else if (from > 0 && response.status !== 206) {
-      throw new Error(`Resuming a weight download failed (HTTP ${response.status}).`);
+      throw new Error(`Resuming the ${what} download failed (HTTP ${response.status}).`);
     }
-    if (!response.ok) throw new Error(`Weight download failed (HTTP ${response.status}).`);
-    if (!response.body) throw new Error("Weight download returned an empty response.");
+    if (!response.ok) throw new Error(`The ${what} download failed (HTTP ${response.status}).`);
+    if (!response.body) throw new Error(`The ${what} download returned an empty response.`);
 
     const remaining = expectedBytes - from;
     const declared = Number(response.headers.get("content-length"));
@@ -239,7 +242,7 @@ async function fetchInto(
 
     const landed = await sizeOf(part);
     if (mode === "cap" ? landed === 0 : landed !== expectedBytes) {
-      throw new Error(`Weight download stopped at ${landed} of ${expectedBytes} bytes.`);
+      throw new Error(`The ${what} download stopped at ${landed} of ${expectedBytes} bytes.`);
     }
   } catch (error) {
     // An abort surfaces as an AbortError; its reason says whether it was a stall or a cancel.

@@ -10,9 +10,13 @@ import type Database from "better-sqlite3";
 */
 import { probeAudioAsync, probeVideoAsync } from "../media/probe";
 import { projectMediaDir, resolveProjectMediaPath, storedProjectMediaPath } from "../media/paths";
+import { checkSpeechJoins } from "../media/speech-joins";
 import { trimToSeconds } from "../media/trim";
+import { logWarn } from "../logs";
+import { QWEN_TTS_MODEL } from "../../providers/fixtures";
 import { landJobOutput } from "../project-fs/job-output";
 import type { ComfyOutputClient, WorkerContext } from "./job-context";
+import { collectGraphInputs } from "./job-inputs";
 import type { QueueJob } from "./job-types";
 import { localOutputFilename, partitionNodeOutput, recordGeneratedStill } from "./outputs";
 import { yue2RenderGraph, type YuE2ScoreRecord } from "./yue2-instrumental";
@@ -146,11 +150,20 @@ export async function handleJobOutputs(
           const staged = resolveProjectMediaPath(relativePath, job.project_id);
           if (!staged) throw new Error("Staged output is outside the project media directory.");
           const audioInfo = await probeAudioAsync(localPath);
+          const speechJoins = await joinsOf(job, params, localPath);
           worker.assertLive(db, job);
           landJobOutput(db, job, params, staged, "audio", {
             duration_s: audioInfo.duration_s,
             model: params.model_id,
           });
+          if (speechJoins?.length)
+            db.prepare("UPDATE jobs SET result_json = ? WHERE id = ?").run(
+              JSON.stringify({
+                speech_joins: speechJoins,
+                ...(speechJoins.some((join) => join.broken) ? { broken_joins_note: BROKEN_JOIN_NOTE } : {}),
+              }),
+              job.id,
+            );
           // The scores live in the take's sidecar now; the job reports only what moved.
           if (params.yue2_score)
             db.prepare("UPDATE jobs SET result_json = ? WHERE id = ?").run(
@@ -163,6 +176,21 @@ export async function handleJobOutputs(
         }
       }
     }
+  }
+}
+
+const BROKEN_JOIN_NOTE =
+  "The sound breaks where the speech decoder joined its chunks: listen at each broken join's at_s. Generate the line again, or keep this reading and take the pop out of a copy with repair_click.";
+
+/** Whether a Qwen3-TTS line breaks where its decoder joined chunks; null for other sound. A check that fails never costs the line. */
+async function joinsOf(job: QueueJob, params: any, file: string) {
+  if (job.type !== "audio_tts" || params.model_id !== QWEN_TTS_MODEL) return null;
+  try {
+    const [sample] = collectGraphInputs(params.promptGraph ?? {}, job).values();
+    return await checkSpeechJoins(file, sample ?? null);
+  } catch (error) {
+    logWarn("queue", `The joins of speech job ${job.id} were not checked`, (error as Error).message);
+    return null;
   }
 }
 

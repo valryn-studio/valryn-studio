@@ -38,7 +38,9 @@ describe("image destination", () => {
   it("never invents an asset from a prompt", () => {
     // The fallback that named an asset from the first characters of a prompt is
     // worse than leaving the still unsorted, because it looks filed.
-    expect(resolveImageDestination({ sketch: true })?.asset_id).toBeNull();
+    const prompt = "Elaine at the window";
+    expect(resolveImageDestination({ sketch: true, prompt } as never)?.asset_id).toBeNull();
+    expect(resolveImageDestination({ prompt } as never)).toBeNull();
   });
 
   it("is behaviorally enforced by the worker before dispatch", () => {

@@ -65,7 +65,8 @@ beforeEach(() => {
               cut_changed: false,
               notes: 1,
               open_notes: 1,
-              ...(path.startsWith("exports/scenes/")
+              unfinished_notes: 1,
+              ...(path.startsWith("exports/scene-")
                 ? {
                     scenes: [{ id: path, number: path.includes("-02-") ? 2 : 1, name: path.includes("-02-") ? "The science" : "The leak" }],
                   }
@@ -134,8 +135,13 @@ test("notes are added at the playhead, accepted, and removed with one click", as
   fireEvent.click(add);
   await waitFor(() => expect(sent("add_review_note")).toEqual([{ export: FILMS[0], at_s: 6.25, text: "Hold longer" }]));
   await waitFor(() => expect((box as HTMLTextAreaElement).value).toBe(""));
-  fireEvent.click(await screen.findByRole("button", { name: "Accept" }));
+  const accept = await screen.findByRole("button", { name: "Accept" });
+  // What a read after the click answers.
+  notes[0].state = "accepted";
+  fireEvent.click(accept);
   await waitFor(() => expect(sent("update_review_note")).toEqual([{ note_id: "n1", accepted: true }]));
+  // Accepted, it leaves the list until asked for.
+  fireEvent.click(await screen.findByRole("button", { name: "Show accepted (1)" }));
   fireEvent.click(screen.getByRole("button", { name: "Remove note" }));
   await waitFor(() => expect(sent("remove_review_note")).toEqual([{ note_id: "n1" }]));
 });
@@ -246,7 +252,7 @@ test("fixes are checked one at a time beside the film they were noted on, by key
   // Its film is gone, so its take stands in.
   expect(source("Before (original take)")).toContain("take-01.mp4");
   fireEvent.keyDown(window, { key: "r" });
-  const box = dialog.getByRole("textbox", { name: "What is still wrong" });
+  const box = dialog.getByRole("textbox", { name: "What still needs work" });
   // A letter typed here is words, never a verdict.
   fireEvent.keyDown(box, { key: "a" });
   fireEvent.change(box, { target: { value: "Cut sooner" } });
@@ -260,6 +266,63 @@ test("fixes are checked one at a time beside the film they were noted on, by key
     fireEvent.keyDown(window, { key: "ArrowRight" });
     expect(dialog.getByText("All checked. Accepted: 1. Sent back: 1.")).toBeTruthy();
   });
+});
+
+test("accepted notes are hidden and shown again, and the button is there only when the film has some", async () => {
+  show();
+  await screen.findByText("Too bright");
+  expect(screen.queryByRole("button", { name: /accepted/i })).toBeNull();
+  cleanup();
+
+  notes[0].state = "accepted";
+  show();
+  const reveal = await screen.findByRole("button", { name: "Show accepted (1)" });
+  expect(screen.queryByText("Too bright")).toBeNull();
+  expect(screen.queryByText("No notes on this film.")).toBeNull();
+  fireEvent.click(reveal);
+  expect(screen.getByText("Too bright")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Hide accepted (1)" }));
+  expect(screen.queryByText("Too bright")).toBeNull();
+});
+
+test("editing a note opens all the user's words on it, and sends only those changed", async () => {
+  notes[0].follow_ups = [
+    { text: "Still bright", at: "2026-11-02", reply: "First try" },
+    { text: "Now too blue", at: "2026-11-03", reply: "Second try" },
+  ];
+  show();
+  await screen.findByText("Now too blue");
+  const edit = () => fireEvent.click(screen.getByRole("button", { name: "Edit note" }));
+  const save = () => screen.getByRole("button", { name: "Save" }) as HTMLButtonElement;
+  edit();
+  const boxes = screen.getAllByRole("textbox", { name: "Edit follow-up" }) as HTMLTextAreaElement[];
+  expect(boxes.map((box) => box.value)).toEqual(["Still bright", "Now too blue"]);
+  expect(document.activeElement).toBe(boxes[1]);
+  // The agent's words are not the user's to change.
+  expect(screen.getByText("First try")).toBeTruthy();
+  fireEvent.change(boxes[1], { target: { value: " " } });
+  expect(save().disabled).toBe(true);
+  fireEvent.change(boxes[1], { target: { value: "Now too green " } });
+  // The next read never answers: the new words show without it.
+  const answer = global.fetch;
+  global.fetch = vi.fn((url: any, init?: any) => (/list_/.test(String(url)) ? new Promise(() => {}) : answer(url, init))) as any;
+  fireEvent.click(save());
+  expect(await screen.findByText("Now too green")).toBeTruthy();
+  expect(screen.queryByText("Now too blue")).toBeNull();
+  await waitFor(() =>
+    expect(sent("update_review_note")).toEqual([{ note_id: "n1", follow_ups: [{ at: "2026-11-03", text: "Now too green" }] }]),
+  );
+  await waitFor(() => expect(screen.queryByRole("button", { name: "Save" })).toBeNull());
+  edit();
+  fireEvent.change(screen.getByRole("textbox", { name: "Edit note" }), { target: { value: "Too warm" } });
+  fireEvent.click(save());
+  await waitFor(() => expect(sent("update_review_note")[1]).toEqual({ note_id: "n1", text: "Too warm" }));
+  await waitFor(() => expect(screen.queryByRole("button", { name: "Save" })).toBeNull());
+  // Nothing changed, nothing sent.
+  edit();
+  fireEvent.click(save());
+  expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
+  expect(sent("update_review_note")).toHaveLength(2);
 });
 
 test("Accept all takes every fix the film shows, and Undo takes it back", async () => {
@@ -289,8 +352,8 @@ test("a fix noted on this same film has nothing newer to check, and can be sent 
   expect(screen.getByText("First try")).toBeTruthy();
   expect(screen.getByText(/Marked fixed after this film was made/)).toBeTruthy();
   expect(screen.queryByRole("button", { name: /Check fixes/ })).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: "Reopen" }));
-  fireEvent.change(screen.getByRole("textbox", { name: "What is still wrong" }), { target: { value: "No" } });
+  fireEvent.click(screen.getByRole("button", { name: "Needs work" }));
+  fireEvent.change(screen.getByRole("textbox", { name: "What still needs work" }), { target: { value: "No" } });
   fireEvent.click(screen.getByRole("button", { name: "Send back" }));
   await waitFor(() => expect(sent("update_review_note")).toEqual([{ note_id: "n1", follow_up: "No" }]));
 });
@@ -302,6 +365,38 @@ test("checked drafts play side by side", async () => {
   for (const name of ["film-b.mp4", "film-a.mp4"]) fireEvent.click(screen.getByRole("checkbox", { name: `Select ${name}` }));
   fireEvent.click(compare);
   expect(within(screen.getByRole("dialog", { name: "Compare films" })).getAllByText(/film-[ab]\.mp4/).length).toBeGreaterThanOrEqual(2);
+});
+
+test("deleting a film offers to take its unfinished notes, unticked", async () => {
+  show();
+  fireEvent.click(await screen.findByRole("checkbox", { name: "Select film-b.mp4" }));
+  fireEvent.click(screen.getByRole("button", { name: "Delete selected" }));
+  const choice = screen.getByRole("checkbox", { name: "Also delete its 1 unfinished note for good" }) as HTMLInputElement;
+  expect(choice.checked).toBe(false);
+  fireEvent.click(choice);
+  // Asked again for each delete.
+  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  fireEvent.click(screen.getByRole("button", { name: "Delete selected" }));
+  const again = screen.getByRole("checkbox", { name: "Also delete its 1 unfinished note for good" }) as HTMLInputElement;
+  expect(again.checked).toBe(false);
+  fireEvent.click(again);
+  fireEvent.click(screen.getByRole("button", { name: "Delete (1)" }));
+  await waitFor(() => expect(sent("delete_media")).toEqual([{ media_ids: [FILMS[0]], with_notes: true }]));
+});
+
+test("notes that could not be deleted with their film are said", async () => {
+  const answer = global.fetch;
+  global.fetch = vi.fn(async (url: any, init?: any) => {
+    const response = await answer(url, init);
+    if (!/\/ops\/delete_media$/.test(String(url))) return response;
+    const result = { deleted: 1, refused: 0, results: [{ deleted: true }], notes_error: "The file is locked." };
+    return new Response(JSON.stringify({ ok: true, result }), { status: 200 });
+  }) as any;
+  show();
+  fireEvent.click(await screen.findByRole("checkbox", { name: "Select film-b.mp4" }));
+  fireEvent.click(screen.getByRole("button", { name: "Delete selected" }));
+  fireEvent.click(screen.getByRole("button", { name: "Delete (1)" }));
+  expect(await screen.findByText("The films were deleted, but their notes were not: The file is locked.")).toBeTruthy();
 });
 
 test("ticked films are deleted once confirmed, and one the server keeps comes back with its reason", async () => {
@@ -351,19 +446,19 @@ test("the agent's reply is headed as its own, and the person's words are not", a
   expect(screen.getAllByText("Agent")).toHaveLength(1);
 });
 
-test("the newest film opens, and scene renders are left out", async () => {
+test("the newest film opens, and renders of one scene are left out", async () => {
   // Newer than either film, as a render of one scene made after them is.
-  scenes = ["exports/scenes/film-02-science.mp4", "exports/scenes/film-01-leak.mp4"];
+  scenes = ["exports/scene-02-science.mp4", "exports/scene-01-leak.mp4"];
   show();
   await screen.findByText("Too bright");
   expect(document.querySelector("video")!.getAttribute("src")).toContain(FILMS[0]);
   expect(screen.getByText("Films (2)")).toBeTruthy();
   expect(screen.getAllByText("Latest")).toHaveLength(1);
-  expect(document.body.innerHTML).not.toContain("exports/scenes/");
+  expect(document.body.innerHTML).not.toContain("exports/scene-");
 });
 
-test("with only scene renders there is no film yet", async () => {
-  scenes = ["exports/scenes/film-01-leak.mp4"];
+test("with only renders of one scene there is no film yet", async () => {
+  scenes = ["exports/scene-01-leak.mp4"];
   const films = FILMS.splice(0);
   try {
     show();
@@ -381,13 +476,13 @@ test("subtitle text is escaped as WebVTT", () => {
 test("a film left for another stops downloading", async () => {
   render(React.createElement(DraftsView, { projectId: "p" }));
   const first = await waitFor(() => {
-    const film = document.querySelector<HTMLVideoElement>("video[controls]")!;
+    const film = document.querySelector<HTMLVideoElement>("video")!;
     expect(film.getAttribute("src")).toContain("film-b.mp4");
     return film;
   });
   const row = screen.getAllByRole("button").find((button) => button.querySelector('img[src*="film-a.mp4"]'))!;
   fireEvent.click(row);
-  await waitFor(() => expect(document.querySelector("video[controls]")!.getAttribute("src")).toContain("film-a.mp4"));
+  await waitFor(() => expect(document.querySelector("video")!.getAttribute("src")).toContain("film-a.mp4"));
   expect(first.isConnected).toBe(false);
   expect(first.hasAttribute("src")).toBe(false);
 });
@@ -435,7 +530,7 @@ test("deleting a film takes its share copy off the screen before the Trash is as
   }) as any;
   const view = render(<DraftsView projectId="p1" refreshTrigger={0} onDeleted={onDeleted} />);
   await screen.findByText("Films (3)");
-  const shown = () => document.querySelector("video[controls]")!.getAttribute("src");
+  const shown = () => document.querySelector("video")!.getAttribute("src");
   fireEvent.click(screen.getAllByRole("button").find((button) => button.querySelector('img[src*="film-a-share.mp4"]'))!);
   await waitFor(() => expect(shown()).toContain("film-a-share.mp4"));
   hold = true;
@@ -453,4 +548,19 @@ test("deleting a film takes its share copy off the screen before the Trash is as
   expect(onDeleted).not.toHaveBeenCalled();
   finishTrash();
   await waitFor(() => expect(onDeleted).toHaveBeenCalled());
+});
+
+test("Download, Download .srt and Show in folder act on the selected film and its subtitle file", async () => {
+  show();
+  await screen.findByText("Too bright", {}, { timeout: 5000 });
+  const downloadLink = screen.getByRole("link", { name: "Download" }) as HTMLAnchorElement;
+  expect(downloadLink.getAttribute("href")).toContain("/project-media/p1/exports/film-b.mp4?download=1");
+  expect(downloadLink.getAttribute("download")).toBe("film-b.mp4");
+
+  const srtLink = screen.getByRole("link", { name: "Download .srt" }) as HTMLAnchorElement;
+  expect(srtLink.getAttribute("href")).toContain("/project-media/p1/exports/film-b.en.srt?download=1");
+  expect(srtLink.getAttribute("download")).toBe("film-b.en.srt");
+
+  fireEvent.click(screen.getByRole("button", { name: "Show in folder" }));
+  await waitFor(() => expect(sent("show_in_folder")).toEqual([{ path: "exports/film-b.mp4" }]));
 });

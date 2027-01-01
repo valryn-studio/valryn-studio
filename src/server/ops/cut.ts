@@ -6,6 +6,7 @@ import { z } from "zod";
 import { defineOp, opError } from "./define";
 import {
   cutLanguage,
+  cutOffVoices,
   exportCutSrt,
   exportLanguages,
   filmFrame,
@@ -14,7 +15,6 @@ import {
   planCut,
   readCut,
   resolveCut,
-  sceneWindow,
   subtitlesOf,
   versionSubtitles,
 } from "../project-fs/cut";
@@ -110,7 +110,7 @@ export const base = z
 
 export const getCut = defineOp({
   name: "get_cut",
-  description: `Read cut.json as the Assembly view shows it: the resolved timeline (every picture item with its id, film time, length and take length; scene blocks; layers and their clips; cues; what cannot be placed; shots without a take; takes_not_passed, each take in the cut with no review_media score or one under the pass mark; the subtitle layer with its lines), the newest film in exports/, \`base\` (pass it to an edit so it is refused if the cut changed since), how many steps undo and redo can take, and sync, the A/V lint from the transcripts: cuts (picture cuts that land inside a clause of narration or a dialogue cue, mid_sentence, and off_beat when over ${BEAT_TOLERANCE_S} s from the nearest pause, each with fix, the snap_cuts entry that moves it onto the pause), subtitles (lines that run over a cut by more than ${CUT_CROSS_S} s, end on a function word such as "For" or "the" (dangling_word), or break mid-clause with a pause close by), untranscribed and without_word_times (cues whose beats are unknown or only timed by segment), and clean when nothing is flagged. A mark in a cue's script (update_cue text, or its speech's prompt) counts where the transcript dropped it, so a cut at a written comma sits on a clause; a flag on a cue without word times says so, since its sentence is one clause until it is transcribed with word_times. layer_slivers: layer clips that stop 1 to 6 film frames short of a picture cut, the next clip on their track or the film's end, or start that late after a cut (kind gap: the picture under them flashes), or run that far past a cut or start that early before one (kind spill: they lie over the wrong item), counted in film frames (an item's start_s and duration_s are whole frames, as the export cuts it, and a clip covers frames ceil(start x 24) up to ceil(end x 24)), each with fix, the update_layer_clip start_s and duration_s that put both ends of the clip on their cuts' frames in one edit (every entry of a clip carries the same fix; with in_s: 0 where the clip's file, less its in_s, is shorter than that; null, with file_too_short giving file_s and needs_s, where the whole file is). For a compact plan with narration overlaps, use assemble({cut: true, plan: true}); for the beats themselves, get_beat_sheet.`,
+  description: `Read cut.json as the Assembly view shows it: the resolved timeline (every picture item with its id, film time, length and take length; scene blocks; layers and their clips; cues; issues: what cannot be placed, and each narration or dialogue cue whose voice is cut off (its sound at the end is still speech or its decay, whatever its fade), with fix, the update_cue duration_s that ends it in a pause; shots without a take; takes_not_passed, each take in the cut with no review_media score or one under the pass mark; the subtitle layer with its lines), the newest film in exports/, \`base\` (pass it to an edit so it is refused if the cut changed since), how many steps undo and redo can take, and sync, the A/V lint from the transcripts: cuts (picture cuts that land inside a clause of narration or a dialogue cue, mid_sentence, and off_beat when over ${BEAT_TOLERANCE_S} s from the nearest pause, each with fix, the snap_cuts entry that moves it onto the pause), subtitles (lines that run over a cut by more than ${CUT_CROSS_S} s, end on a function word such as "For" or "the" (dangling_word), or break mid-clause with a pause close by), untranscribed and without_word_times (cues whose beats are unknown or only timed by segment), and clean when nothing is flagged. A mark in a cue's script (update_cue text, or its speech's prompt) counts where the transcript dropped it, so a cut at a written comma sits on a clause; a flag on a cue without word times says so, since its sentence is one clause until it is transcribed with word_times. layer_slivers: layer clips that stop 1 to 6 film frames short of a picture cut, the next clip on their track or the film's end, or start that late after a cut (kind gap: the picture under them flashes), or run that far past a cut or start that early before one (kind spill: they lie over the wrong item), counted in film frames (an item's start_s and duration_s are whole frames, as the export cuts it, and a clip covers frames ceil(start x 24) up to ceil(end x 24)), each with fix, the update_layer_clip start_s and duration_s that put both ends of the clip on their cuts' frames in one edit (every entry of a clip carries the same fix; with in_s: 0 where the clip's file, less its in_s, is shorter than that; null, with file_too_short giving file_s and needs_s, where the whole file is). For a compact plan with narration overlaps, use assemble({cut: true, plan: true}); for the beats themselves, get_beat_sheet.`,
   kind: "read",
   input: { language: version },
   run: async ({ language }, { project, scan: read }) => {
@@ -139,10 +139,17 @@ export const setLanguagesOp = defineOp({
   },
 });
 
+/** `warnings` for an edit's answer: the cues whose voice it left cut off, or nothing. The edit stands whatever this finds. */
+async function voiceWarnings(root: string, cueIds: string[]) {
+  if (!cueIds.length) return {};
+  const warnings = await cutOffVoices(root, cueIds).catch(() => []);
+  return warnings.length ? { warnings } : {};
+}
+
 export const addCueOp = defineOp({
   name: "add_cue",
   description:
-    "Lay a project audio file (or a take, for its sound) over the cut as a music, narration, dialogue or effects cue at a film time, in cut.json. Cues of a kind may overlap. An unassigned file is filed into cut/audio/ first, as Add to cut does; audio another folder owns stays where it is. Nothing is generated or copied.",
+    "Lay a project audio file (or a take, for its sound) over the cut as a music, narration, dialogue or effects cue at a film time, in cut.json. Cues of a kind may overlap. An unassigned file is filed into cut/audio/ first, as Add to cut does; audio another folder owns stays where it is. warnings names a voice the film's end cuts off, with the length it needs (fix); the cue is laid all the same. Nothing is generated or copied.",
   kind: "write",
   input: {
     kind: z.enum(["music", "narration", "dialogue", "effects"]),
@@ -152,10 +159,10 @@ export const addCueOp = defineOp({
     language: languageTag.optional().describe("The one language whose version plays it (set_languages). Omit for every version."),
     base,
   },
-  run: async ({ base: given, ...input }, { project, db }) => ({
-    cue: await addCue(project.root, project.id, { ...input, path: filedInCut(project.id, input.path, db) }, given),
-    base: await cutBase(project.root),
-  }),
+  run: async ({ base: given, ...input }, { project, db }) => {
+    const cue = await addCue(project.root, project.id, { ...input, path: filedInCut(project.id, input.path, db) }, given);
+    return { cue, base: await cutBase(project.root), ...(await voiceWarnings(project.root, [cue.id])) };
+  },
 });
 
 export const placeNarrationOp = defineOp({
@@ -224,10 +231,14 @@ const cueFields = {
   language: languageTag.nullable().optional().describe("The one language whose version plays it; null plays it in every version."),
 };
 
+/** Whether an update_cue entry can change where its voice stops. */
+const setsLength = (fields: { start_s?: number; duration_s?: number | null; in_s?: number | null; voice?: string | null }) =>
+  fields.start_s !== undefined || fields.duration_s !== undefined || fields.in_s !== undefined || fields.voice !== undefined;
+
 export const updateCueOp = defineOp({
   name: "update_cue",
   description:
-    "Change a cue in cut.json: its start time, where it starts in its file (in_s), how long it plays (duration_s; null plays to its file's end), its level (gain_db, on top of the level its bus measures it to), its fades, its note, its voice (\"clean\" plays its clean voice from enhance_voice, \"effects\" its sound without the voice), or a narration cue's text (the words it plays, which export_srt({cut: true}) uses before its speech file's own text; set it on a trimmed or split copy). null returns a field to its kind's rule. The audio file is unchanged. Name one cue with cue_id and its fields, or change many in one edit and one undo step with cues (up to 500, each a cue_id with its own fields); a cues entry that is refused refuses them all, naming its cue, and nothing is written.",
+    "Change a cue in cut.json: its start time, where it starts in its file (in_s), how long it plays (duration_s; null plays to its file's end), its level (gain_db, on top of the level its bus measures it to), its fades, its note, its voice (\"clean\" plays its clean voice from enhance_voice, \"effects\" its sound without the voice), or a narration cue's text (the words it plays, which export_srt({cut: true}) uses before its speech file's own text; set it on a trimmed or split copy). null returns a field to its kind's rule. The audio file is unchanged. warnings names each narration or dialogue cue whose new start, length, in_s or voice leaves its voice cut off (judged by its sound, whatever its fade), with fix, the duration_s that ends it in a pause; the edit is made all the same. Name one cue with cue_id and its fields, or change many in one edit and one undo step with cues (up to 500, each a cue_id with its own fields); a cues entry that is refused refuses them all, naming its cue, and nothing is written.",
   kind: "write",
   input: {
     cue_id: z.string().min(1).optional(),
@@ -251,10 +262,11 @@ export const updateCueOp = defineOp({
         cues.map(({ cue_id: id, ...own }) => ({ cue_id: id, fields: own })),
         given,
       );
-      return { cues: result, base: next };
+      const resized = cues.filter(setsLength).map((cue) => cue.cue_id);
+      return { cues: result, base: next, ...(await voiceWarnings(project.root, resized)) };
     }
     const { result, base: next } = await updateCue(project.root, project.id, cue_id!, fields, given);
-    return { cue: result, base: next };
+    return { cue: result, base: next, ...(await voiceWarnings(project.root, setsLength(fields) ? [cue_id!] : [])) };
   },
 });
 
@@ -276,7 +288,7 @@ export const setGradeOp = defineOp({
 
 export const setCameraOp = defineOp({
   name: "set_camera",
-  description: `Give the film, or picture items in its place, a camera finish: what a real camera, lens or filter adds that a grade cannot (grain, halation, bloom, diffusion, lens falloff, fringing, sharpening). \`camera\` is {preset, strength?}: preset a finish by id (get_cut lists them in timeline.cameras: ${CAMERAS.map((camera) => `${camera.id}, ${camera.about}`).join("; ")}) at strength 0 to 1 (default 1). Without item_ids it is the film's finish, on every still and take, and null removes it. With item_ids those items' own finish replaces the film's, preset null turns it off for them, and camera null returns them to the film's. Title cards never get one. The export draws it after the grade and any upscale, before layers and subtitles; the editor's player does not show it, so look at preview_cameras tiles or a scene render. Free and local.`,
+  description: `Give the film, or picture items in its place, a camera finish: what a real camera, lens or filter adds that a grade cannot (grain, halation, bloom, diffusion, lens falloff, fringing, sharpening). \`camera\` is {preset, strength?}: preset a finish by id (get_cut lists them in timeline.cameras: ${CAMERAS.map((camera) => `${camera.id}, ${camera.about}`).join("; ")}) at strength 0 to 1 (default 1). Without item_ids it is the film's finish, on every still and take, and null removes it. With item_ids those items' own finish replaces the film's, preset null turns it off for them, and camera null returns them to the film's. Title cards never get one. The export draws it after the grade and any upscale, before layers and subtitles; the editor's player does not show it, so look at preview_cameras tiles or an export. Free and local.`,
   kind: "write",
   input: {
     item_ids: z.array(z.string().min(1)).optional().describe("Picture items whose own finish this is; omit for the film's."),
@@ -560,24 +572,14 @@ export const assemble = defineOp({
     language: exportLanguage,
     versions: exportVersions,
     zip: z.boolean().default(false).describe("With cut: write the Export zip (picture, stems, subtitles) instead of the mixed film."),
-    scenes: z
-      .array(z.string().min(1))
-      .min(1)
-      .max(200)
-      .optional()
-      .describe(
-        "With cut: render only these scenes, by scene id, as a scene render in exports/scenes/ with their full edit, layers, subtitles and mix (music cut at its edges), to review one scene at a time. Scenes joined to a neighbour by a dissolve or a layer clip come with it, and so do any between the first and last named (the plan's scene_chunks shows the stretches). A later assemble({cut: true}) joins every scene render still current into the film and renders only the stretches that changed.",
-      ),
   },
   run: async (
-    { cut, target, upscaler: askedUpscaler, detail: askedDetail, plan, zip, delivery, language, versions, scenes, ...options },
+    { cut, target, upscaler: askedUpscaler, detail: askedDetail, plan, zip, delivery, language, versions, ...options },
     { project, db },
   ) => {
     if ((language || versions) && !cut) throw opError(400, "language and versions need cut: true.");
     if ((target !== "preview" || askedUpscaler !== undefined || askedDetail !== undefined) && !cut)
       throw opError(400, "target, upscaler and detail need cut: true.");
-    if (scenes && (!cut || plan || zip || versions || delivery || target !== "preview"))
-      throw opError(400, "scenes needs cut: true at target preview, without plan, zip, versions or delivery.");
     if (versions && (plan || zip)) throw opError(400, "A plan and the Export zip are of one version: name its language.");
     if (versions === "tracks" && delivery)
       throw opError(400, "A share copy holds one sound track: export versions separate, or name one language.");
@@ -603,14 +605,6 @@ export const assemble = defineOp({
           400,
           `The cut's ${bad.language ? `${bad.language} ` : ""}subtitles cannot be burned in: ${bad.subtitle_issue} Fix or set them with set_subtitles, or take them off with set_subtitles({path: null}).`,
         );
-      // Scenes that do not play in the cut are refused now, not after the job starts.
-      if (scenes) {
-        try {
-          sceneWindow(timeline, scenes);
-        } catch (error) {
-          throw opError(400, (error as Error).message);
-        }
-      }
       const scan = await scanProject(project.root);
       // A share copy too long for its size is refused now, not after the whole film has rendered.
       if (delivery) {
@@ -664,7 +658,6 @@ export const assemble = defineOp({
             ...(delivery ? { delivery } : {}),
             ...(language ? { language } : {}),
             ...(versions ? { versions } : {}),
-            ...(scenes ? { scenes } : {}),
           }
         : { mode: "edit", options },
       db,

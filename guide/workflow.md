@@ -55,7 +55,7 @@ On Local and Modal, stills and storyboards are Qwen Image 2.1, takes are MiniMax
 
 When a voice tells the story over the pictures, narration leads and shots follow it:
 
-1. Write narration first as short cues (one sentence or thought per cue), speak each with `generate_speech` (`cut: true`, project `narrator`), and `transcribe` every cue.
+1. Write narration first as short cues (one sentence or thought per cue), speak each with `generate_speech` (`cut: true`, project `narrator`), and `transcribe` every cue. Before placing a cue, run `check_sound({path})` on its new file and read its job's `speech_joins` (`editing` guide, Sound).
 2. Cover each line's length; keep narration {{NARRATION_CLEARANCE_S}} s clear of on-screen speech and other narration. Under narration, write "mouth closed, no voice" in take prompts (or mute in the cut).
 3. Skip interstitial title cards when narration already carries the time jump.
 4. Place cues with `place_narration` (use `max_move_s` to prevent distant jumps; re-run `place_narration({})` after picture edits or retakes and verify `narration_overlaps` and `narration_past_scene` in the plan).

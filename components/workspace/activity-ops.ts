@@ -95,6 +95,7 @@ export const ACTIVITY_OPS = {
   remove_review_note: cut("notes"),
   enhance_voice: render("sparkles"),
   excerpt_audio: edit("audio"),
+  repair_click: edit("audio"),
   transcribe: render("notes"),
   remove_background: render("cutout"),
   use_cutout: cut("cutout"),

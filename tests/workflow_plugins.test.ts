@@ -48,7 +48,7 @@ const { resolveGenerationRouting, setRememberedProvider } = await import("../src
 const { registerProjectRoot } = await import("../src/server/project-fs/registry");
 
 const HAPPYWAN_FRAMES = "alibaba/happy-wan/image-to-video";
-const SHIPPED = ["happywan", "kling-4-5", "muse-video-2", "nano-banana-3"];
+const SHIPPED = ["happywan", "kling-4-5", "minimax-h3", "muse-video-2", "nano-banana-3"];
 const roots: string[] = [];
 let worker: any;
 let root: string;
@@ -157,6 +157,7 @@ describe("plugin files", () => {
     expect(workflows.map((plugin) => [plugin.id, plugin.kind, plugin.runtime.type])).toEqual([
       ["happywan", "video", "fal"],
       ["kling-4-5", "video", "fal"],
+      ["minimax-h3", "video", "fal"],
       ["muse-video-2", "video", "fal"],
       ["nano-banana-3", "image", "fal"],
     ]);
@@ -512,6 +513,116 @@ test("estimate prices each kind at its own plugin's rate", async () => {
   const stills = await generation.estimateWork(projectId, { images: ["unassigned"], workflow: "nano-banana-3", count: 2 }, db);
   expect(stills.items[0].estimate_usd).toBe(0.08);
   await expect(price("missing")).rejects.toThrow(/No valid workflow plugin/);
+});
+
+describe("MiniMax H3 on FAL", () => {
+  const H3_REFERENCES = "minimax/h3/reference-to-video";
+  /** A References shot with this many stills and clips. */
+  async function referenceShot(images: number, videos: number, duration_s = 5) {
+    const references: string[] = [];
+    for (const [count, name] of [
+      [images, (n: number) => `still-${n}.png`],
+      [videos, (n: number) => `clip-${n}.mp4`],
+    ] as const) {
+      for (let n = 1; n <= count; n++) {
+        await writeFile(join(shotDir(), "storyboards", name(n)), name(n));
+        references.push(`storyboards/${name(n)}`);
+      }
+    }
+    await writeFile(
+      join(shotDir(), "shot.json"),
+      JSON.stringify({ id: ids.shot, duration_s, action: "She walks.", conditioning: { mode: "references", references } }),
+    );
+  }
+  const render = (extra = {}) =>
+    generation.generateVideos(projectId, { shots: [ids.shot], workflow: "minimax-h3", prompt: " Exact\n", max_usd: 2, ...extra }, db);
+  const jobCount = () => (db.prepare("SELECT count(*) AS n FROM jobs").get() as any).n;
+
+  test("sends image and video references, unchanged since they were queued, and turns FAL's prompt rewriting off", async () => {
+    await referenceShot(2, 1);
+    const result = await render();
+    expect(result.items[0]).toMatchObject({ status: "queued", estimate_usd: 0.3 });
+    const jobId = result.items[0].job_ids![0];
+    expect(jobParams(jobId)).toMatchObject({
+      routing: { provider: "fal", model_id: H3_REFERENCES, workflow_id: "minimax-h3" },
+      workflow: { resolution: "768P", input: { prompt_expansion_mode: "disabled", reference_video_urls: "{{reference_videos}}" } },
+      cost: { estimated_usd: 0.3 },
+    });
+    const dispatch = () =>
+      worker.processFalJob(db.prepare("SELECT * FROM jobs WHERE id = ?").get(jobId), db, "fal-default", "test-fal-key");
+    vi.mocked((fal as any).generateVideoWithFalWorkflow).mockResolvedValue("https://fal.media/h3.mp4");
+    await dispatch();
+    expect((fal as any).generateVideoWithFalWorkflow).toHaveBeenCalledWith(
+      expect.objectContaining({
+        endpoint: H3_REFERENCES,
+        values: expect.objectContaining({ prompt: " Exact\n", resolution: "768P", duration_s: 5 }),
+        referenceImagePaths: [expect.stringContaining("still-1.png"), expect.stringContaining("still-2.png")],
+        referenceVideoPaths: [expect.stringContaining("clip-1.mp4")],
+      }),
+    );
+  });
+
+  test("a clip changed after it was queued is not sent", async () => {
+    await referenceShot(1, 1);
+    const jobId = (await render()).items[0].job_ids![0];
+    await writeFile(join(shotDir(), "storyboards", "clip-1.mp4"), "another clip");
+    await worker.processFalJob(db.prepare("SELECT * FROM jobs WHERE id = ?").get(jobId), db, "fal-default", "test-fal-key");
+    expect((fal as any).generateVideoWithFalWorkflow).not.toHaveBeenCalled();
+    expect((db.prepare("SELECT error FROM jobs WHERE id = ?").get(jobId) as any).error).toMatch(/modified after enqueue/);
+  });
+
+  test("images past the five FAL includes are priced, in the estimate and the job alike, stills the call adds included", async () => {
+    await referenceShot(7, 0);
+    const estimate = await generation.estimateWork(projectId, { videos: [ids.shot], workflow: "minimax-h3" }, db);
+    expect(estimate.items[0].estimate_usd).toBe(0.46);
+    await expect(render({ max_usd: 0.4 })).rejects.toThrow();
+    expect(jobCount()).toBe(0);
+    const result = await render({ references: ["scenes/01-start/shots/01-intro/storyboards/opening-01.png"] });
+    expect(result.items[0].estimate_usd).toBe(0.54);
+    expect(jobParams(result.items[0].job_ids![0]).cost.estimated_usd).toBe(0.54);
+  });
+
+  test("a reference the call names again is sent and priced once", async () => {
+    await referenceShot(4, 0);
+    const references = [1, 2, 3, 4].map((n) => `scenes/01-start/shots/01-intro/storyboards/still-${n}.png`);
+    const result = await render({ references, max_usd: 0.3 });
+    expect(result.items[0].estimate_usd).toBe(0.3);
+    const params = jobParams(result.items[0].job_ids![0]);
+    expect(params.reference_images).toHaveLength(4);
+    expect(params.cost.estimated_usd).toBe(0.3);
+  });
+
+  test("a shot still waiting for a reference is priced, not refused", async () => {
+    await referenceShot(1, 0);
+    await rm(join(shotDir(), "storyboards", "still-1.png"));
+    for (const [workflow, usd] of [
+      ["minimax-h3", 0.3],
+      ["happywan", 0.5],
+    ] as const) {
+      const estimate = await generation.estimateWork(projectId, { videos: [ids.shot], workflow }, db);
+      expect(estimate.items[0].estimate_usd).toBe(usd);
+    }
+  });
+
+  test.each([
+    ["ten images", 10, 0, 5, "768p", /up to 9 image references; this has 10/],
+    ["four clips", 1, 4, 5, "768p", /up to 3 video references; this has 4/],
+    ["a take under 5 s", 1, 0, 4, "768p", /takes of 5-15 s/],
+    ["a tier FAL upscales", 1, 0, 5, "1080p", /renders 480p or 768p, not 1080p/],
+  ])("refuses %s, and nothing is queued", async (_what, images, videos, duration, video_quality, reason) => {
+    await referenceShot(images, videos, duration);
+    await expect(render({ video_quality, allow_unknown_cost: true })).rejects.toMatchObject({
+      data: { items: [{ reason: expect.stringMatching(reason) }] },
+    });
+    expect(jobCount()).toBe(0);
+  });
+
+  test("counts every kind of reference against the twelve it takes in all", () => {
+    const plugin = plugins.getWorkflowPlugin("minimax-h3")!;
+    expect(() => plugins.refuseTooManyReferences(plugin, 9, 3, 0)).not.toThrow();
+    expect(() => plugins.refuseTooManyReferences(plugin, 9, 3, 1)).toThrow(/up to 12 references in all; this has 13/);
+    expect(() => plugins.refuseTooManyReferences(plugin, 1, 0, 4)).toThrow(/up to 3 audio references/);
+  });
 });
 
 describe("Kling 4.5 on FAL", () => {

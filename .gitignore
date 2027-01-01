@@ -92,3 +92,6 @@ tmp/
 
 # The portable release: its standalone build and the assembled folder and zip (npm run release)
 /release/
+
+# A portable install's downloaded update (scripts/apply-update.mjs)
+/.update/
